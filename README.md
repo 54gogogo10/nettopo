@@ -522,55 +522,56 @@ nettopo/
 │   ├── shell.css      # Web Shell 窗口样式
 │   └── webview.css    # 设备管理页窗口样式
 ├── js/
-│   ├── util.js        # 工具、CSV、几何、图标、类型注册表、数据清洗、邻居表解析、合规规则引擎
-│   ├── model.js       # 表头映射、表格⇄图转换、拓扑校验
-│   ├── layout.js      # 力导向布局 + 矩形碰撞分离（零遮挡）
-│   ├── render.js      # SVG 渲染、视口、交互、节点缩放手柄、定位脉冲
-│   ├── vsdx.js        # VSDX 导出（2012 原生格式 + 内置 ZIP 写入器）
-│   ├── pdf.js         # PDF 导出（SVG 渲染 + 手写 PDF 生成器）
-│   ├── shell.js       # SSH/Telnet 会话管理 + 一次性命令执行 runOneShot（主进程，纯 Node）
-│   ├── monitor.js     # 设备后台监控：定时采集/探测/告警/备份/SNMP/环境传感器/SSH 指标/HTTP 证书（主进程，纯 Node）
-│   ├── maintenance.js # 告警静默 / 维护窗口（通知抑制策略，主进程，纯 Node）
-│   ├── alert-deps.js  # 告警依赖抑制（故障连通分量的根因裁决与下游通知归并，主进程，纯 Node）
-│   ├── alert-level.js # 告警等级与分级提示音（四级等级表、事件默认等级、音型规格与设置归一化，主进程/渲染层共用，纯 Node）
-│   ├── webhook-notify.js # 告警外发 Webhook（企业微信/钉钉/飞书消息构造与加签、等级过滤与冷却调度，主进程，纯 Node）
-│   ├── link-path.js      # 端到端链路连通性监测：拓扑选路/逐段目标、厂家 ping 命令与回显判定、状态机（主进程/渲染层共用，纯 Node）
-│   ├── link-monitor.js # 链路监测调度器（按间隔探测 + 去抖状态机 + 事件；本机 ICMP/TCP 探测实现；主进程，纯 Node）
-│   ├── l2-topo.js     # 二层拓扑推断（BRIDGE-MIB varbind 解析 + 转发表交集推断链路，主进程/渲染层共用，纯 Node）
-│   ├── sla-report.js  # 可用性（SLA）报表（区间统计、中断切分、日汇总降级口径，主进程/渲染层共用，纯 Node）
-│   ├── diag.js        # 本机诊断工具箱：ping/路由跟踪/TCP 端口/DNS/网段存活扫描（主进程，纯 Node）
-│   ├── config-backup.js # 设备配置备份库（行级 diff、滚动保留，主进程，纯 Node）
-│   ├── config-search.js / config-search-worker.js # 配置备份全文检索（工作线程内跨设备/跨时间扫描，主进程，纯 Node）
-│   ├── capacity-store.js # 容量趋势库（接口流量日聚合 + 直方图 P95，跨重启落盘，主进程，纯 Node）
-│   ├── evidence-store.js # 故障取证库（告警时刻只读命令输出，滚动保留，主进程，纯 Node）
-│   ├── port-ledger.js    # 端口/线缆台账与 VLAN/规划一致性（配置解析，主进程/渲染层共用，纯 Node）
-│   ├── config-deploy.js # 配置变更下发（安全闸门/dry-run 预判/会话管道逐行下发/回滚单生成/审计历史，主进程，纯 Node）
-│   ├── snmp-v3.js       # SNMPv3 USM 引擎（密钥本地化、authPriv 验签解密、报文构造，主进程，纯 Node）
-│   ├── event-ack.js     # 事件时间线确认（确认留痕、备注清洗、未确认计数与撤销，主进程/渲染层共用，纯 Node）
-│   ├── event-archive.js # 事件时间线归档（重启不丢：加载清洗/防抖落盘/tmp+rename 原子写，主进程，纯 Node）
-│   ├── notify-merge.js # 设备级告警通知聚合（60 秒窗口合并摘要：攒与取纯逻辑，主进程，纯 Node）
-│   ├── disk-quota.js   # 全库字节配额（记账/实扫校准/写前检查，主进程，纯 Node）
-│   ├── log-search.js / log-search-worker.js  # 监控日志全局搜索（工作线程内分块扫描，防大日志卡界面，主进程，纯 Node）
-│   ├── regex-lab.js / regex-lab-worker.js    # 告警/合规正则工作线程执行器（限时处决防灾难性回溯，主进程，纯 Node）
-│   ├── updater.js       # 在线升级器（GitHub Releases 检查/下载/SHA256 校验/便携版换入自升级，主进程，纯 Node）
-│   ├── credential-store.js # 统一凭据库（设备访问凭据集中管理，口令 safeStorage 密文落盘、明文不回渲染层，主进程，纯 Node）
-│   ├── backup-store.js  # 工程备份库（本机备份目录、滚动保留、文件名校验，主进程）
-│   ├── svc-tftp.js      # 内置 TFTP 服务器（RFC1350 + blksize/tsize 选项，主进程，纯 Node）
-│   ├── svc-ftp.js       # 内置 FTP 服务器（RFC959 子集：认证/PASV·PORT/STOR·RETR，主进程，纯 Node）
-│   ├── svc-syslog.js    # 内置 Syslog 服务器（UDP/TCP、RFC3164/5424 解析、按主机日期归档，主进程，纯 Node）
-│   ├── svc-trap.js      # 内置 SNMP Trap 接收器（v1/v2c 手写 BER 解析、标准 Trap 命名、按来源归档，主进程，纯 Node）
-│   ├── svc-netflow.js   # 内置 NetFlow/IPFIX 收集器（v5/v9/IPFIX 解析、明细环形+会话聚合 TopN、限速，主进程，纯 Node）
-│   ├── net-services.js  # 网络服务管理器（三服务启停/文件编目/导入备份库，主进程，纯 Node）
-│   ├── ai-llm.js        # AI 解析（OpenAI 兼容 LLM 调用/SSE 流式/提示词/截断/分析记录库，主进程，纯 Node）
-│   ├── shell-ui.js    # Web Shell 窗口标签/终端逻辑
-│   ├── webview-ui.js  # 设备管理页窗口标签/内嵌浏览器逻辑
-│   └── app.js         # 主逻辑（UI、弹窗、撤销、面板、导入导出、监控配置）
+│   ├── util.js                 # 工具、CSV、几何、图标、类型注册表、数据清洗、邻居表解析、合规引擎
+│   ├── model.js                  # 表头映射、表格⇄图转换、拓扑校验
+│   ├── layout.js                 # 力导向布局 + 矩形碰撞分离（零遮挡）
+│   ├── render.js                 # SVG 渲染、视口、交互、节点缩放手柄、定位脉冲
+│   ├── vsdx.js                   # VSDX 导出（原生格式 + 内置 ZIP 写入器）
+│   ├── pdf.js                    # PDF 导出（SVG 渲染 + 手写 PDF 生成器）
+│   ├── i18n.js                   # 界面语言层（中英词典、回落、语言包导出导入，渲染层）
+│   ├── shell.js                  # SSH/Telnet 会话管理、一次性命令执行（主进程，纯 Node）
+│   ├── monitor.js                # 后台监控：采集/探测/告警/备份/SNMP/温度/指标（主进程，纯 Node）
+│   ├── maintenance.js            # 告警静默 / 维护窗口（主进程，纯 Node）
+│   ├── alert-deps.js             # 告警依赖抑制（根因裁决与下游归并，主进程，纯 Node）
+│   ├── alert-level.js            # 告警等级与分级提示音（主进程/渲染层共用，纯 Node）
+│   ├── webhook-notify.js         # 告警外发 Webhook（消息/加签/等级过滤/冷却，主进程，纯 Node）
+│   ├── link-path.js              # 端到端链路监测：选路/厂家 ping/回显判定/状态机（共用，纯 Node）
+│   ├── link-monitor.js           # 链路监测调度器（探测 + 去抖状态机 + 事件，主进程，纯 Node）
+│   ├── l2-topo.js                # 二层拓扑推断（BRIDGE-MIB 转发表交集，共用，纯 Node）
+│   ├── sla-report.js             # SLA 报表（区间统计/中断切分/降级口径，共用，纯 Node）
+│   ├── diag.js                   # 本机诊断：ping/路由跟踪/TCP/DNS/存活扫描（主进程，纯 Node）
+│   ├── config-backup.js          # 配置备份库（行级 diff、滚动保留，主进程，纯 Node）
+│   ├── config-search.js + worker # 配置备份全文检索（工作线程扫描，主进程，纯 Node）
+│   ├── capacity-store.js         # 容量趋势库（日聚合 + 直方图 P95，跨重启落盘，主进程，纯 Node）
+│   ├── evidence-store.js         # 故障取证库（告警时刻只读输出，滚动保留，主进程，纯 Node）
+│   ├── port-ledger.js            # 端口/线缆台账与 VLAN/规划一致性（共用，纯 Node）
+│   ├── config-deploy.js          # 配置变更下发（闸门/dry-run/回滚/审计，主进程，纯 Node）
+│   ├── snmp-v3.js                # SNMPv3 USM 引擎（验签解密/报文构造，主进程，纯 Node）
+│   ├── event-ack.js              # 事件时间线确认（留痕/备注/计数/撤销，共用，纯 Node）
+│   ├── event-archive.js          # 事件时间线归档（重启不丢、原子写，主进程，纯 Node）
+│   ├── notify-merge.js           # 设备级告警聚合（60 秒窗口摘要，主进程，纯 Node）
+│   ├── disk-quota.js             # 全库字节配额（记账/实扫/写前检查，主进程，纯 Node）
+│   ├── log-search.js + worker    # 监控日志全局搜索（工作线程分块扫描，主进程，纯 Node）
+│   ├── regex-lab.js + worker     # 告警/合规正则工作线程（限时执行防回溯，主进程，纯 Node）
+│   ├── updater.js                # 在线升级器（检查/下载/SHA256 校验/自升级，主进程，纯 Node）
+│   ├── credential-store.js       # 统一凭据库（口令 safeStorage 密文落盘，主进程，纯 Node）
+│   ├── backup-store.js           # 工程备份库（滚动保留、文件名校验，主进程，纯 Node）
+│   ├── svc-tftp.js               # 内置 TFTP 服务器（RFC1350 + blksize/tsize，主进程，纯 Node）
+│   ├── svc-ftp.js                # 内置 FTP 服务器（RFC959 子集：认证/PASV/STOR，主进程，纯 Node）
+│   ├── svc-syslog.js             # 内置 Syslog 服务器（UDP/TCP、按主机日期归档，主进程，纯 Node）
+│   ├── svc-trap.js               # 内置 SNMP Trap 接收器（v1/v2c BER 解析，主进程，纯 Node）
+│   ├── svc-netflow.js            # NetFlow/IPFIX 收集器（v5/v9/v10、TopN、限速，主进程，纯 Node）
+│   ├── net-services.js           # 网络服务管理器（启停/编目/导入备份库，主进程，纯 Node）
+│   ├── ai-llm.js                 # AI 解析（LLM 调用/SSE 流式/提示词/分析记录，主进程，纯 Node）
+│   ├── shell-ui.js               # Web Shell 窗口标签/终端逻辑
+│   ├── webview-ui.js             # 设备管理页窗口标签/内嵌浏览器逻辑
+│   └── app.js                    # 主逻辑（UI、弹窗、撤销、面板、导入导出、监控配置）
 ├── lib/               # 内置离线第三方库：xlsx（SheetJS）、xterm + fit/search 插件（终端模拟器）
 ├── build/             # electron-builder 打包配置（Windows 内置 / Linux 交叉）
 └── test/              # 测试套件（本地开发与验证用）
 ```
 
-> `js/shell.js`、`js/monitor.js`、`js/config-backup.js`、`js/config-search.js`、`js/capacity-store.js`、`js/evidence-store.js`、`js/port-ledger.js`、`js/config-deploy.js`、`js/credential-store.js`、`js/alert-deps.js`、`js/alert-level.js`、`js/webhook-notify.js`（告警外发 Webhook：企业微信/钉钉/飞书消息构造与 HMAC 加签、等级过滤与冷却调度）、`js/link-path.js`、`js/link-monitor.js`、`js/l2-topo.js`、`js/sla-report.js`、`js/event-ack.js`、`js/event-archive.js`、`js/notify-merge.js`、`js/disk-quota.js`、`js/snmp-v3.js`、`js/backup-store.js`、`js/svc-tftp.js`、`js/svc-ftp.js`、`js/svc-syslog.js`、`js/svc-trap.js`、`js/svc-netflow.js`、`js/net-services.js`、`js/maintenance.js`、`js/diag.js`、`js/log-search.js`、`js/regex-lab.js`、`js/ai-llm.js`、`js/updater.js` 为**主进程纯 Node 模块**（不依赖 Electron），可在 Node 测试中直接调用，仅由 `electron-main.js` 经 IPC 桥接给渲染层。
+> 树中标注「纯 Node」的模块不依赖 Electron，可在 Node 环境直接调用，仅由 `electron-main.js` 经 IPC 桥接给渲染层。
 
 ---
 

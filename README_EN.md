@@ -514,7 +514,7 @@ nettopo/
 ├── index.html         # Main window entry (browser/Electron shared)
 ├── shell.html         # Web Shell window (multi-tab terminal)
 ├── webview.html       # Device web-page window (multi-tab embedded browser)
-├── electron-main.js   # Electron main process (windows, Shell/Web/monitoring IPC, event queue, tray)
+├── electron-main.js   # Electron main process: windows, IPC bridges, event queue, tray
 ├── preload.js         # Renderer↔main secure bridge (contextBridge)
 ├── bump-version.js    # Unified version replacement (U.APP_VERSION → three HTMLs / package.json)
 ├── css/
@@ -522,52 +522,56 @@ nettopo/
 │   ├── shell.css      # Web Shell window styles
 │   └── webview.css    # Device web-page window styles
 ├── js/
-│   ├── util.js        # Utilities, CSV, geometry, icons, type registry, sanitization, neighbor parsing, compliance engine
-│   ├── i18n.js        # UI language layer (zh ⇄ EN dictionary, chrome walker; renderer/globalThis + Node dual export)
-│   ├── model.js       # Header mapping, table⇄graph conversion, topology validation
-│   ├── layout.js      # Force-directed layout + rectangle collision separation (zero overlap)
-│   ├── render.js      # SVG rendering, viewport, interactions, resize handle, locate pulse
-│   ├── vsdx.js        # VSDX export (2012 native + built-in ZIP writer)
-│   ├── pdf.js         # PDF export (SVG render + hand-written PDF writer)
-│   ├── shell.js       # SSH/Telnet session manager + one-shot runner (main process, pure Node)
-│   ├── monitor.js     # Background monitoring: polling/probes/alerts/backups/SNMP/sensors/SSH metrics/HTTP certs (main, pure Node)
-│   ├── maintenance.js # Alert silence / maintenance windows (notification suppression policy, main, pure Node)
-│   ├── alert-deps.js  # Alert dependency suppression (root-cause adjudication, main, pure Node)
-│   ├── alert-level.js # Alert levels & graded sounds (main/renderer shared, pure Node)
-│   ├── webhook-notify.js # Alert webhook delivery (WeCom/DingTalk/Feishu payloads & HMAC signing, level filter & cooldown, main, pure Node)
-│   ├── link-path.js   # End-to-end link monitoring: routing/segment targets, vendor ping grammar & echo judging, state machine (shared, pure Node)
-│   ├── link-monitor.js # Link monitor scheduler (interval probes + debounce state machine + events; local ICMP/TCP; main, pure Node)
-│   ├── l2-topo.js     # L2 topology inference (BRIDGE-MIB varbind parsing + FDB intersection, shared, pure Node)
-│   ├── sla-report.js  # Availability (SLA) report (window stats, outage slicing, daily degradation, shared, pure Node)
-│   ├── diag.js        # Local diagnostics: ping/traceroute/TCP ports/DNS/subnet scan (main, pure Node)
-│   ├── config-backup.js # Device config backup library (line diff, rolling retention, main, pure Node)
-│   ├── config-deploy.js # Config change deployment (gates/dry-run/session pipe/rollback sets/audit, main, pure Node)
-│   ├── snmp-v3.js     # SNMPv3 USM engine (key localization, authPriv verify/decrypt, message building, main, pure Node)
-│   ├── event-ack.js   # Event timeline acknowledgment (notes, counts, undo; shared, pure Node)
-│   ├── event-archive.js # Event timeline archive (survives restarts: load/sanitize, debounced save, atomic tmp+rename; main, pure Node)
-│   ├── notify-merge.js # Per-device alert notification aggregation (60s window summary; collect-and-take pure logic; main, pure Node)
-│   ├── disk-quota.js   # Whole-library byte quota (accounting/rescan/pre-write check; main, pure Node)
-│   ├── log-search.js / log-search-worker.js  # Monitor log global search (worker chunked scanning; main, pure Node)
-│   ├── regex-lab.js / regex-lab-worker.js    # Alert/compliance regex worker executor (time-boxed against catastrophic backtracking)
-│   ├── updater.js     # Online updater (GitHub Releases check/download/SHA256/portable swap, main, pure Node)
-│   ├── credential-store.js # Unified credential vault (safeStorage-encrypted at rest, main, pure Node)
-│   ├── backup-store.js  # Project backup library (local dir, rolling retention, filename validation; main)
-│   ├── svc-tftp.js    # Built-in TFTP server (RFC1350 + blksize/tsize, main, pure Node)
-│   ├── svc-ftp.js     # Built-in FTP server (RFC959 subset: auth/PASV·PORT/STOR·RETR, main, pure Node)
-│   ├── svc-syslog.js  # Built-in Syslog server (UDP/TCP, RFC3164/5424, per-host/date archive, main, pure Node)
-│   ├── svc-trap.js    # Built-in SNMP Trap receiver (v1/v2c hand-written BER, standard trap naming, main, pure Node)
-│   ├── svc-netflow.js # Built-in NetFlow/IPFIX collector (v5/v9/IPFIX, detail ring + session TopN, rate limit; main, pure Node)
-│   ├── net-services.js # Network service manager (start/stop, file cataloging, import to backups; main, pure Node)
-│   ├── ai-llm.js      # AI analysis (OpenAI-compatible calls/SSE streaming/prompts/truncation/history, main, pure Node)
-│   ├── shell-ui.js    # Web Shell window tabs/terminal logic
-│   ├── webview-ui.js  # Device web-page window tabs/browser logic
-│   └── app.js         # Main logic (UI, dialogs, undo, panels, import/export, monitoring config)
-├── lib/               # Bundled offline third-party libraries: xlsx (SheetJS), xterm + fit/search add-ons (license files alongside)
+│   ├── util.js                   # Utilities, CSV, geometry, icons, types, neighbor parsing
+│   ├── model.js                  # Header mapping, table<->graph, topology validation
+│   ├── layout.js                 # Force layout + rectangle collision (zero overlap)
+│   ├── render.js                 # SVG rendering, viewport, interactions, resize handles
+│   ├── vsdx.js                   # VSDX export (native format + built-in ZIP writer)
+│   ├── pdf.js                    # PDF export (SVG rendering + hand-written generator)
+│   ├── i18n.js                   # UI language layer: zh/EN dictionaries (renderer)
+│   ├── shell.js                  # SSH/Telnet sessions, one-shot commands (main, pure Node)
+│   ├── monitor.js                # Device monitoring & collection (main, pure Node)
+│   ├── maintenance.js            # Alert silence / maintenance windows (main, pure Node)
+│   ├── alert-deps.js             # Alert dependency suppression (main, pure Node)
+│   ├── alert-level.js            # Alert levels & graded sounds (shared, pure Node)
+│   ├── webhook-notify.js         # Alert webhook: payloads/signing/cooldown (main, pure Node)
+│   ├── link-path.js              # Link monitoring: routing/ping/state (shared, pure Node)
+│   ├── link-monitor.js           # Link monitor scheduler: probe/debounce (main, pure Node)
+│   ├── l2-topo.js                # L2 inference from FDB intersection (shared, pure Node)
+│   ├── sla-report.js             # SLA report: windows/outages/degradation (shared, pure Node)
+│   ├── diag.js                   # Local diagnostics: ping/route/TCP/DNS/scan (main, pure Node)
+│   ├── config-backup.js          # Config backup library: diff + retention (main, pure Node)
+│   ├── config-search.js + worker # Config full-text search in worker (main, pure Node)
+│   ├── capacity-store.js         # Capacity trends: daily aggregates + P95 (main, pure Node)
+│   ├── evidence-store.js         # Alert evidence store: read-only outputs (main, pure Node)
+│   ├── port-ledger.js            # Port ledger, VLAN & plan consistency (shared, pure Node)
+│   ├── config-deploy.js          # Config deploy: gates/dry-run/rollback/audit (main, pure Node)
+│   ├── snmp-v3.js                # SNMPv3 USM engine: verify/decrypt/build (main, pure Node)
+│   ├── event-ack.js              # Event acknowledgment: notes/counts/undo (shared, pure Node)
+│   ├── event-archive.js          # Event timeline archive: survives restarts (main, pure Node)
+│   ├── notify-merge.js           # Per-device alert aggregation: 60s window (main, pure Node)
+│   ├── disk-quota.js             # Whole-library byte quota (main, pure Node)
+│   ├── log-search.js + worker    # Monitor log global search in worker (main, pure Node)
+│   ├── regex-lab.js + worker     # Regex worker executor, time-limited (main, pure Node)
+│   ├── updater.js                # Online updater: check/verify/swap (main, pure Node)
+│   ├── credential-store.js       # Credential vault: OS-encrypted at rest (main, pure Node)
+│   ├── backup-store.js           # Project backup library: rolling retention (main, pure Node)
+│   ├── svc-tftp.js               # Built-in TFTP server (RFC1350) (main, pure Node)
+│   ├── svc-ftp.js                # Built-in FTP server (RFC959 subset) (main, pure Node)
+│   ├── svc-syslog.js             # Built-in Syslog server, per-host archive (main, pure Node)
+│   ├── svc-trap.js               # Built-in Trap receiver: v1/v2c BER (main, pure Node)
+│   ├── svc-netflow.js            # NetFlow/IPFIX collector: v5/v9/v10 (main, pure Node)
+│   ├── net-services.js           # Network services manager (main, pure Node)
+│   ├── ai-llm.js                 # AI analysis: LLM calls, SSE, history (main, pure Node)
+│   ├── shell-ui.js               # Web Shell window tabs/terminal logic
+│   ├── webview-ui.js             # Device web-page window tabs/browser logic
+│   └── app.js                    # Main logic: UI, dialogs, undo, panels, import/export
+├── lib/               # Bundled offline third-party libs: xlsx (SheetJS), xterm
 ├── build/             # electron-builder configs (Windows built-in / Linux cross)
 └── test/              # test suite (local development & verification)
 ```
 
-> `js/shell.js`, `js/monitor.js`, `js/config-backup.js`, `js/config-deploy.js`, `js/credential-store.js`, `js/alert-deps.js`, `js/alert-level.js`, `js/webhook-notify.js`, `js/link-path.js`, `js/link-monitor.js`, `js/l2-topo.js`, `js/sla-report.js`, `js/event-ack.js`, `js/snmp-v3.js`, `js/backup-store.js`, `js/svc-tftp.js`, `js/svc-ftp.js`, `js/svc-syslog.js`, `js/svc-trap.js`, `js/svc-netflow.js`, `js/net-services.js`, `js/maintenance.js`, `js/diag.js`, `js/log-search.js`, `js/regex-lab.js`, `js/ai-llm.js` and `js/updater.js` are **main-process pure-Node modules** (no Electron dependency) — directly testable from Node, bridged to the renderer only via IPC from `electron-main.js`.
+> Modules marked "pure Node" in the tree have no Electron dependency, run directly under Node, and are bridged to the renderer only via IPC from `electron-main.js`.
 
 ---
 
