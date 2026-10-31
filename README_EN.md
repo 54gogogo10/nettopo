@@ -4,7 +4,7 @@ English | [简体中文](README.md)
 
 > **Fully local · Zero install · Zero backend** — Generate topology from link spreadsheets or device neighbor tables in one click, edit and validate on canvas, deliver via PDF / image / Visio / Excel; the desktop edition further provides Web Shell, silent device monitoring, config backup with compliance baselines, an alerting system and AI analysis. **All data stays on your machine.**
 
-![Release](https://img.shields.io/github/v/release/54gogogo10/nettopo) ![License](https://img.shields.io/badge/License-AGPL--3.0_+_additional_terms-blue) ![Platform](https://img.shields.io/badge/Platform-Windows_·_Linux-lightgrey) ![Tests](https://img.shields.io/badge/Unit_tests-2901_passing-brightgreen) ![Tech](https://img.shields.io/badge/Stack-Electron_+_native_SVG-informational)
+![Release](https://img.shields.io/github/v/release/54gogogo10/nettopo) ![License](https://img.shields.io/badge/License-AGPL--3.0_+_additional_terms-blue) ![Platform](https://img.shields.io/badge/Platform-Windows_·_Linux-lightgrey) ![Tech](https://img.shields.io/badge/Stack-Electron_+_native_SVG-informational)
 
 Opening `index.html` in a browser also works (core features available; desktop-only capabilities degrade gracefully).
 
@@ -19,7 +19,7 @@ Opening `index.html` in a browser also works (core features available; desktop-o
 - [Spreadsheet Format](#spreadsheet-format)
 - [Operation Quick Reference](#operation-quick-reference)
 - [Project Structure](#project-structure)
-- [Development & Testing](#development--testing)
+- [Headless CLI](#headless-cli)
 - [Data & Security Notes](#data--security-notes)
 - [Online Upgrade](#online-upgrade)
 - [License](#license)
@@ -564,117 +564,14 @@ nettopo/
 │   └── app.js         # Main logic (UI, dialogs, undo, panels, import/export, monitoring config)
 ├── lib/               # Bundled offline third-party libraries: xlsx (SheetJS), xterm + fit/search add-ons (license files alongside)
 ├── build/             # electron-builder configs (Windows built-in / Linux cross)
-└── test/              # Unit tests, headless e2e, Electron smokes, real-device integration tests
+└── test/              # test suite (local development & verification)
 ```
 
 > `js/shell.js`, `js/monitor.js`, `js/config-backup.js`, `js/config-deploy.js`, `js/credential-store.js`, `js/alert-deps.js`, `js/alert-level.js`, `js/webhook-notify.js`, `js/link-path.js`, `js/link-monitor.js`, `js/l2-topo.js`, `js/sla-report.js`, `js/event-ack.js`, `js/snmp-v3.js`, `js/backup-store.js`, `js/svc-tftp.js`, `js/svc-ftp.js`, `js/svc-syslog.js`, `js/svc-trap.js`, `js/svc-netflow.js`, `js/net-services.js`, `js/maintenance.js`, `js/diag.js`, `js/log-search.js`, `js/regex-lab.js`, `js/ai-llm.js` and `js/updater.js` are **main-process pure-Node modules** (no Electron dependency) — directly testable from Node, bridged to the renderer only via IPC from `electron-main.js`.
 
 ---
 
-## Development & Testing
-
-```bash
-npm start                          # Dev run (Electron)
-node test/run-tests.js             # 2901 unit tests (pure Node; must run green after changes)
-cd test && npm i && node e2e.js    # Headless Chrome e2e suite (needs local Chrome)
-node test/gen-e2e.js               # Regenerate the e2e harness after index.html changes, then run e2e.js
-NETTOPO_LAB_HOST=<lab IP> node test/live.js      # Real-device integration tests (prints help and skips if unset)
-NETTOPO_LAB_HOST=<lab IP> node test/gui-live.js  # Real-device GUI tests (Electron UI + real devices)
-node test/smoke-shell.js           # Electron smoke (needs a desktop; more smokes below)
-npm run build                      # Bump version (U.APP_VERSION + HTML cache stamps + package.json) and rebuild dist/portable/ + .sha256
-node bump-version.js --dry-run     # Preview the version bump without writing
-```
-
-<details>
-<summary><b>Unit test coverage</b> (2901 tests, click to expand the grouped list)</summary>
-
-**Canvas, editing & core model**
-
-- layout, load anti-overlap, performance, regression, quick search, region containers, manual node resize, interface table, multi-mgmt, subnet calc, backup library, sanitization
-- underlay: sanitization & export framing; undo & refresh (undo keeps content, survives refresh)
-- **subnet grouping cache** (subnetPartition/subnetGroupsFrom split equivalence·moving nodes keeps partition)
-
-**Analysis & validation**
-
-- paths, SPOF, subnet analysis, LAG, IPAM
-
-**Import & delivery**
-
-- neighbor parsing, export structures (VSDX/PDF), interactive HTML export
-- **export namespaces & charsets** (root xmlns:xlink; U+FFFE/U+FFFF stripped, emoji kept)
-- **oversized-canvas PDF paging** (multi-page assembly·per-page MediaBox·JPEG bytes embedded)
-
-**Web Shell & connections**
-
-- Web Shell sessions, SFTP file management, session recording parsing, connection bookmarks, tab restore & command palette, one-shot command execution, GBK decoding
-
-**Monitoring collection & scheduling**
-
-- SNMP ifTable/performance collection with response validation, SSH metric parsing & thresholds, HTTP probe & certificate expiry, link utilization overlay, link connectivity monitoring
-- **environment sensors** (ENTITY-SENSOR four-column parsing·precision/scale·temp/fan thresholds·config clamps)
-- **interface error monitoring** (delta rate semantics·wraparound null·threshold-0 semantics·change-edge alerts & recovery·mock agent end-to-end)
-- **scheduler jitter & failure backoff** (phaseOf stable per-key hashing·first-round jitter for own-mode backup/SNMP/HTTP/metrics·reconnect and SNMP polling back off 1× first then 2×–8×·liveness probes never back off to keep SLA sampling)
-- **metric history archive** (performance samples restored across restarts·teardown stash keeps history on task restart·corrupt file falls back)
-- **monitoring via credential vault** (credId resolved in main·explicit fields win·unavailable entry reported honestly·manual path unchanged)
-
-**Alerting**
-
-- alert silence & maintenance windows, event acknowledgment, alert levels, alert dependency suppression, alert-time evidence capture & post-mortem reports
-- **event timeline archive** (survives restarts·acknowledgment & escalation marks persisted·corrupt file falls back to empty without overwriting·500-entry cap & field clamps)
-- **per-device alert aggregation** (first fires immediately·rest merged at the highest level·recovery bypasses·per-device cap counted honestly)
-- **alert webhook** (config normalization·four payload formats with DingTalk/Feishu signing·local fake receiver postJson branches·level filter & cooldown)
-
-**Config backup, diff & deployment**
-
-- config backup full-text search, config-change volatile-line ignore rules & drift summary, cross-device drift compare
-- **restore change sets** (block deletes with context headers·same-key overwrite without redundant undo·Cisco interface/banner manual items)
-- **deployment gates & pre-commands** (do/sudo/separator/absolute-path wrapper normalization·renderer & main process list parity·pre-commands through the same gate with confirmation abort·no session on block·**main-process recheck of alert-class confirmations**)
-
-**Compliance baselines**
-
-- compliance templates, team baseline packs
-
-**Diagnostics, protocols & inspection**
-
-- diagnostics toolbox, subnet liveness scan, MAC·ARP table parsing & endpoint location, cross-vendor interface normalization, L2 inference, batch inspection read-only whitelist, port / cable ledger + VLAN consistency
-- **L3 neighbor continuous monitoring** (debounce 2-round alert/recover·transient flaps silent·config clamps)
-
-**Reports**
-
-- SLA report, capacity trend & 95th percentile, inspection data export
-- **interface traffic period report** (valid-sample averages·peaks·uptime·TopN)
-- **inspection report** (self-contained HTML·no scripts·empty-data degradation)
-
-**Built-in network services**
-
-- built-in services TFTP/FTP/Syslog protocol clients & backup import, Syslog log alert rules
-- SNMP Trap v1·v2c parsing & receiver, **SNMP v3 USM** (key localization·three security tiers·mock proxy end-to-end)
-- **NetFlow/IPFIX collector** (v5 field mapping & duration·v9 template cache isolation per source+sourceId with **bucketed eviction**·per-packet template caps·IPFIX v10·malformed packet safety·**zero-length template no-hang**·UDP end-to-end tail/session aggregation/filter/clear·rate-limit drop counters·net-services config clamps)
-- **NetFlow hourly snapshots** (session TopN appended hourly to JSONL·30-day rolling·time-window query)
-
-**AI**
-
-- **AI LLM** (addresses/prompts/SSE/history/model lists, OpenAI & Claude dual-protocol local fake servers end-to-end / Shell AI command generation)
-- daily-report scheduling
-
-**Credentials, storage & robustness**
-
-- credential vault
-- **disk byte quota** (disk-quota accounting/rescan/symlinks excluded·backup library evicts oldest globally·single-save over quota rejected·delete credits back)
-- **ops-chain robustness** (updater download failure resets the state machine·missing manifest refuses publish·Syslog/Trap quota reclaim only expires old files·cooldown table evicts oldest·TFTP write quotas & catalog caps·audit error-field masking·monitor backup/metric command control-char stripping·AI prompt delimiter neutralization & prototype-key fallback)
-
-**UI, CLI & vendor coverage**
-
-- **UI language i18n** (dictionary hits / fallback to source text / language persistence & reload / key-entry coverage)
-- **CLI backup semantics** (volatile-line ignore rules from the same settings.json as the GUI·skip identical content by default·`--save-same` forces a save)
-- **vendor coverage** (Ruijie OID prefill·Juniper/FortiGate inspection & evidence presets·get read-only whitelisted while execute/config/set still rejected·seven device-side ping syntaxes)
-- **real-device (Huawei S6700 / YunShan OS) regression** (Telnet auto-login with "initial password must change" reported honestly·login takeover stops at the prompt·generic [Y/N] prompts not mistaken for password change·keyword alerts fire on arrival not next cycle·YunShan config timestamps in default ignore rules·**SNMP v3 SHA-2 auth profile**·**rollback change-set real-device viability** — attribute subcommand inverses carry no value and block deletes exit the sub-view first)
-
-</details>
-
-**e2e coverage**: canvas editing/drag undo, delete cascade & multi-step undo/redo, CSV/Excel import, save project & CSV export content assertions, neighbor import, interface table, subnet analysis, SPOF/impact, LAG validation exemption, quick search, multi-sheet, theme switch, browser degradation, plus cross-module integration rounds (CSV export→import round trip, save→open full round trip, link dialog↔interface table consistency, validation↔fix linkage, multi-sheet×undo isolation, type colors↔SVG export consistency, etc.).
-
-### Headless CLI (cli.js)
+## Headless CLI
 
 Runs the main-process pure-Node modules without any UI, for cron inspections, CI compliance gates and scripted backups (exit codes: 0 ok · 1 argument/connection error · 2 compliance violations):
 
@@ -685,98 +582,7 @@ node cli.js compliance --base ./nettopo-cli-data                            # ba
 node cli.js compliance --file running.cfg --pack minimal                    # single-file scan
 ```
 
-Device CSV: `host,username,password,protocol,port` (optional header row; protocol defaults to ssh, port to 22/23). Verified against real Huawei S6700 devices over SSH: inspection output, config backups into the library, and a baseline scan reporting 6 violations.
-
-**Electron smokes** (UI logic against local mock servers, needs a desktop):
-
-```bash
-node test/smoke-shell.js           # Web Shell independent window / multi-tab
-node test/smoke-cred.js            # Credential vault: IPC bridge / encrypted at rest / credId real Telnet login / panel dropdowns
-node test/smoke-alertdeps.js       # Alert dependency suppression: local SSH fake device + real probes
-node test/smoke-backupignore.js    # Config-change ignore rules: IPC validation/persistence, diff verdicts, dialog save
-node test/smoke-teampack.js        # Team baseline pack: UI export blob, dirty-pack preview & drop counts, merge import, prototype keys
-node test/smoke-sla.js             # SLA report: seeded samples via IPC, panel tables & degradation notes, CSV/Excel/HTML exports
-node test/smoke-l2.js              # L2 inference: inject FDBs → link table/shared-segment exclusion, dashed rendering & legend after merge
-node test/smoke-underlay.js        # Underlay: z-order under devices, opacity/hide, adjust-mode drag, SVG export includes it
-node test/smoke-eventack.js        # Event acknowledgment: create event → unacked badge → note dialog → count decrement → undo
-node test/smoke-alertsound.js      # Alert levels & sounds: dialog save & echo, graded sounds/mute/threshold/overrides, timeline badges
-node test/smoke-linkmon.js         # Link monitoring: batch task generation + real packet probes judging loopback up, canvas coloring & sidebar marks
-node test/smoke-crossdiff.js       # Cross-device drift: two seeded backups through the full UI chain
-node test/smoke-opsreport.js       # Ops report set: inspection report / backup restore / environment / traffic report degradation
-node test/smoke-noderesize.js      # Manual node resize: handle drag, content scaling, undo, Shift ratio, auto-size reset
-node test/smoke-backup.js          # Backup manager: IPC library + browse/delete dialogs
-node test/smoke-monitor.js         # Device monitoring collection/log archiving
-node test/smoke-center.js          # Monitor center / config-change events / compliance templates / ZIP export / device icons / tray
-node test/smoke-services.js        # Network services: TFTP/FTP/Syslog real protocol traffic + panel UI + backup import + screenshot review
-```
-
-### Real-device integration tests (test/live.js)
-
-**Real interoperability** beyond mocks and e2e is covered by `test/live.js`: it first deploys "multiple real network devices" on one SSH-reachable Linux lab machine, then runs full-chain tests against them.
-
-```bash
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js                  # deploy → run all → tear down
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js --keep           # keep the environment for debugging
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js --skip-setup     # reuse a deployed environment
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js --only conn,diag # run selected groups only
-NETTOPO_LAB_HOST=192.168.50.148 node test/gui-live.js              # real-device GUI tests (Electron UI + real devices)
-NETTOPO_LAB_HOST=192.168.50.148 node test/gui-live.js --only g13,g14 # selected cases only (g1..g18)
-sudo bash test/live-lab.sh up|down|status                          # deploy/teardown/status on the lab machine
-```
-
-- **Lab environment** (`test/live-lab.sh`): each device = one network namespace running real zebra + bgpd (eBGP peering between devices, real routes and interface counters), sshd (Linux mgmt plane, lab account auth), snmpd (SNMP v2c + v3 auth/authPriv, real net-snmp), FRR vty telnet (real device CLI) and `/usr/local/bin/nt-cli` (vtysh-integrated CLI wrapper). Device management planes publish on high ports of the lab IP (SSH 2201+ / Telnet 2611+ / SNMP 1611+); the lab's own iptables rules, veths and netns are precisely reclaimed on teardown.
-- **Coverage groups**: A connection layer (real SSH/PTY/SFTP/batch inspection/host-fingerprint TOFU/real Telnet CLI) · B device monitoring (liveness probes, SSH metrics, SNMP v2c/v3 identification, ifTable, CPU/memory, real restart detection, link utilization) · C config backup (real running-config into the library, change diff, honest failures, separate-connection mode) · D built-in services & real interoperability (Syslog UDP/TCP, SNMP Trap, TFTP/FTP both ways, hot reload) · E diagnostics toolbox.
-- **Requirements**: the test machine can SSH to the lab host (`NETTOPO_LAB_USER`/`NETTOPO_LAB_PASS`, default a/a, sudo password needed); device→test-machine inbound Syslog/Trap/TFTP/FTP must be allowed. Windows blocks inbound UDP by default — allow by source address (admin PowerShell):
-
-  ```powershell
-  New-NetFirewallRule -DisplayName "NetTopo real-device tests" -Direction Inbound -Action Allow `
-    -Protocol UDP -RemoteAddress <lab IP>
-  New-NetFirewallRule -DisplayName "NetTopo real-device tests TCP" -Direction Inbound -Action Allow `
-    -Protocol TCP -RemoteAddress <lab IP>
-  ```
-
-  Cases that cannot run **skip with a reason**, never misreport as failures. Without `NETTOPO_LAB_HOST` the script prints help and exits 0 (CI-safe).
-
-### Real-device GUI tests (test/gui-live.js)
-
-`test/smoke-*.js` verify UI logic against **local mock servers**; `test/gui-live.js` connects the same UI to **real devices**, verifying the full "UI → main process → real device" chain (launches Electron + CDP drives the UI, same harness as the smokes):
-
-| Case | Coverage |
-| --- | --- |
-| G1 | App boot, desktop bridges (topoShell/topoMonitor/topoBackup) available |
-| G2–G4 | Web Shell: real SSH connect (first SHA256 fingerprint confirm → trust), real command output in terminal (`uname -s` → Linux, `nt-cli show version` → FRRouting), two devices in independent tabs |
-| G5–G9 | Device monitoring: UI configures real device (SSH + SNMP community/port + ifTable + performance OIDs) → monitoring state, sidebar up badge; Monitor Center overview/interfaces (real names & up)/performance (real CPU·mem·sysUpTime); monitor logs on disk with real output & SNMP identification |
-| G10 | Config backup: UI enables backup → real running config lands in the library (hostname & router bgp) → the dialog lists sources with files |
-| G11 | Network services: UI enables Syslog (with alert keyword) / Trap / TFTP → real logs arrive live and marked `s-hit`, real snmptrap in the Trap area, real TFTP transfer in Files |
-| G12 | Diagnostics toolbox: UI-driven real TCP port probe (open/closed honest) and SNMP Walk (real sysName) |
-| G13 | Web Shell · Telnet: real Password prompt → enters FRR CLI (hostname prompt), `show version` with hostname/kernel, `show ip route` real routes |
-| G14 | Web Shell · SFTP panel: real directory browse (lists a fresh /tmp file), selection feedback (size/selected) |
-| G15 | Batch inspection: Linux read-only set over the real device with summaries (success/duration), CSV export |
-| G16 | MAC/ARP locator: real neighbor tables resolve the target IP's MAC (device/interface/source next-hop) |
-| G17 | Compliance check: built-in template scan on the real device's latest backup, pass/violation stats per address |
-| G18 | Real output hits an alert keyword: sidebar device turns alerting, Monitor Center timeline records it |
-
-Requires Electron launchable (`node_modules/electron`); lab environment, variables and inbound rules are identical to `live.js` (both drive `test/live-lab.sh` self-built/self-torn-down; `--keep`/`--skip-setup` shared). Without `NETTOPO_LAB_HOST` it also exits 0.
-
-### Vendor real-device verification (Huawei AR6700)
-
-Beyond the FRR lab, features were verified end-to-end on **two Huawei AR6700 (YunShan OS / VRP V600R025) devices back-to-back**:
-
-- **Module-level full chain** (51 items): Telnet interactive sessions & auto-login, one-shot collection (version / interfaces / ARP / MAC, with credential-masking assertions), keyword alert raise & clear, real running-config backups (no-change-no-file, dual-backup diff locating changed lines), link connectivity monitoring (device-side ping incl. management-VPN fallback, unreachable verdict & break location, state flips), device-side mutual probes
-- **GUI × real-device matrix** (36 items): driven through the real Electron UI — credential vault, liveness probes & on-connect commands, SNMPv3 identification (SHA+AES128) & OSPF Full alerts, dual-device batch inspection, diagnostics Ping/SNMP Walk, ARP/MAC locator, config deployment (read-back applied → reverted → read-back gone), backup center & compare, compliance, SLA report, event timeline, real-time Syslog receipt (`info-center loghost` deployed, undone after verification)
-- Vendor behaviors discovered on real devices (paging `---- More ----` auto-space, `screen-length 0 temporary` pre-command, SNMP weak-algorithm bundle & `source-status all-interface`, trap targets requiring the management VPN instance) are hardened into product code and tests
-
-### Vendor real-device verification (Huawei S6700 · YunShan OS × 4)
-
-On a **4-device Huawei S6700 chain (YunShan OS V600R025C10SPC500)** (s1–s4, LLDP-verified interconnect), a **full-feature GUI verification** was completed: 26 case groups, 80+ assertions driving the real Electron UI through the full "UI → main process → real device" chain — **over both SSH (Stelnet, TOFU fingerprints) and Telnet**, all passing:
-
-- **Design & delivery**: real LLDP neighbor collection builds the topology (mgmt-address pairing), graph building & validation
-- **Web Shell**: SSH/Telnet real logins (SSH fingerprint dialog auto-trusted), command echo, SFTP
-- **Monitoring & collection**: silent monitoring (SSH protocol-level login + TCP probe + keyword alerts + config backup + SNMP v3 collection with SHA-2-256/AES-128), Monitor Center rendering (interfaces / CPU / memory / temperature / 7-day uptime / sysDescr version backfill), batch inspection, diagnostics (TCP/Ping/SNMP v3 Walk), MAC/ARP locator, L2 inference, SLA report, traffic report
-- **Change & rollback**: config deployment (gates → dry-run → mandatory pre-backup → line-by-line → read-back applied) → rollback set (line-by-line inversion) → device-side read-back confirms the marker gone
-- **Network services**: real-time Syslog receipt, SNMP v3 Trap verified receipt, TFTP file receive with one-click import into the backup library
-- **Alert chain**: keyword alert → timeline → acknowledgment, real webhook delivery, link monitoring (local + device-side modes)
-- Vendor behaviors learned on these devices (interactive SNMP v3 user creation, YunShan disabling v2c/SHA-1, the TFTP client blocked by WEAKEA policy, empty BRIDGE-MIB FDB tables, etc.) are honestly recorded and hardened into product adaptations and test assertions
+Device list CSV: `host,username,password,protocol,port` (optional header row; protocol defaults to ssh, port to 22/23 by protocol).
 
 ---
 

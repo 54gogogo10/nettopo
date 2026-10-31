@@ -71,3 +71,6 @@ test/_css-*/
 
 # 大型拓扑生成物（由 test/gen-bigtopo.js 随时再生，不入库）
 test/fixtures/
+
+# README 抽离的测试相关文档（本机保留，不入库）
+/TESTING-LOCAL.md

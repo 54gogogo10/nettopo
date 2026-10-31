@@ -4,7 +4,7 @@
 
 > **纯本地运行 · 零安装 · 零后端** —— 从连线关系表或设备邻居表一键生成拓扑，画布编辑与校验，导出 PDF / 图片 / Visio / Excel 交付；桌面版进一步提供 Web Shell、设备静默监控、配置备份与合规基线检查、告警体系与 AI 解析。**全部数据仅保存在本机。**
 
-![Release](https://img.shields.io/github/v/release/54gogogo10/nettopo) ![License](https://img.shields.io/badge/License-AGPL--3.0_+_附加条款-blue) ![Platform](https://img.shields.io/badge/平台-Windows_·_Linux-lightgrey) ![Tests](https://img.shields.io/badge/单元测试-2901_项全绿-brightgreen) ![Tech](https://img.shields.io/badge/技术栈-Electron_+_原生_SVG-informational)
+![Release](https://img.shields.io/github/v/release/54gogogo10/nettopo) ![License](https://img.shields.io/badge/License-AGPL--3.0_+_附加条款-blue) ![Platform](https://img.shields.io/badge/平台-Windows_·_Linux-lightgrey) ![Tech](https://img.shields.io/badge/技术栈-Electron_+_原生_SVG-informational)
 
 浏览器打开 `index.html` 同样可用（核心功能通用，桌面专属能力自动降级）。
 
@@ -19,7 +19,7 @@
 - [表格格式](#表格格式)
 - [操作速查](#操作速查)
 - [项目结构](#项目结构)
-- [开发与测试](#开发与测试)
+- [CLI 无头模式](#cli-无头模式)
 - [数据与安全说明](#数据与安全说明)
 - [在线升级](#在线升级)
 - [许可证](#许可证)
@@ -567,117 +567,14 @@ nettopo/
 │   └── app.js         # 主逻辑（UI、弹窗、撤销、面板、导入导出、监控配置）
 ├── lib/               # 内置离线第三方库：xlsx（SheetJS）、xterm + fit/search 插件（终端模拟器）
 ├── build/             # electron-builder 打包配置（Windows 内置 / Linux 交叉）
-└── test/              # 单元测试、无头浏览器 e2e、Electron 冒烟、真机集成测试
+└── test/              # 测试套件（本地开发与验证用）
 ```
 
 > `js/shell.js`、`js/monitor.js`、`js/config-backup.js`、`js/config-search.js`、`js/capacity-store.js`、`js/evidence-store.js`、`js/port-ledger.js`、`js/config-deploy.js`、`js/credential-store.js`、`js/alert-deps.js`、`js/alert-level.js`、`js/webhook-notify.js`（告警外发 Webhook：企业微信/钉钉/飞书消息构造与 HMAC 加签、等级过滤与冷却调度）、`js/link-path.js`、`js/link-monitor.js`、`js/l2-topo.js`、`js/sla-report.js`、`js/event-ack.js`、`js/event-archive.js`、`js/notify-merge.js`、`js/disk-quota.js`、`js/snmp-v3.js`、`js/backup-store.js`、`js/svc-tftp.js`、`js/svc-ftp.js`、`js/svc-syslog.js`、`js/svc-trap.js`、`js/svc-netflow.js`、`js/net-services.js`、`js/maintenance.js`、`js/diag.js`、`js/log-search.js`、`js/regex-lab.js`、`js/ai-llm.js`、`js/updater.js` 为**主进程纯 Node 模块**（不依赖 Electron），可在 Node 测试中直接调用，仅由 `electron-main.js` 经 IPC 桥接给渲染层。
 
 ---
 
-## 开发与测试
-
-```bash
-npm start                          # 开发运行（Electron）
-node test/run-tests.js             # 2901 项单元测试（纯 Node，改动后必跑且须全绿）
-cd test && npm i && node e2e.js    # 无头 Chrome 端到端集成测试（需本机 Chrome）
-node test/gen-e2e.js               # index.html 结构变化后再生 e2e 挂具 test/e2e.html
-NETTOPO_LAB_HOST=<实验机IP> node test/live.js      # 真机集成测试（未设变量则打印说明并跳过）
-NETTOPO_LAB_HOST=<实验机IP> node test/gui-live.js  # 真机 GUI 集成测试（Electron 界面 + 真实设备）
-node test/smoke-shell.js           # Electron 冒烟（需本机桌面环境，另有各功能冒烟见下）
-npm run build                      # 升版本（U.APP_VERSION + 三份 HTML 缓存戳 + package.json）并重建便携版产物 dist/portable/ + .sha256 清单
-node bump-version.js --dry-run     # 预览版本变化不写入
-```
-
-<details>
-<summary><b>单元测试覆盖</b>（2901 项，点击展开按领域分组清单）</summary>
-
-**画布、编辑与基础模型**
-
-- 布局、加载防重合、性能、回归、快速搜索、区域容器、节点手动缩放、接口总表、多管理口、子网计算、备份库、数据清洗
-- 底图：清洗与导出取景、撤销与刷新（撤销不清空、刷新后仍在）
-- **画布归组缓存**（subnetPartition/subnetGroupsFrom 拆分等价·坐标变化不改归组）
-
-**分析与校验**
-
-- 路径、单点故障、网段分析、链路聚合、IP 地址管理
-
-**导入与交付**
-
-- 邻居表解析、导出结构（VSDX/PDF）、交互式 HTML 导出
-- **导出件命名空间与字符集**（根元素 xmlns:xlink；U+FFFE/U+FFFF 剔除而 emoji 保留）
-- **超大画布 PDF 分页**（多页 PDF 组装·独立 MediaBox·JPEG 二进制内嵌）
-
-**Web Shell 与连接**
-
-- Web Shell 会话、SFTP 文件管理、会话录像解析、连接书签、标签恢复与命令面板、一次性命令执行 runOneShot、GBK 编码解码
-
-**监控采集与调度**
-
-- SNMP ifTable/性能采集与响应校验、SSH 指标采集解析与阈值、HTTP 探测与证书到期、链路流量叠加、链路连通性监测
-- **环境传感器**（ENTITY-SENSOR 四列解析·precision/scale 换算·温度风扇阈值·配置归一钳制）
-- **接口错包监控**（错包速率差值口径·回绕 null·阈值 0 语义·变化沿告警与恢复·mock agent 端到端）
-- **采集调度错峰与失败退避**（phaseOf 按 key 稳定散列·own 备份/SNMP/HTTP/指标首轮错峰·重连与 SNMP 轮询指数退避首败 1× 封顶 8×·在线探测不退避保采样口径）
-- **指标历史归档**（性能采样跨重启回填·teardown 转存任务重启不清零·坏文件回落）
-- **设备监控接凭据库**（credId 主进程补齐·调用方显式字段优先·档案不可用如实报错·无 credId 手填路径不变）
-
-**告警体系**
-
-- 告警静默与维护窗口、事件确认、告警等级、告警依赖抑制、告警自动取证与复盘报告
-- **事件时间线归档**（重启不丢·确认留痕与升级标记随归档落盘·坏文件回落空表不覆盖·容量 500 条与字段限长）
-- **设备级告警通知聚合**（窗口内首条立即发·后续合并摘要按最高等级·恢复不聚合·单设备缓存上限如实计数）
-- **告警外发 Webhook**（配置归一化·四格式 payload 与钉钉/飞书加签·本地假接收端 postJson 三分支·等级过滤与冷却调度）
-
-**配置备份、比对与下发**
-
-- 配置备份全文检索、配置变更易变行忽略规则与漂移摘要、跨设备配置漂移对比
-- **恢复变更单**（块级删除与子命令补块头·同键覆盖不冗余 undo·思科 interface 与 banner 人工项）
-- **下发闸门与前置命令**（do/sudo/分隔符/绝对路径包装口径归一·渲染层与主进程两份清单逐条一致·前置命令同闸门且触发确认即中止·拦截时不建会话·**告警类确认的主进程复核**（删除/关闭类、自断管理通道各需显式确认））
-
-**合规基线**
-
-- 合规模板、团队基线包
-
-**诊断、协议与巡检**
-
-- 诊断工具箱、网段存活扫描、MAC·ARP 表解析与终端定位、接口名跨厂家规范化、二层拓扑推断、批量巡检只读白名单、端口台账与 VLAN/规划一致性
-- **三层邻居持续监控**（去抖状态机连续 2 轮告警/恢复·瞬时翻动无事件·配置清洗钳制）
-
-**报表**
-
-- 可用性 SLA 报表、容量趋势与 95th、巡检数据导出
-- **接口流量周期报表**（均值只计有效采样·峰值·在线率·TopN）
-- **巡检报告**（自包含 HTML·无脚本·空数据降级）
-
-**内置网络服务**
-
-- 内置网络服务 TFTP/FTP/Syslog 协议级客户端与导入备份、Syslog 日志告警规则
-- SNMP Trap v1·v2c 解析与接收器、**SNMP v3 USM**（密钥本地化·三档安全·mock 代理全链路）
-- **NetFlow/IPFIX 收集器**（v5 字段映射与时长·v9 模板缓存按来源+sourceId 隔离与**分桶淘汰**（外部洪流不挤掉真实设备模板）·单包模板数封顶·IPFIX v10·畸形包安全·**零长度模板不死循环**·UDP 端到端 tail/会话聚合/过滤/清空·限速丢弃计数·net-services 配置钳制）
-- **NetFlow 小时快照**（会话 TopN 每小时落 JSONL·30 天滚动·时间窗查询）
-
-**AI**
-
-- **AI LLM**（地址/提示词/SSE/历史库/模型列表/OpenAI 与 Claude 双协议本地假服务全链路/Shell AI 命令生成）
-- 日报每日调度
-
-**凭据、存储与健壮性**
-
-- 统一凭据库
-- **磁盘字节配额**（disk-quota 记账/实扫/符号链接不计·备份库超限全局淘汰最旧·单份超总配额拒绝·删除负记账）
-- **运维链路健壮性**（升级下载失败复位状态机且不残留·发布缺清单拒绝·Syslog/Trap 名额回收只清过期文件·冷却表淘汰最旧而非清零·TFTP 写入配额与编目扫描上限·审计记录 error 字段打码·监控备份/指标命令控制字符剔除·AI 提示词分隔符中和与原型链键回落）
-
-**界面、CLI 与厂商适配**
-
-- **界面语言 i18n**（词典命中·未命中回落原文·语言持久化与重载沿用·关键词条覆盖校验）
-- **CLI 备份口径**（易变行忽略规则与 GUI 同一份 settings.json·无变化不新增·`--save-same` 强制入库）
-- **厂商覆盖扩展**（锐捷 OID 预填·Juniper/FortiGate 巡检与取证命令集·get 只读白名单放行且 execute/config/set 仍拒·七套设备侧 ping 语法）
-- **真机（华为 S6700 / YunShan OS）回归**（Telnet 自动登录遇「设备要求先修改初始口令」如实上报且交互式不被中止·登录成功后即在提示符处停止接管（不再把设备的口令对话框误判为登录提示）·通用确认提示 [Y/N] 不被误报为初始口令·关键字告警在输出到达后即触发而非等下一周期·YunShan 配置时间戳并入默认忽略规则·**SNMP v3 SHA-2 认证档**（新固件禁用 SHA-1/MD5 时可用，真机 Trap 验签通过）·**回滚变更单真机可用性**（属性型子命令取反不带取值、删块前先退出子视图——真机实测这两条任缺其一都会让回滚中断、新建块删不掉））
-
-</details>
-
-**e2e 覆盖**：画布编辑/拖拽撤销、删除级联与多步撤销重做、CSV/Excel 导入、保存工程与 CSV 导出内容断言、邻居表导入、接口总表、网段分析、单点故障/故障影响、聚合组校验豁免、快速搜索、多图纸、主题切换、浏览器降级，以及跨模块集成回合（CSV 导出→导入往返、保存→打开全量往返、连线弹窗↔接口总表双向一致、校验↔修复联动、多图纸×撤销不串页、类型配色↔导出 SVG 一致等）。
-
-### CLI 无头模式（cli.js）
+## CLI 无头模式
 
 不开界面复用主进程纯 Node 模块，面向 cron 定时巡检、CI 合规门禁与脚本化备份（退出码：0 成功 · 1 参数/连接错误 · 2 合规发现违规）：
 
@@ -688,98 +585,7 @@ node cli.js compliance --base ./nettopo-cli-data                            # �
 node cli.js compliance --file running.cfg --pack 最小基线                    # 单文件扫描
 ```
 
-设备清单 CSV：`host,username,password,protocol,port`（首行可为表头；protocol 缺省 ssh、port 缺省按协议 22/23）。已对华为 S6700 真机实测：SSH 巡检回显、运行配置入库、等保基线扫描 6 项违规。
-
-**Electron 冒烟**（本地 mock 服务器验证界面逻辑，需桌面环境）：
-
-```bash
-node test/smoke-shell.js           # Web Shell 独立窗口/多标签
-node test/smoke-cred.js            # 统一凭据库：IPC 桥 / 口令密文落盘 / credId 真链路 Telnet 登录 / 面板下拉联动
-node test/smoke-alertdeps.js       # 告警依赖抑制：本地 SSH 假设备 + 真探测，上游失联只响一次、根因恢复聚合播报
-node test/smoke-backupignore.js    # 配置变更忽略规则：IPC 校验/落盘、备份对比按规则判定、忽略规则弹窗保存
-node test/smoke-teampack.js        # 团队基线包：界面导出 blob、脏包解析预览与丢弃计数、合并导入落盘、原型污染键拦截
-node test/smoke-sla.js             # 可用性报表：预置采样走 IPC 统计、面板表格与降级提示、CSV/Excel/HTML 导出内容
-node test/smoke-l2.js              # 二层推断：注入转发表→链路表/共享网段排除、合并后画布虚线渲染与图例
-node test/smoke-underlay.js        # 底图：层级在设备之下、透明度/隐藏、调整模式拖动重绘、导出 SVG 带底图
-node test/smoke-eventack.js        # 事件确认：造事件→未确认徽标→备注弹窗确认→计数递减→撤销回退
-node test/smoke-alertsound.js      # 告警等级与提示音：弹窗保存落盘与回显、分级发声/静音/门槛/等级改写、时间线等级徽标
-node test/smoke-linkmon.js         # 链路连通性监测：批量生成任务 + 真发包探测回环地址判连通、画布着色与侧栏标记
-node test/smoke-crossdiff.js       # 跨设备配置漂移对比：预置两设备备份走完整 UI 链路
-node test/smoke-opsreport.js       # 运维报告四件套：巡检报告 / 备份一键恢复 / 环境温度 / 流量报表降级
-node test/smoke-noderesize.js      # 节点方框手动缩放：手柄拖拽、内容同步缩放、撤销、Shift 等比、恢复自适应
-node test/smoke-backup.js          # 备份管理：IPC 备份库 + 弹窗浏览/删除
-node test/smoke-monitor.js         # 设备监控采集/日志归档
-node test/smoke-center.js          # 监控中心 / 配置变更事件 / 合规模板 / ZIP 导出 / 设备图标 / 托盘
-node test/smoke-services.js        # 内置网络服务：TFTP/FTP/Syslog 真实协议流量 + 面板 UI + 导入备份 + 截图走查
-```
-
-### 真机集成测试（test/live.js）
-
-单元测试（mock）与无头浏览器 e2e 覆盖不到的**真实互操作**由 `test/live.js` 兜底：它先在一台可 SSH 登录的 Linux 实验机上自动部署「多台真实网络设备」，再连上去跑全链路。
-
-```bash
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js                  # 部署 → 跑全部 → 拆除
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js --keep           # 保留环境便于排障
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js --skip-setup     # 用已部署好的环境
-NETTOPO_LAB_HOST=192.168.50.148 node test/live.js --only conn,diag # 只跑指定分组
-NETTOPO_LAB_HOST=192.168.50.148 node test/gui-live.js              # 真机 GUI 集成测试（Electron 界面 + 真实设备）
-NETTOPO_LAB_HOST=192.168.50.148 node test/gui-live.js --only g13,g14 # 只跑指定用例（g1..g18）
-sudo bash test/live-lab.sh up|down|status                          # 在实验机上单独部署/拆除/查看
-```
-
-- **实验环境**（`test/live-lab.sh`）：每台设备 = 一个 network namespace，内部真实运行 zebra + bgpd（设备间 eBGP 互联、真路由与接口计数器）、sshd（Linux 层管理口，复用实验机账号认证）、snmpd（SNMP v2c + v3 auth/authPriv、真 net-snmp）、FRR vty telnet（真设备 CLI）与 `/usr/local/bin/nt-cli`（vtysh 集成 CLI 包装）。设备管理面以高位端口发布在实验机 IP 上（SSH 2201+ / Telnet 2611+ / SNMP 1611+）；实验室自己加的 iptables 规则、veth、netns 在拆除时精确回收。
-- **覆盖分组**：A 连接层（真实 SSH/PTY/SFTP/批量巡检/主机指纹 TOFU/真 Telnet CLI）· B 设备监控（在线探测、SSH 指标、SNMP v2c/v3 识别、ifTable、CPU/内存、真实重启检测、链路利用率）· C 配置备份（真实运行配置取回入库、变更 diff、失败如实上报、独立连接模式）· D 内置服务与设备真实互操作（Syslog UDP/TCP、SNMP Trap、TFTP/FTP 双向、服务热更新）· E 诊断工具箱。
-- **环境要求**：测试机能 SSH 登录实验机（`NETTOPO_LAB_USER`/`NETTOPO_LAB_PASS`，默认 a/a，需 sudo 口令）；设备 → 测试机方向的 Syslog/Trap/TFTP/FTP 需放行入站。Windows 默认拦截入站 UDP，按来源地址收窄放行（管理员 PowerShell）：
-
-  ```powershell
-  New-NetFirewallRule -DisplayName "NetTopo 真机集成测试" -Direction Inbound -Action Allow `
-    -Protocol UDP -RemoteAddress <实验机IP>
-  New-NetFirewallRule -DisplayName "NetTopo 真机集成测试 TCP" -Direction Inbound -Action Allow `
-    -Protocol TCP -RemoteAddress <实验机IP>
-  ```
-
-  放行不通时相关用例会**跳过并说明原因**，不会误判为失败。未设置 `NETTOPO_LAB_HOST` 时脚本打印说明并以 0 退出（CI 安全）。
-
-### 真机 GUI 集成测试（test/gui-live.js）
-
-`test/smoke-*.js` 用**本地 mock 服务器**验证界面逻辑；`test/gui-live.js` 把同一套界面接到**真实设备**上，验证「界面 → 主进程 → 真实设备」整条链路（启动 Electron + CDP 驱动界面，与冒烟测试同挂具）：
-
-| 用例 | 覆盖 |
-| --- | --- |
-| G1 | 应用启动、桌面专属桥（topoShell/topoMonitor/topoBackup）可用 |
-| G2–G4 | Web Shell：真机 SSH 连接（首次 SHA256 指纹确认 → 信任）、真机命令输出进终端（`uname -s` → Linux、`nt-cli show version` → FRRouting）、两台真机多标签各自独立 |
-| G5–G9 | 设备监控：界面配置真机（SSH + SNMP 团体字/端口 + ifTable + 性能 OID）→ 状态转 monitoring、侧栏在线标记；监控中心概览/接口流量（真实接口名与 up 状态）/性能（真机 CPU·内存·sysUpTime）；监控日志落盘含真机输出与 SNMP 识别 |
-| G10 | 配置备份：界面开启「配置备份」→ 真机运行配置落库（含 hostname 与 router bgp）→「配置备份」弹窗按地址列出来源与文件 |
-| G11 | 网络服务：界面启用 Syslog（含告警关键字）/ Trap / TFTP → 真机真实日志实时入面板并被标记 `s-hit` 告警、真机 snmptrap 入 Trap 区、真实 TFTP 传输进文件区 |
-| G12 | 诊断工具箱：界面发起真机 TCP 端口探测（开放/关闭如实标注）与 SNMP Walk（含真机 sysName） |
-| G13 | Web Shell · Telnet：真机弹出 Password 提示 → 输入口令进入 FRR CLI（设备名提示符），`show version` 返回带主机名/内核的 CLI 输出、`show ip route` 返回真实路由表 |
-| G14 | Web Shell · SFTP 文件面板：真机目录浏览（列出真机 /tmp 下新建的文件）、选中反馈（大小/已选中） |
-| G15 | 批量巡检：界面按 Linux 只读命令集对真机执行巡检并汇总（成功/耗时明细），结果可导出 CSV |
-| G16 | MAC/ARP 终端定位：界面经真机邻居表查出目标 IP 的 MAC（设备/接口/来源下一跳） |
-| G17 | 配置合规检查：对真机最新配置备份执行内置模板扫描，按地址给出违规/通过统计 |
-| G18 | 真机输出命中告警关键字：侧栏设备标记转告警态，监控中心事件时间线记录该告警 |
-
-需要本机能启动 Electron（`node_modules/electron`）；实验环境、变量、入站放行要求与 `live.js` 完全相同（两者都调用 `test/live-lab.sh` 自建自拆，可共用 `--keep`/`--skip-setup`）。未设置 `NETTOPO_LAB_HOST` 同样以 0 退出。
-
-### 厂商真机验证（华为 AR）
-
-除 FRR 实验室外，功能曾在**华为 AR6700（YunShan OS / VRP V600R025）双机背对背**真机上整链路验证：
-
-- **模块级全链路**（51 项）：Telnet 交互会话与自动登录、一次性采集（version / 接口 / ARP / MAC，含凭据打码断言）、监控关键字告警触发与解除、真实 running-config 备份（无变化不新增、双份 diff 定位变更行）、链路连通性监测（设备侧 ping 含管理 VPN 实例回退、不可达判定与断点定位、状态翻转事件）、双机设备侧互探
-- **GUI × 真机矩阵**（36 项）：经真实 Electron 界面驱动——凭据库、在线探测与连接时命令、SNMPv3 识别（SHA+AES128）与 OSPF Full 告警、双机批量巡检、诊断 Ping/SNMP Walk、ARP/MAC 终端定位、配置变更下发（真机回读生效 → 撤销 → 回读消失）、备份中心与对比、合规检查、SLA 报表、事件时间线、Syslog 真机实时接收（`info-center loghost` 下发，验后撤销）
-- 真机探明的厂商适配口径（分页 `---- More ----` 自动补空格翻页、`screen-length 0 temporary` 前置、SNMP 弱算法包与 `source-status all-interface`、trap 目标须带管理 VPN 实例等）已固化进产品代码与测试
-
-### 厂商真机验证（华为 S6700 · YunShan OS × 4）
-
-在 **4 台华为 S6700（YunShan OS V600R025C10SPC500）** 组成的真机链（s1–s4，LLDP 实测互联）上完成了**全功能 GUI 真机验证**：以 26 组用例、80+ 项断言驱动真实 Electron 界面走完「界面 → 主进程 → 真实设备」整条链路，**SSH（Stelnet，TOFU 指纹）与 Telnet 双协议**各验证一轮，全部通过：
-
-- **设计与交付**：真机 LLDP 邻居采集建图（管理地址配对）、拓扑构建与校验
-- **Web Shell**：SSH/Telnet 真机登录（SSH 指纹弹窗自动信任）、命令回显、SFTP
-- **监控与采集**：静默监控（SSH 协议级登录 + TCP 探测 + 关键字告警 + 配置备份 + SNMP v3 采集组 SHA-2-256/AES-128）、监控中心呈现（接口流量 / CPU / 内存 / 温度 / 近 7 天在线率 / sysDescr 版本回填）、批量巡检、诊断工具箱（TCP/Ping/SNMP v3 Walk）、MAC/ARP 终端定位、二层拓扑推断、SLA 报表、流量报表
-- **变更与回滚**：配置变更下发（安全闸门 → dry-run → 强制前置备份 → 逐行下发 → 回读生效）→ 回滚变更单（逐行求逆）→ 设备侧回读确认标记消失
-- **网络服务**：Syslog 实时接收真机日志、SNMP v3 Trap 验签接收、TFTP 收文件并一键导入备份库
-- **告警链路**：关键字告警 → 事件时间线 → 确认留痕、Webhook 真实外发、链路连通性监测（本机 + 设备侧双模式）
-- 真机探明的厂商口径（SNMP v3 用户交互式建号、YunShan 禁 v2c/SHA-1、TFTP 客户端被 WEAKEA 策略禁用、BRIDGE-MIB FDB 表为空等）已如实记录并固化为产品适配与测试断言
+设备清单 CSV：`host,username,password,protocol,port`（首行可为表头；protocol 缺省 ssh、port 缺省按协议 22/23）。
 
 ---
 
