@@ -16,6 +16,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { RegexLab } = require('./regex-lab.js');
 const { ConfigBackupStore, sameAfterIgnore } = require('./config-backup.js');
+const { maskSecrets: maskSecretLine } = require('./config-deploy.js');
 const { DiskQuota } = require('./disk-quota.js');
 
 /** 文件名/目录名安全化：去掉 Windows 与常见控制字符，去空白、限长。
@@ -1459,7 +1460,7 @@ class MonitorManager extends EventEmitter {
       alerting: false, alertInfo: null, _cycleActive: false, _alertPending: [], _alertPendingChars: 0, _alertChecking: false,
       // 凭据掩码（日志防回显泄密）：密码/私钥口令/跳板密码出现在设备输出时写日志前打码
       pwMasks: [cfg.password, cfg.keyPassphrase, cfg.jump && cfg.jump.password, cfg.jump && cfg.jump.keyPassphrase]
-        .filter(s => typeof s === 'string' && s.length >= 3),
+        .filter(s => typeof s === 'string' && s.length > 0),
       backupTimer: null, backupRunning: false, backupLast: null, _backupCap: null,
       sid: null, state: 'connecting', statusText: '连接中…',
       enabled: true, stopping: false, fatal: false,
@@ -1793,7 +1794,9 @@ class MonitorManager extends EventEmitter {
     if (masks && masks.length) {
       for (const p of masks) { if (out.indexOf(p) >= 0) out = out.split(p).join('******'); }
     }
-    return out;
+    // 关键字打码（与 DeployStore/WebShell 审计日志同源口径）：精确串只覆盖连接口令本身，
+    // `enable <密码>`、配置行内的 community/password 值同样不该明文落监控日志
+    return out.split('\n').map((l) => maskSecretLine(l).text).join('\n');
   }
   _logLine(job, text, preMasked) {
     // 已拆除任务不再写日志：teardown 已关流并移出 jobs，迟到路径（采集/备份 await 期间恰好停止）
@@ -2193,9 +2196,14 @@ class MonitorManager extends EventEmitter {
     const perf = job.sysinfo.perf || {};
     const now = Date.now();
     const sample = { ts: now, up: null, cpu: null, mem: null, temp: null, fanMin: null, fanCount: 0, watts: null };
+    // 纯性能任务（未开接口流量）同样需要「全部查询失败 → 置退避信号」：否则设备关机后
+    // 每轮照发多个 3 秒超时的 UDP GET，永远进不了 _pollSnmp 的指数退避（与 ifTable 路径口径一致）
+    let pq = 0, pqOk = 0;
+    const pGet = async (...a) => { pq++; const r = await snmpGetValue(...a); if (r && r.ok) pqOk++; return r; };
+    const pWalk = async (...a) => { pq++; const r = await snmpWalk(...a); if (r && r.ok) pqOk++; return r; };
     // sysUpTime（TimeTicks，1/100 秒）：骤减超过 5 分钟刻度视为设备重启（容忍采样抖动）
     if (job.sysinfo.sysUpTime) {
-      const r = await snmpGetValue(host, target, OID_SYSUPTIME, 3000, port);
+      const r = await pGet(host, target, OID_SYSUPTIME, 3000, port);
       if (!job.enabled || job.stopping) return; // GET 期间任务拆除：迟到结果丢弃
       if (r.ok && Number.isFinite(Number(r.value))) {
         const up = Number(r.value);
@@ -2214,17 +2222,17 @@ class MonitorManager extends EventEmitter {
     const memMode = MEM_MODES.indexOf(perf.memMode) >= 0 ? perf.memMode : (perf.memFreeOid ? 'usedfree' : 'percent');
     // CPU 利用率（%）：换算语义见 cpuPctOf（direct / idle100）
     if (perf.enabled && perf.cpuOid) {
-      const r = await snmpGetValue(host, target, perf.cpuOid, 3000, port);
+      const r = await pGet(host, target, perf.cpuOid, 3000, port);
       if (r.ok) sample.cpu = cpuPctOf(cpuMode, r.value);
     }
     // 内存占用：换算语义见 memPctOf（percent / usedfree / totalavail）
     if (perf.enabled && perf.memUsedOid) {
-      const ru = await snmpGetValue(host, target, perf.memUsedOid, 3000, port);
+      const ru = await pGet(host, target, perf.memUsedOid, 3000, port);
       if (ru.ok) {
         if (memMode === 'percent') {
           sample.mem = memPctOf('percent', ru.value);
         } else if (perf.memFreeOid) {
-          const rf = await snmpGetValue(host, target, perf.memFreeOid, 3000, port);
+          const rf = await pGet(host, target, perf.memFreeOid, 3000, port);
           sample.mem = memPctOf(memMode, ru.value, rf.ok ? rf.value : NaN);
         }
       }
@@ -2233,7 +2241,7 @@ class MonitorManager extends EventEmitter {
     let envSensors = null;
     if (perf.env && perf.env.enabled) {
       if (perf.env.mode === 'custom' && perf.env.tempOid) {
-        const r = await snmpGetValue(host, target, perf.env.tempOid, 3000, port);
+        const r = await pGet(host, target, perf.env.tempOid, 3000, port);
         if (r.ok) {
           const v = Number(r.value);
           if (Number.isFinite(v)) {
@@ -2242,10 +2250,10 @@ class MonitorManager extends EventEmitter {
           }
         }
       } else {
-        const tw = await snmpWalk(OID_ENV_TYPE, host, target, 3000, port);
-        const sw = await snmpWalk(OID_ENV_SCALE, host, target, 3000, port);
-        const pw = await snmpWalk(OID_ENV_PREC, host, target, 3000, port);
-        const vw = await snmpWalk(OID_ENV_VALUE, host, target, 3000, port);
+        const tw = await pWalk(OID_ENV_TYPE, host, target, 3000, port);
+        const sw = await pWalk(OID_ENV_SCALE, host, target, 3000, port);
+        const pw = await pWalk(OID_ENV_PREC, host, target, 3000, port);
+        const vw = await pWalk(OID_ENV_VALUE, host, target, 3000, port);
         if (vw.ok && vw.varbinds.length) {
           envSensors = parseEnvSensors(tw, sw, pw, vw);
           if (envSensors.temps.length) sample.temp = Math.max.apply(null, envSensors.temps.map(s => s.v));
@@ -2254,6 +2262,7 @@ class MonitorManager extends EventEmitter {
         }
       }
     }
+    if (pq && !pqOk) job._snmpPollFailed = true; // 本轮一个 SNMP 响应都没有：设备不可达，置退避信号
     if (sample.up == null && sample.cpu == null && sample.mem == null && sample.temp == null && sample.fanMin == null && sample.watts == null) return;
     if (!job.enabled || job.stopping) return; // CPU/内存 GET 期间任务拆除：迟到样本丢弃
     job.perfHist.push(sample);

@@ -4629,10 +4629,12 @@ async function restoreMonitorCfgFromProject(raw) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
     const hosts = (normalizeMonitorHosts(v) || []).map(h => {
       const clean = Object.assign({}, h);
-      // 工程文件只接受密文/空：明文机密一律丢弃（与密码同语义）；跳板字段白名单重建
-      for (const f of MON_SECRET_FIELDS) {
+      // 工程文件只接受密文/空：明文机密一律丢弃（与密码同语义）；跳板字段白名单重建。
+      // community 例外：旧版工程以明文携带，保留原样（下次保存统一加密），不静默丢数据
+      for (const f of MON_SECRET_STRICT_DROP) {
         clean[f] = (typeof clean[f] === 'string' && (clean[f] === '' || clean[f].indexOf(SECRET_PREFIX) === 0)) ? clean[f] : '';
       }
+      if (typeof clean.community === 'string') clean.community = clean.community.slice(0, 128); else clean.community = '';
       if (clean.jump && typeof clean.jump === 'object' && String(clean.jump.host || '').trim()) {
         clean.jump = {
           host: String(clean.jump.host).trim().slice(0, 256),
@@ -8568,6 +8570,8 @@ function wire() {
     for (const [did, ms] of Object.entries(replayActive.saved || {})) {
       if (ms) state.monitorStatus[did] = ms; else delete state.monitorStatus[did];
     }
+    // 还原进入回放前的叠加开关偏好
+    if (replayActive.overlayPrev != null) { try { localStorage.setItem(MON_OVERLAY_KEY, replayActive.overlayPrev); } catch (e) { /* ignore */ } }
     replayActive = null;
     const btn = document.getElementById('urToggle');
     if (btn) { btn.textContent = '进入回放'; }
@@ -8627,8 +8631,10 @@ function wire() {
       for (const did of new Set(Object.keys(state.monitorCfg || {}).concat(Object.keys(state.monitorStatus || {})))) {
         saved[did] = state.monitorStatus[did] || null;
       }
-      replayActive = { saved, at: parseInt(slider.value, 10) };
-      try { localStorage.setItem(MON_OVERLAY_KEY, '1'); } catch (e) { /* ignore */ }
+      // 记忆叠加开关原值：回放强制开启叠加，退出时还原——原本没开叠加的用户不应被静默改掉持久化偏好
+      let overlayPrev = '1';
+      try { overlayPrev = localStorage.getItem(MON_OVERLAY_KEY) || '0'; localStorage.setItem(MON_OVERLAY_KEY, '1'); } catch (e) { /* ignore */ }
+      replayActive = { saved, at: parseInt(slider.value, 10), overlayPrev };
       const btn = ov.querySelector('#urToggle');
       btn.textContent = '退出回放';
       applyReplay();
@@ -8922,26 +8928,30 @@ function wire() {
       playAlertSound(info.level, info.volume);
     });
   }
-  // 链路连通性监测：逐段结果与状态翻转（主进程已记事件时间线并弹通知，这里只更新界面与画布）
-  if (window.topoLink && window.topoLink.onResult) {
-    window.topoLink.onResult((info) => {
-      if (!info || !info.key) return;
-      if (!state.linkStatus || typeof state.linkStatus !== 'object') state.linkStatus = {};
-      state.linkStatus[info.key] = info;
-      syncLinkMonOverlay();
-      refreshPanel();   // 侧栏链路标记
+  // 链路连通性监测：逐段结果与状态翻转（主进程已记事件时间线并弹通知，这里只更新界面与画布）。
+  // 联动做了两级收敛：侧栏整表重建仅在状态翻转时发生（仅 latency 抖动不触发）；监控中心/
+  // 链路监测弹窗的全表视图刷新按 500ms 去抖合并——数百任务的工程每个探测间隔原本会触发
+  // 数百次 refreshPanel + 全表 innerHTML，画布操作明显掉帧
+  const linkStateSig = (info) => [info.state || '', info.baselined ? 1 : 0].join('|');
+  let linkViewTimer = null;
+  const applyLinkInfo = (info) => {
+    if (!info || !info.key) return;
+    if (!state.linkStatus || typeof state.linkStatus !== 'object') state.linkStatus = {};
+    const prev = state.linkStatus[info.key];
+    state.linkStatus[info.key] = info;
+    syncLinkMonOverlay();
+    if (!prev || linkStateSig(prev) !== linkStateSig(info)) refreshPanel();   // 侧栏链路标记（状态翻转才全表重建）
+    if (linkViewTimer) return; // 已有待执行的去抖刷新：本条结果会随该次刷新一并呈现
+    linkViewTimer = setTimeout(() => {
+      linkViewTimer = null;
       for (const fn of linkViewRefreshers) { try { fn(); } catch (e) { /* 单个视图刷新失败不影响其余 */ } }
-    });
+    }, 500);
+  };
+  if (window.topoLink && window.topoLink.onResult) {
+    window.topoLink.onResult(applyLinkInfo);
   }
   if (window.topoLink && window.topoLink.onState) {
-    window.topoLink.onState((info) => {
-      if (!info || !info.key) return;
-      if (!state.linkStatus || typeof state.linkStatus !== 'object') state.linkStatus = {};
-      state.linkStatus[info.key] = info;
-      syncLinkMonOverlay();
-      refreshPanel();
-      for (const fn of linkViewRefreshers) { try { fn(); } catch (e) { /* ignore */ } }
-    });
+    window.topoLink.onState(applyLinkInfo);
   }
   if (window.topoMonitor && window.topoMonitor.onBackup) {
     window.topoMonitor.onBackup((info) => {
@@ -9016,8 +9026,12 @@ const SECRET_PREFIX = 'enc:';
 function secureBridge() {
   return (window.topoSecure && window.topoSecure.encryptSecret && window.topoSecure.decryptSecret) ? window.topoSecure : null;
 }
-/** 监控配置中的机密字段（密码 / 私钥口令 / 私钥内容），落盘与工程快照统一走 enc: 密文 */
-const MON_SECRET_FIELDS = ['password', 'keyPass', 'privateKey', 'snmpV3AuthPass', 'snmpV3PrivPass'];
+/** 监控配置中的机密字段（密码 / 私钥口令 / 私钥内容 / SNMP 凭据），落盘与工程快照统一走 enc: 密文。
+ *  community（v2c 团体字）等同设备凭据：明文随 localStorage / .nettopo 工程分发会泄漏全网读社区串，
+ *  与「口令密文落盘」口径一致后才补入；但旧版本工程以明文携带 community——恢复路径对它网开一面
+ *  （保持原样、下次保存即加密），否则升级后打开旧工程会静默丢掉全部团体字 */
+const MON_SECRET_FIELDS = ['password', 'keyPass', 'privateKey', 'snmpV3AuthPass', 'snmpV3PrivPass', 'community'];
+const MON_SECRET_STRICT_DROP = ['password', 'keyPass', 'privateKey', 'snmpV3AuthPass', 'snmpV3PrivPass']; // 工程恢复时明文一律丢弃的字段
 
 /** 单个机密值加密（无桥/失败返回空串） */
 async function encryptSecretValue(sec, val) {
@@ -9992,6 +10006,9 @@ async function reconcileLinkMon() {
       else { delete sent[key]; toast('链路监测「' + t.name + '」启动失败：' + ((res && res.error) || '未知错误')); }
     }
     await syncLinkStatus();
+  } catch (e) {
+    // 桥断/主进程异常：如实提示，不再以 unhandled rejection 形式漏出（置脏重跑语义由 finally 保留）
+    toast('链路监测与后台对齐失败：' + String((e && e.message) || e), 'error');
   } finally {
     reconcileLinkMon._busy = false;
     if (reconcileLinkMon._dirty) { reconcileLinkMon._dirty = false; reconcileLinkMon(); }
@@ -10957,7 +10974,14 @@ function openMonitorConfig(id) {
     }).catch(() => {});
   }
 
+  let saving = false; // 重入守卫：保存按钮与每行输入框的 Enter 都直连 doSave，连点两次会把
+  // 刚 applyMonitor 启动的任务整批 teardown 重启（连接闪断、日志重开、定时器全部重置）
   const doSave = async () => {
+    if (saving) return;
+    saving = true;
+    try { await doSaveInner(); } finally { saving = false; }
+  };
+  const doSaveInner = async () => {
     const rows = [...listEl.querySelectorAll('.mon-host-row')].map(rowEl => {
       const alerts = rowEl.querySelector('.mh-alerts').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => {
         const i = s.indexOf('#');
@@ -13812,7 +13836,8 @@ function openMonitorCenter() {
           if (ev.ackAt) {
             confirmBox('撤销该事件的确认？（' + (ev.detail || '').slice(0, 60) + '）').then(async (yes) => {
               if (!yes) return;
-              const r = await window.topoMonitor.eventUnack({ ts });
+              let r;
+              try { r = await window.topoMonitor.eventUnack({ ts }); } catch (e) { toast('撤销失败：' + String((e && e.message) || e), 'error'); return; }
               if (!r || !r.ok) { toast('撤销失败：' + ((r && r.error) || '未知错误')); return; }
               toast('已撤销确认（未确认 ' + r.unacked + ' 条）');
               load();
@@ -13825,10 +13850,12 @@ function openMonitorCenter() {
             fields: [{ name: 'note', label: '备注（可留空，便于值班交接）', value: '', ph: '如：已联系机房现场确认，等待备件' }],
             submit: '确认',
             onSubmit: async (v) => {
-              const r = await window.topoMonitor.eventAck({ ts, note: v.note || '' });
-              if (!r || !r.ok) { toast('确认失败：' + ((r && r.error) || '未知错误')); return; }
+              let r;
+              try { r = await window.topoMonitor.eventAck({ ts, note: v.note || '' }); } catch (e) { toast('确认失败：' + String((e && e.message) || e), 'error'); return false; }
+              if (!r || !r.ok) { toast('确认失败：' + ((r && r.error) || '未知错误')); return false; }
               toast('已确认' + (v.note ? '（备注：' + v.note + '）' : '') + '　剩余未确认 ' + r.unacked + ' 条');
               load();
+              return true;
             }
           });
         };
@@ -13852,9 +13879,16 @@ function openMonitorCenter() {
     } catch (e) { jobsEl.innerHTML = '<div class="mc-empty">加载失败</div>'; }
   }
   // 实时事件刷新
-  const refreshOn = () => {
-    if (document.body.contains(ov)) load();
-  };
+  const refreshOn = (() => {
+    // 五路事件（状态/探测/告警/备份/重启）在同一探测周期内每台设备各发一条，
+    // 直接逐条 load() 会造成 N 台设备每 30 秒 N 次整页全量重建（事件时间线滚动位置反复重置）。
+    // 600ms 去抖把同批事件合并为一次刷新，语义仍是最终一致
+    let t = null;
+    return () => {
+      if (t) clearTimeout(t);
+      t = setTimeout(() => { t = null; if (document.body.contains(ov)) load(); }, 600);
+    };
+  })();
   // 接口流量实时推送：只更新缓存与当前设备详情，不整页刷新（避免其他页签闪烁）
   if (window.topoMonitor && window.topoMonitor.onIfTraffic) {
     const off = window.topoMonitor.onIfTraffic((info) => {
