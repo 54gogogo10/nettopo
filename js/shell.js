@@ -8,6 +8,7 @@ const path = require('path');
 const net = require('net');
 const { StringDecoder } = require('string_decoder');
 const { Client } = require('ssh2');
+const { maskSecrets: maskSecretLine } = require('./config-deploy.js');
 
 const IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240;
 const OPT_ECHO = 1, OPT_SGA = 3, OPT_NAWS = 31;
@@ -368,7 +369,7 @@ class ShellManager extends EventEmitter {
       const rec = { stream: null, hostSan, port: base.port, bytes: 0, seq: 0,
         // 凭据掩码：恶意服务端可在认证后回显密码，原样留痕会把凭据写进日志文件——写前打码
         masks: [base.password, base.keyPassphrase, base.jump && base.jump.password, base.jump && base.jump.keyPassphrase]
-          .filter(s => typeof s === 'string' && s.length >= 3) };
+          .filter(s => typeof s === 'string' && s.length > 0) };
       rec.stream = this._makeLogStream(rec, dateDir, fname);
       rec.stream.write('[' + logStamp() + '] ===== 会话开始 ' + String(base.protocol).toUpperCase() + ' ' + base.host + ':' + base.port + ' 用户名: ' + base.username + ' =====\r\n');
       return rec;
@@ -390,8 +391,14 @@ class ShellManager extends EventEmitter {
         rec.stream = this._makeLogStream(rec, dateDir, fname);
       }
       let out = data;
-      if (typeof out === 'string' && rec.masks && rec.masks.length) {
-        for (const p of rec.masks) { if (out.indexOf(p) >= 0) out = out.split(p).join('******'); }
+      if (typeof out === 'string') {
+        if (rec.masks && rec.masks.length) {
+          for (const p of rec.masks) { if (out.indexOf(p) >= 0) out = out.split(p).join('******'); }
+        }
+        // 关键字打码（与 DeployStore 同源口径）：精确串匹配只覆盖连接口令本身，
+        // `enable <密码>`、`snmp-agent community XyZ` 这类**配置行内**的凭据仍会随回显落盘——
+        // 审计日志保留 90 天且可能随备份/同步盘外流，必须与「凭据绝不进审计文件」口径一致
+        out = out.split('\n').map((l) => maskSecretLine(l).text).join('\n');
       }
       rec.stream.write(typeof out === 'string' ? out : Buffer.from(out)); // 原样留痕（设备回显即含用户命令）
     } catch (e) { try { rec.stream = null; } catch (e2) { /* ignore */ } }
@@ -420,7 +427,7 @@ class ShellManager extends EventEmitter {
       if (!base) continue;
       for (const s of [base.password, base.keyPassphrase,
         base.jump && base.jump.password, base.jump && base.jump.keyPassphrase]) {
-        if (typeof s === 'string' && s.length >= 3 && out.indexOf(s) < 0) out.push(s);
+        if (typeof s === 'string' && s.length > 0 && out.indexOf(s) < 0) out.push(s);
       }
     }
     return out;
@@ -588,7 +595,7 @@ class ShellManager extends EventEmitter {
         typeof opts.keyPassphrase === 'string' ? opts.keyPassphrase : '',
         opts.jump && typeof opts.jump.password === 'string' ? opts.jump.password : '',
         opts.jump && typeof opts.jump.keyPassphrase === 'string' ? opts.jump.keyPassphrase : '']
-        .filter(s => s.length >= 3);
+        .filter(s => typeof s === 'string' && s.length > 0); // 非空即打码：1~2 字符口令同样不该明文回显/落盘
       const sleep = (ms) => new Promise(x => setTimeout(x, ms));
       const eol = protocol === 'telnet' ? '\r\n' : '\n';
       // 就绪/提示符判据（与 monitor.js PROMPT_RE 同形态，不锚定行尾：首包提示符常与协商残渣粘连）
@@ -849,7 +856,7 @@ class ShellManager extends EventEmitter {
         typeof opts.keyPassphrase === 'string' ? opts.keyPassphrase : '',
         opts.jump && typeof opts.jump.password === 'string' ? opts.jump.password : '',
         opts.jump && typeof opts.jump.keyPassphrase === 'string' ? opts.jump.keyPassphrase : '']
-        .filter(s => s.length >= 3);
+        .filter(s => typeof s === 'string' && s.length > 0); // 非空即打码：1~2 字符口令同样不该明文回显/落盘
       const sleep = (ms) => new Promise(x => setTimeout(x, ms));
       const eol = protocol === 'telnet' ? '\r\n' : '\n';
       const PROMPT_RE = /^[A-Za-z0-9_.\-\[\]()/:<> +]{0,80}[>#\]]/;
@@ -1508,14 +1515,17 @@ class ShellManager extends EventEmitter {
         if (loginPhase === 0) { loginPhase = 1; send(String(o.username) + '\r\n'); }
         // phase 1 的重复 Username:（重印提示）不重复发送，等 Password:
       } else if (/password[ \t]*[:：][ \t]*$/i.test(loginBuf)) {
+        // 口令发送前剔除 C0 控制字符：真实终端上口令本就无法输入 \r\n 等控制符；
+        // 恶意工程/表格把口令字段填成「x\r\n<命令>」时，不剔除会在自动登录阶段注入额外命令行
+        const pw = String(o.password || '').replace(/[\u0000-\u001f\u007f]/g, '');
         if (loginPhase === 2) {
           if (loginPwdRetry) { loginFail('Telnet 认证失败：密码被设备拒绝'); return; }
           loginPwdRetry = true; // 密码提示重印（探测空行落在提示上）：容忍一次重发
-          send(String(o.password) + '\r\n');
+          send(pw + '\r\n');
           return;
         }
         loginPhase = 2; // phase 0/1：有些设备只要密码不要用户名
-        send(String(o.password) + '\r\n');
+        send(pw + '\r\n');
       }
     };
     const sendNaws = () => {

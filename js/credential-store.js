@@ -203,7 +203,8 @@ class CredentialStore {
     // 加密适配器抛异常与返回空密文同口径归入「加密失败」，不上抛；编辑场景（条目原本已有密文、
     // 用户填了新口令）时跳过赋值意味着旧密文继续生效，文案必须如实说「口令保持为原来的值未更新」——
     // 写「口令未保存」会让用户以为这条凭据没有口令，实际旧口令还在被监控/备份使用
-    let warn = '';
+    // 告警逐字段聚合（此前 warn 互相覆盖，多字段同时加密失败时只剩最后一个字段的提示）
+    const warns = [];
     const secretFields = [['password', 'pwdEnc'], ['privateKey', 'keyEnc'], ['keyPassphrase', 'keyPassEnc']];
     for (const [inKey, storeKey] of secretFields) {
       if (!Object.prototype.hasOwnProperty.call(p, inKey) || p[inKey] === undefined || p[inKey] === null) continue;
@@ -218,9 +219,10 @@ class CredentialStore {
       }
       if (c) { entry[storeKey] = c; continue; }
       const kept = !isNew && !!entry[storeKey]; // 编辑且原密文仍在：失败后旧口令保留生效
-      warn = (this.encrypt ? '系统加密失败：' : '系统加密不可用：')
-        + (kept ? '口令保持为原来的值未更新（其余字段已保存）' : '口令未保存（其余字段已保存）');
+      warns.push((this.encrypt ? '系统加密失败：' : '系统加密不可用：')
+        + (kept ? '口令保持为原来的值未更新（其余字段已保存）' : '口令未保存（其余字段已保存）'));
     }
+    const warn = warns.join('；');
     if (p.isDefault) {
       // 默认项唯一：新默认设定时清掉旧默认（否则「默认凭据」在界面上自相矛盾）
       for (const e of entries) if (e.id !== entry.id) e.isDefault = false;
@@ -251,7 +253,9 @@ class CredentialStore {
     return w.ok ? { ok: true, removed: 1 } : { ok: false, error: w.error };
   }
 
-  /** 解析单条凭据为可连接形态（明文只在主进程内存中短暂存在）。返回 {ok, cred} */
+  /** 解析单条凭据为可连接形态（明文只在主进程内存中短暂存在）。返回 {ok, cred, warn}：
+   *  warn 在「条目存有密文但本机解不开」（DPAPI 密钥随换机/重装变化）时给出，
+   *  口令置空——表象是认证失败，实为密钥失效，不提示会把排障方向带偏 */
   resolve(id) {
     const key = String(id == null ? '' : id);
     if (!ID_RE.test(key)) return { ok: false, error: '非法的凭据标识' };
@@ -259,20 +263,23 @@ class CredentialStore {
     if (!loaded.ok) return { ok: false, error: loaded.error };
     const e = loaded.entries.find(x => x.id === key);
     if (!e) return { ok: false, error: '凭据不存在（可能已被删除）' };
+    let decFailed = false;
     const dec = (v) => {
       const raw = String(v || '');
       if (!raw) return '';
-      if (!this.decrypt) return '';
-      try { return String(this.decrypt(raw) || ''); } catch (err) { return ''; }
+      if (!this.decrypt) { decFailed = true; return ''; }
+      try {
+        const out = String(this.decrypt(raw) || '');
+        if (!out) { decFailed = true; }
+        return out;
+      } catch (err) { decFailed = true; return ''; }
     };
-    return {
-      ok: true,
-      cred: {
-        id: e.id, name: e.name, username: e.username,
-        password: dec(e.pwdEnc), privateKey: dec(e.keyEnc), keyPassphrase: dec(e.keyPassEnc),
-        protocol: e.protocol, port: e.port, preCmd: e.preCmd, vendor: e.vendor
-      }
+    const cred = {
+      id: e.id, name: e.name, username: e.username,
+      password: dec(e.pwdEnc), privateKey: dec(e.keyEnc), keyPassphrase: dec(e.keyPassEnc),
+      protocol: e.protocol, port: e.port, preCmd: e.preCmd, vendor: e.vendor
     };
+    return { ok: true, cred, warn: decFailed ? '本机加密密钥已变化（换机/重装/换用户），该条凭据的口令无法解密，请重新编辑保存' : '' };
   }
 
   /** 批量解析（按给定顺序，忽略不存在项）。供「一个会话里按顺序试多组凭据」的探测流程使用 */

@@ -1164,6 +1164,9 @@ function credPatchOf(p) {
   const r = credStore.resolve(String(id));
   if (!r.ok) return { ok: false, error: '凭据不可用：' + (r.error || '') };
   const c = r.cred;
+  // 解密失败（DPAPI 密钥随换机/重装变化）：明文口令为空还继续连接只会一路认证失败，
+  // 把原因如实带回调用方（连接错误信息里可见），排障方向不被「密码错误」带偏
+  if (r.warn && !(c.password || c.privateKey)) return { ok: false, error: '凭据不可用：' + r.warn };
   const patch = { username: c.username, password: c.password, privateKey: c.privateKey, keyPassphrase: c.keyPassphrase };
   // 前置命令：调用方显式给了就以调用方为准（配置下发面板上那条前置命令是变更计划的一部分，不该被档案悄悄换掉）
   if (c.preCmd && !(p && p.preCmd)) patch.preCmd = c.preCmd;
