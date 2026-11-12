@@ -6,7 +6,8 @@ body.shell-body.sh-side-off { --sh-side-w: 40px; }
 .sh-head {
   display: flex; align-items: center; gap: 8px;
   height: 46px; padding: 0 10px; flex: 0 0 auto;
-  background: var(--panel); border-bottom: 1px solid var(--border);
+  background: var(--chrome-grad); border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--inset-hi); /* 与主窗工具栏同款受光高光 */
   user-select: none;
 }
 .sh-brand { display: flex; flex-direction: column; line-height: 1.15; margin-right: 6px; padding-right: 10px; border-right: 1px solid var(--border); }
@@ -74,14 +75,18 @@ body.sh-side-off .sh-side .sh-new { width: 28px; min-width: 28px; padding: 0; ju
 .sh-new .tx { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-new:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 /* overflow:hidden 裁剪 xterm 画布溢出：.sh-terms 是定位元素，画布超出会盖住其后非定位的 AI 输入条/按钮条 */
-.sh-terms { flex: 1; position: relative; min-height: 0; background: #0b1220; overflow: hidden; }
+.sh-terms { flex: 1; position: relative; min-height: 0; overflow: hidden; background: radial-gradient(120% 90% at 50% -10%, rgba(99, 102, 241, .05), transparent 55%), #0b1220; }
 .sh-term-wrap { position: absolute; inset: 0; display: none; background: #0b1220; padding: 6px 0 6px 8px; }
 .sh-term-wrap.active { display: block; }
 .sh-term-wrap > .sh-term { height: 100%; } /* 只作用于终端容器：> div 会连断线重连横幅一起撑成全高遮挡终端 */
 .sh-term-wrap .xterm { height: 100%; }
 .sh-empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 10px; color: var(--muted); background: var(--bg); z-index: 5;
+  gap: 10px; color: var(--muted); z-index: 5;
+  background: radial-gradient(120% 85% at 50% -10%, var(--accent-soft), transparent 55%), var(--bg);
+}
+html[data-theme="dark"] .sh-empty {
+  background: radial-gradient(120% 85% at 50% -10%, rgba(99, 102, 241, .07), transparent 55%), var(--bg);
 }
 .sh-empty.hidden { display: none; }
 .sh-empty p { font-size: 14px; color: var(--text); }
@@ -104,10 +109,12 @@ body.sh-side-off .sh-side .sh-new { width: 28px; min-width: 28px; padding: 0; ju
 
 /* 终端右键菜单 */
 .sh-ctx {
-  position: fixed; z-index: 300; min-width: 150px; padding: 5px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: var(--shadow); user-select: none;
+  position: fixed; z-index: 300; min-width: 150px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); user-select: none;
+  animation: shMenuIn .14s cubic-bezier(.2, .9, .3, 1); transform-origin: top left;
 }
+@keyframes shMenuIn { from { opacity: 0; transform: scale(.96) translateY(-3px); } to { opacity: 1; transform: none; } }
 .sh-ctx.hidden { display: none; }
 .sh-ctx .ci {
   display: flex; align-items: center; gap: 8px; width: 100%;
@@ -263,7 +270,7 @@ body.sh-side-off .sh-side .sh-new { width: 28px; min-width: 28px; padding: 0; ju
   position: fixed; right: calc(var(--sh-side-w) + 8px); top: 54px; bottom: 8px; width: 344px; z-index: 60;
   display: flex; flex-direction: column; gap: 6px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: var(--shadow); padding: 10px; overflow: hidden;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); padding: 10px; overflow: hidden;
 }
 .sh-sftp.hidden { display: none; }
 body.sh-sftp-on #shTerms { margin-right: 352px; }
@@ -347,9 +354,11 @@ body.sh-sftp-on #shTerms { margin-right: 352px; }
 .sh-pal-box {
   margin-top: 96px; width: min(620px, 92vw); max-height: 70vh;
   display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: var(--shadow); overflow: hidden;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); overflow: hidden;
+  animation: shPalIn .18s cubic-bezier(.2, .9, .3, 1);
 }
+@keyframes shPalIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
 .sh-pal-box input[type="text"] {
   flex: none; height: 42px; padding: 0 14px; border: none; outline: none;
   font: 13px/1.4 "Microsoft YaHei", Consolas, sans-serif; color: var(--text);

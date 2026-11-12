@@ -3,7 +3,8 @@
 .wv-head {
   display: flex; align-items: center; gap: 8px;
   height: 46px; padding: 0 10px; flex: 0 0 auto;
-  background: var(--panel); border-bottom: 1px solid var(--border);
+  background: var(--chrome-grad); border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--inset-hi); /* 与主窗工具栏同款受光高光 */
   user-select: none;
 }
 .wv-brand { display: flex; flex-direction: column; line-height: 1.15; margin-right: 6px; padding-right: 10px; border-right: 1px solid var(--border); }
@@ -34,7 +35,8 @@
 .wv-new:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .wv-nav {
   display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 10px;
-  background: var(--panel); border-bottom: 1px solid var(--border); flex: 0 0 auto;
+  background: var(--chrome-grad); border-bottom: 1px solid var(--border); flex: 0 0 auto;
+  box-shadow: inset 0 1px 0 var(--inset-hi);
 }
 .wv-nav.hidden { display: none; }
 .wv-nav-btn {
