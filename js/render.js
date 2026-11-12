@@ -344,7 +344,7 @@ class Renderer {
     const t = U.getType(n.type);
     const g = el('g', { class: 'node', 'data-id': n.id, transform: `translate(${n.x} ${n.y})` }, this.nodeLayer);
     const body = el('g', { class: 'body' }, g);
-    el('rect', { class: 'shape', x: 0, y: 0, width: n.w, height: n.h, rx: 12, fill: `url(#g-${n.type})` }, body);
+    el('rect', { class: 'shape', x: 0, y: 0, width: n.w, height: n.h, rx: 12, fill: `url(#g-${t.key})` }, body);
     // 图标区：设备级自定义图标（n.icon：内置 key 或图片 dataURL）> 类型上传图片 > 内置图标
     // 图标区恒为正方形圆角方框；上传图片直接缩放拉伸填满整个方框（不裁切、不按比例留白）
     const iconKey = (n.icon && U.NODE_ICON_KEYS && U.NODE_ICON_KEYS.includes(n.icon)) ? n.icon : null;
@@ -591,8 +591,10 @@ class Renderer {
     const labelBoxes = this._labelBoxes || [];
     const labelData = this._labelData || [];
     const showL = this.showLabels && !lodHide;
-    let bi = 0;
-    for (const l of this.links) {
+    // 标注数组按 this.links 下标一一对齐构建（缺几何占 null）；消费端必须同下标取数，
+    // 早期实现用独立游标 bi 且 continue 时不递增，任何一帧出现悬空链路会让其后所有标注整体错位
+    for (let li = 0; li < this.links.length; li++) {
+      const l = this.links[li];
       const g = this.linkEls.get(l.id);
       const parts = this._linkParts.get(l.id);
       if (!g || !parts) continue;
@@ -633,9 +635,8 @@ class Renderer {
         ln.setAttribute('d', d);
         hit.setAttribute('d', d);
       }
-      const box = labelBoxes[bi];
-      const ld = labelData[bi];
-      bi++;
+      const box = labelBoxes[li];
+      const ld = labelData[li];
       const lab = parts.lab;
       if (!showL || !box || !ld || !lab) {
         if (parts.labOn) { lab.setAttribute('display', 'none'); parts.labOn = false; }
@@ -726,17 +727,10 @@ class Renderer {
       this._syncSelClass();
       return this.sel;
     }
-    // 取消选择：清空全部
+    // 取消选择：清空全部（_syncSelClass 已把所有 selected 类移除，无需再逐个摘旧 this.sel）
     this.selIds.clear();
     this.selLinkIds.clear();
     this._syncSelClass();
-    if (this.sel.kind === 'node') {
-      const g = this.nodeEls.get(this.sel.id);
-      if (g) g.classList.remove('selected');
-    } else if (this.sel.kind === 'link') {
-      const g = this.linkEls.get(this.sel.id);
-      if (g) g.classList.remove('selected');
-    }
     this.sel = { kind: null, id: null };
     return this.sel;
   }

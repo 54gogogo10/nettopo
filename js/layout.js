@@ -58,7 +58,8 @@ function simulate(nodes, links, opts) {
     if (seen.has(n.id)) continue;
     const ids = [];
     const q = [n.id]; seen.add(n.id);
-    while (q.length) { const id = q.shift(); ids.push(id); for (const v of adj.get(id) || []) if (!seen.has(v)) { seen.add(v); q.push(v); } }
+    // 读指针代替 shift()：数组头删是 O(n)，万级多分量图仅初始摆放就会退化成 O(n²) 搬移
+    for (let h = 0; h < q.length; h++) { const id = q[h]; ids.push(id); for (const v of adj.get(id) || []) if (!seen.has(v)) { seen.add(v); q.push(v); } }
     comps.push(ids);
   }
   const placeComp = (ids, ccx, ccy, span, a0) => {
@@ -67,7 +68,7 @@ function simulate(nodes, links, opts) {
     const depth = new Map([[root, 0]]);
     const order = [root];
     const q = [root];
-    while (q.length) { const id = q.shift(); for (const v of adj.get(id) || []) if (!depth.has(v)) { depth.set(v, depth.get(id) + 1); order.push(v); q.push(v); } }
+    for (let h = 0; h < q.length; h++) { const id = q[h]; for (const v of adj.get(id) || []) if (!depth.has(v)) { depth.set(v, depth.get(id) + 1); order.push(v); q.push(v); } }
     let maxD = 1;
     for (const id of order) if (depth.get(id) > maxD) maxD = depth.get(id);
     order.forEach((id, k) => {
@@ -205,8 +206,8 @@ function simulate(nodes, links, opts) {
       energy += Math.abs(vel[i].x) + Math.abs(vel[i].y);
     }
     // 矩形碰撞分离：每 4 步一次（每步都做在大图上占大头且推不开弹簧回拉），
-    // heavy 时跳过；收敛兜底由 layoutNow/runLayout 的收尾强分离负责
-    if (!heavy && (stepCount % 4 === 0 || stepCount === 1)) separateRects(pos, nodes, N > 300 ? 3 : 3);
+    // heavy 时跳过；大图（>300 节点）多留两趟收敛——千节点实测 3 趟后仍可残留个位数重叠
+    if (!heavy && (stepCount % 4 === 0 || stepCount === 1)) separateRects(pos, nodes, N > 300 ? 5 : 3);
     return energy;
   };
 
@@ -308,25 +309,26 @@ function separateRects(pos, nodes, passes) {
     return;
   }
   // 网格版：趟内用静态格快照（单趟推开位移远小于格宽，跨格漂移下趟自然校正）
+  // 格键用整数编码（与 simulate 的斥力网格同口径）：字符串拼接键在千节点下是隐藏大头
+  const GK_OX = 4096, GK_SPAN = 8192;
+  const gkey = (gx, gy) => (gx + GK_OX) * GK_SPAN + (gy + GK_OX);
   for (let pass = 0; pass < MAX_PASS; pass++) {
     const grid = new Map();
-    const key = (x, y) => Math.floor(x / CELL) + ',' + Math.floor(y / CELL);
     for (let i = 0; i < N; i++) {
-      const k = key(pos[i].x, pos[i].y);
+      const k = gkey(Math.floor(pos[i].x / CELL), Math.floor(pos[i].y / CELL));
       if (!grid.has(k)) grid.set(k, []);
       grid.get(k).push(i);
     }
     let any = false;
     for (const [k, arr] of grid) {
-      const cxy = k.split(',');
-      const gx = +cxy[0], gy = +cxy[1];
+      const gx = Math.floor(k / GK_SPAN) - GK_OX, gy = k % GK_SPAN - GK_OX;
       for (let a = 0; a < arr.length; a++) {
         const i = arr[a];
         for (let b = a + 1; b < arr.length; b++) if (push(i, arr[b])) any = true;
         // 近邻格对：前向半空间去重（dx>0 或 dx=0,dy>0），反向由对方格遍历时补齐
         for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
           if (dx > 0 || (dx === 0 && dy > 0)) {
-            const nb = grid.get((gx + dx) + ',' + (gy + dy));
+            const nb = grid.get(gkey(gx + dx, gy + dy));
             if (nb) for (let b = 0; b < nb.length; b++) if (push(i, nb[b])) any = true;
           }
         }
@@ -463,8 +465,8 @@ function layerTopoLayout(nodes, links, opts) {
     if (seen.has(nd.id)) continue;
     const comp = [];
     const q = [nd.id]; seen.add(nd.id);
-    while (q.length) {
-      const id = q.shift(); comp.push(id);
+    for (let h = 0; h < q.length; h++) { // 读指针队列，避免 shift() 的 O(n) 头删
+      const id = q[h]; comp.push(id);
       for (const v of adj.get(id) || []) if (!seen.has(v)) { seen.add(v); q.push(v); }
     }
     comps.push(comp);
@@ -486,8 +488,8 @@ function layerTopoLayout(nodes, links, opts) {
     // BFS 分层
     const layer = new Map([[root, 0]]);
     const q = [root];
-    while (q.length) {
-      const id = q.shift();
+    for (let h = 0; h < q.length; h++) { // 读指针队列，避免 shift() 的 O(n) 头删
+      const id = q[h];
       for (const v of adj.get(id) || []) if (!layer.has(v)) { layer.set(v, layer.get(id) + 1); q.push(v); }
     }
     const layers = [];

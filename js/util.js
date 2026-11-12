@@ -470,7 +470,12 @@ U.loadCustomTypes = () => {
     const cleaned = U.sanitizeTypeData(U.typeOverrides, U.customTypes);
     U.typeOverrides = cleaned.overrides;
     U.customTypes = cleaned.customTypes;
-  } catch (e) { U.customTypes = []; U.typeOverrides = {}; }
+  } catch (e) {
+    // localStorage 损坏/配额异常：不留痕地清空会让用户多年自定义类型无提示归零，
+    // 且下次保存还会把空值写回（不可恢复）。至少留下可排查的痕迹
+    console.warn('自定义类型数据加载失败，已重置为空：', e);
+    U.customTypes = []; U.typeOverrides = {};
+  }
 };
 U.saveCustomTypes = () => {
   try { localStorage.setItem(U.CUSTOM_KEY, JSON.stringify(U.customTypes)); } catch (e) { /* 超限时忽略 */ }
@@ -485,11 +490,13 @@ U.isValidColor = (v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
  * 前缀正则之外必须限定载荷字符集——否则 '……base64,QUFB" onerror="x' 会穿透前缀校验（R4/F-2）。
  * opts.svg=true 用于节点级图标（编辑器允许上传 SVG，渲染面为 image/href 安全上下文）。 */
 U.MAX_IMG_CHARS = 1500 * 1024;
+// 两种 MIME 白名单预编译：sanitizeGraph 逐节点清洗都会调到这里，现场 new RegExp 是纯浪费
+U._IMG_RE = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]*$/i;
+U._IMG_RE_SVG = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s]*$/i;
 U.isValidImg = (v, opts) => {
   if (v === '') return true;
   if (typeof v !== 'string' || v.length > U.MAX_IMG_CHARS) return false;
-  const mime = (opts && opts.svg) ? '(?:png|jpe?g|gif|webp|svg\\+xml)' : '(?:png|jpe?g|gif|webp)';
-  return new RegExp('^data:image\\/' + mime + ';base64,[A-Za-z0-9+/=\\s]*$', 'i').test(v);
+  return ((opts && opts.svg) ? U._IMG_RE_SVG : U._IMG_RE).test(v);
 };
 
 /* ---------- 机房平面图底图 ----------
@@ -536,6 +543,13 @@ U.buildInteractiveHtml = (opt) => {
   const W = Math.ceil(maxX - minX + M * 2), H = Math.ceil(maxY - minY + M * 2);
   const X = (v) => Math.round(v - minX + M), Y = (v) => Math.round(v - minY + M);
   const byId = new Map(nodes.map(n => [n.id, n]));
+  // 节点→链路邻接表：每节点全量 filter(links) 是 O(N×L)，大拓扑导出明显变慢
+  const linksOf = new Map();
+  for (const n of nodes) linksOf.set(n.id, []);
+  for (const l of links) {
+    if (linksOf.has(l.a)) linksOf.get(l.a).push(l);
+    if (linksOf.has(l.b) && l.b !== l.a) linksOf.get(l.b).push(l);
+  }
   const T = U.TYPES || {};
   const statusOf = (id) => {
     const s = status[id];
@@ -559,7 +573,7 @@ U.buildInteractiveHtml = (opt) => {
   const nodeSvg = nodes.map(n => {
     const tp = T[n.type] || T.other || { c1: '#4b5563', stroke: '#374151', label: '其他' };
     const st = statusOf(n.id);
-    const ifs = links.filter(l => l.a === n.id || l.b === n.id).map(l => {
+    const ifs = (linksOf.get(n.id) || []).map(l => {
       const other = byId.get(l.a === n.id ? l.b : l.a);
       const mine = l.a === n.id ? l.aIf : l.bIf;
       const ip = l.a === n.id ? l.aIp : l.bIp;
@@ -940,14 +954,19 @@ U.imageToDataURL = (file) => new Promise((resolve, reject) => {
   fr.onload = () => {
     const img = new Image();
     img.onload = () => {
-      const S = 96;
-      const c = document.createElement('canvas');
-      c.width = S; c.height = S;
-      const ctx = c.getContext('2d');
-      const scale = Math.max(S / img.width, S / img.height);
-      const w = img.width * scale, h = img.height * scale;
-      ctx.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
-      resolve(c.toDataURL('image/png'));
+      // onload 内同步异常（如无固有尺寸的 SVG 让 scale=Infinity 后 drawImage 抛错）
+      // 必须接住并 reject：否则 Promise 永远挂起，调用方（图标上传）无任何反馈
+      try {
+        const S = 96;
+        const c = document.createElement('canvas');
+        c.width = S; c.height = S;
+        const ctx = c.getContext('2d');
+        // 无固有尺寸（img.width=0）时回退 1：与 svgDataUrlToPng 同口径
+        const scale = Math.max(S / (img.width || S), S / (img.height || S)) || 1;
+        const w = (img.width || S) * scale, h = (img.height || S) * scale;
+        ctx.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+        resolve(c.toDataURL('image/png'));
+      } catch (e) { reject(e); }
     };
     img.onerror = () => reject(new Error('图片解析失败'));
     img.src = fr.result;
@@ -1132,26 +1151,29 @@ U.resolveLabelCollisions = (labels, opts) => {
   }
   const CELL = Math.max(1, Math.ceil(maxDim + pad + 1));
   const cellKey = (x, y) => Math.floor(x / CELL) + ',' + Math.floor(y / CELL);
-  const grid = new Map();
   const items = labels.map((lb, idx) => ({ lb, idx, kind: 0 }));
   for (const ob of obstacles) items.push({ lb: ob, idx: -1, kind: 1 });
-  for (const it of items) {
-    const k = cellKey(it.lb.x, it.lb.y);
-    if (!grid.has(k)) grid.set(k, []);
-    grid.get(k).push(it);
-  }
-  const near = (it) => {
-    const kx = Math.floor(it.lb.x / CELL), ky = Math.floor(it.lb.y / CELL);
-    const out = [];
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        const arr = grid.get((kx + dx) + ',' + (ky + dy));
-        if (arr) for (const o of arr) if (o !== it) out.push(o);
-      }
-    }
-    return out;
-  };
+  // 网格每轮重建：静态快照下被推开的标签可跨出原 3×3 邻域（MAX_STEP=200），
+  // 初始不相邻、迭代中被挤到一起的标签对将永远漏检——与小输入分支的全对扫描行为不一致。
+  // 重建成本 O(n)，相对轮内的 9 格邻域扫描可忽略
   for (let iter = 0; iter < MAX_ITER; iter++) {
+    const grid = new Map();
+    for (const it of items) {
+      const k = cellKey(it.lb.x, it.lb.y);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(it);
+    }
+    const near = (it) => {
+      const kx = Math.floor(it.lb.x / CELL), ky = Math.floor(it.lb.y / CELL);
+      const out = [];
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const arr = grid.get((kx + dx) + ',' + (ky + dy));
+          if (arr) for (const o of arr) if (o !== it) out.push(o);
+        }
+      }
+      return out;
+    };
     let moved = false;
     for (let i = 0; i < labels.length; i++) {
       const it = { lb: labels[i] };
@@ -2534,8 +2556,12 @@ U.generateConfigs = (nodes, links, vendor, opts) => {
   // 直连子网 / 邻居子网（用于静态路由）
   const linkOf = new Map();
   for (const n of nodes) linkOf.set(n.id, []);
-  // 手工编辑的工程 JSON 可能出现悬空链路引用（shortestPath/validateTopology 均有防御，此处同口径）
-  for (const l of links) { if (!linkOf.has(l.a) || !linkOf.has(l.b)) continue; linkOf.get(l.a).push(l); linkOf.get(l.b).push(l); }
+  // 手工编辑的工程 JSON 可能出现悬空链路引用（shortestPath/validateTopology 均有防御，此处同口径）：
+  // 按端各自入表——只有一端悬空时，有效端仍要生成接口/路由候选（对端名显示 ?），自环只入一次
+  for (const l of links) {
+    if (linkOf.has(l.a)) linkOf.get(l.a).push(l);
+    if (linkOf.has(l.b) && l.b !== l.a) linkOf.get(l.b).push(l);
+  }
   const out = [];
   // 已知非路由设备类型不生成静态路由（与注释语义一致；自定义类型保留推导能力）
   const NON_ROUTE_TYPES = new Set(['switch', 'server', 'pc', 'other']);
@@ -2545,11 +2571,11 @@ U.generateConfigs = (nodes, links, vendor, opts) => {
     const sec = [];
     sec.push(fill(tpl.deviceHeader, { comment: tpl.comment, name: n.name || '', mgmt: U.nodeMgmts(n).join(', ') || '—', type: U.getType(n.type).label }));
     const intfs = [];
-    for (const l of links) {
+    // 走 linkOf 邻接表（上面已为静态路由建好）：全量扫 links 是 O(节点×链路)，千节点工程秒级卡顿
+    for (const l of linkOf.get(n.id) || []) {
       let ifn, ip, peerId, peerIf, bw, l2, vlan, vlanMode, maskBits;
       if (l.a === n.id) { ifn = l.aIf; ip = l.aIp; peerId = l.b; peerIf = l.bIf; bw = l.bw; l2 = !!l.aL2; vlan = String(l.aVlan || '').trim(); vlanMode = l.aVlanMode || 'access'; maskBits = l.aMask; }
-      else if (l.b === n.id) { ifn = l.bIf; ip = l.bIp; peerId = l.a; peerIf = l.aIf; bw = l.bw; l2 = !!l.bL2; vlan = String(l.bVlan || '').trim(); vlanMode = l.bVlanMode || 'access'; maskBits = l.bMask; }
-      else continue;
+      else { ifn = l.bIf; ip = l.bIp; peerId = l.a; peerIf = l.aIf; bw = l.bw; l2 = !!l.bL2; vlan = String(l.bVlan || '').trim(); vlanMode = l.bVlanMode || 'access'; maskBits = l.bMask; }
       if (!ifn) continue;
       const peer = byId.get(peerId);
       // 掩码位：按链路配置生成（缺省 24），二层接口不使用
@@ -3970,9 +3996,11 @@ U.buildRestoreChangeSet = (targetText, currentText, vendorKey) => {
       manual.push({ line: t, why: '外壳包装行（如 vtysh/nt-cli -c "…"）：无法自动求逆' });
       continue;
     } else {
-      if ((tgtIdx.byCtx.get(ctx) || []).includes(t)) continue;   // target 仍有同样一行
-      if ((tgtIdx.byCtx.get(ctx) || []).some(c => cfgBestMatch(
-        (tgtIdx.byCtx.get(ctx) || []).map(x => ({ raw: x, trim: x })), t))) continue; // 同键不同值 → 添加部分的覆盖行生效
+      const tCands = tgtIdx.byCtx.get(ctx) || [];
+      if (tCands.includes(t)) continue;   // target 仍有同样一行
+      // 同键不同值 → 添加部分的覆盖行生效。判定与候选 c 无关（旧写法 .some(c => cfgBestMatch(全部候选, t))
+      // 是对每个候选重复跑一次完整匹配的 O(k²) 浪费），单次判定即可
+      if (tCands.length && cfgBestMatch(tCands.map(x => ({ raw: x, trim: x })), t)) continue;
       push(ctx);
       push(negateSub('', v.negate, t)); del++;
       inSubView = true;   // 该逆操作在子视图内下发
@@ -4765,14 +4793,21 @@ U.ipPlan = (nodes, links) => {
   const typeLabel = (id) => { const nd = byId.get(id); return nd ? U.getType(nd.type).label : ''; };
   // 按设备聚合：同一台设备的“管理地址 + 全部接口”连续排列，便于 Excel 合并设备名列
   const sorted = [...nodes].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh'));
+  // 设备→链路邻接表：内层全量扫 links 是 O(节点×链路)，大拓扑生成报表明显变慢
+  const linksOf = new Map();
+  for (const n of nodes) linksOf.set(n.id, []);
+  for (const l of links) {
+    if (linksOf.has(l.a)) linksOf.get(l.a).push(l);
+    if (linksOf.has(l.b) && l.b !== l.a) linksOf.get(l.b).push(l);
+  }
   for (const n of sorted) {
     const mgmts = U.nodeMgmts(n);
     mgmts.forEach((ip, mi) => {
       rows.push({ 设备: n.name, 类型: typeLabel(n.id), 接口: mi === 0 ? '管理' : '管理' + (mi + 1), IP: ip, 对端设备: '', 对端接口: '', 对端IP: '', 带宽: '', 网段: U.subnetOf(ip) || '', 备注: n.note || '' });
       addSubnet(ip, n.name);
     });
-    for (const l of links) {
-      const other = l.a === n.id ? byId.get(l.b) : (l.b === n.id ? byId.get(l.a) : null);
+    for (const l of linksOf.get(n.id) || []) {
+      const other = l.a === n.id ? byId.get(l.b) : byId.get(l.a);
       if (!other) continue;
       const myIf = l.a === n.id ? l.aIf : l.bIf;
       const myIp = l.a === n.id ? l.aIp : l.bIp;
@@ -4992,16 +5027,23 @@ U.buildReportHtml = (nodes, links) => {
     }
     i = j;
   }
+  // O(N×L) 降为 O(N+L)：byId 索引替代每链路两次 nodes.find，接口计数用邻接表替代每节点全量 filter
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const ifCnt = new Map();
+  for (const n of nodes) ifCnt.set(n.id, 0);
+  for (const l of links) {
+    if (ifCnt.has(l.a)) ifCnt.set(l.a, ifCnt.get(l.a) + 1);
+    if (ifCnt.has(l.b) && l.b !== l.a) ifCnt.set(l.b, ifCnt.get(l.b) + 1);
+  }
   const linkRows = links.map(l => {
-    const a = nodes.find(n => n.id === l.a), b = nodes.find(n => n.id === l.b);
+    const a = byId.get(l.a), b = byId.get(l.b);
     return `<tr><td>${esc(a ? a.name : '?')}</td><td>${esc(l.aIf || '')}</td><td>${esc(l.aIp || '')}</td>
       <td>${esc(b ? b.name : '?')}</td><td>${esc(l.bIf || '')}</td><td>${esc(l.bIp || '')}</td>
       <td>${esc(l.bw ? U.formatBw(l.bw) : '')}</td><td>${esc(l.note || '')}</td></tr>`;
   }).join('');
   const devRows = nodes.map(n => {
     const t = U.getType(n.type);
-    const cnt = links.filter(l => l.a === n.id || l.b === n.id).length;
-    return `<tr><td><b>${esc(n.name)}</b></td><td>${esc(t.label)}</td><td>${esc(U.nodeMgmts(n).join(', '))}</td><td>${cnt}</td><td>${esc(n.note || '')}</td></tr>`;
+    return `<tr><td><b>${esc(n.name)}</b></td><td>${esc(t.label)}</td><td>${esc(U.nodeMgmts(n).join(', '))}</td><td>${ifCnt.get(n.id) || 0}</td><td>${esc(n.note || '')}</td></tr>`;
   }).join('');
   const subRows = subnets.map(s => `<tr><td><b>${esc(s.cidr)}</b></td><td>${s.devices.length}</td><td>${esc(s.devices.join('、'))}</td></tr>`).join('');
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>网络拓扑设计报告</title>
@@ -5055,8 +5097,8 @@ U.shortestPath = (nodes, links, fromId, toId) => {
   const prev = new Map(); // node -> {node, link}
   const seen = new Set([fromId]);
   const q = [fromId];
-  while (q.length) {
-    const u = q.shift();
+  for (let h = 0; h < q.length; h++) { // 读指针队列：shift() 头删 O(n)，大图路径计算退化 O(V²)
+    const u = q[h];
     if (u === toId) break;
     for (const v of adj.get(u) || []) {
       if (seen.has(v)) continue;

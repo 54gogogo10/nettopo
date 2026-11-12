@@ -15,14 +15,14 @@ const ROLE_SETS = {
   si:  ['源接口', '接口a', '接口1', 'a接口', '源端口', '端口a', '端口1',
         'sourceinterface', 'sourceif', 'srcif', 'srcintf', 'if_a', 'ifacea', 'porta', 'sourceport', 'srcport'],
   sip: ['源ip', 'ip地址a', 'ipa', '源ip地址', 'ip_a', 'ip_a地址', 'ip1',
-        'sourceip', 'srcip', 'sip', 'ip_a', 'ipaddressa'],
+        'sourceip', 'srcip', 'sip', 'ipaddressa'],
   sb:  ['目标设备', '目的设备', '对端设备', '设备b', '设备2', '主机b', '主机2', 'b设备', 'b端设备', 'b端',
         '目标', '目的', '对端', '目标主机', '目的主机',
         'targetdevice', 'destdevice', 'target', 'destination', 'dest', 'dsthost', 'deviceb', 'dev_b', 'dev2', 'nodeb', 'nameb', 'b_device', 'dstb', 'b'],
   sii: ['目标接口', '目的接口', '对端接口', '接口b', '接口2', 'b接口', '目标端口', '端口b', '对端端口', '端口2',
         'targetinterface', 'targetif', 'dstif', 'dstintf', 'if_b', 'ifaceb', 'portb', 'destport', 'dstport'],
   sib: ['目标ip', '目的ip', 'ip地址b', 'ipb', '目标ip地址', 'ip_b', 'ip_b地址', 'ip2',
-        'targetip', 'dstip', 'dip', 'ip_b', 'ipaddressb'],
+        'targetip', 'dstip', 'dip', 'ipaddressb'],
   bw:  ['带宽', '速率', '链路带宽', '带宽gbps', '带宽mbps',
         'bandwidth', 'bw', 'speed', 'rate'],
   note:['备注', '说明', '注释', '描述', '备注说明',
@@ -128,7 +128,7 @@ function parseRows(rows) {
   };
   data.forEach((cells, ri) => {
     if (!cells || !cells.some(c => String(c).trim() !== '')) return;
-    const rec = { _row: ri + 2, sa: '', si: '', sip: '', sb: '', sii: '', sib: '', bw: '', note: '', mgmt: '', vlans: '', sam: '', sbm: '', sav: '', sbv: '', san: '', sbn: '', sax: '', say: '', sbx: '', sby: '', a2l: '', avlan: '', avm: '', b2l: '', bvlan: '', bvm: '', amask: '', bmask: '', agg: '' };
+    const rec = { sa: '', si: '', sip: '', sb: '', sii: '', sib: '', bw: '', note: '', mgmt: '', vlans: '', sam: '', sbm: '', sav: '', sbv: '', san: '', sbn: '', sax: '', say: '', sbx: '', sby: '', a2l: '', avlan: '', avm: '', b2l: '', bvlan: '', bvm: '', amask: '', bmask: '', agg: '' };
     cells.forEach((c, ci) => {
       const role = roles[ci];
       if (role && rec[role] !== undefined) rec[role] = stripFormulaQuote(c);
@@ -139,6 +139,11 @@ function parseRows(rows) {
 }
 
 /* ---------- 记录 → 图 ---------- */
+/* 掩码位清洗：1-32 有效，其余回退 24（原实现同一表达式重复 parseInt 三次） */
+function clampMask(v) {
+  const m = parseInt(v, 10);
+  return m > 0 && m <= 32 ? m : 24;
+}
 function recordsToGraph(records) {
   const nodes = [];
   const links = [];
@@ -221,8 +226,7 @@ function recordsToGraph(records) {
       aL2: /^(是|y|yes|1|true|二层)$/i.test(r.a2l), bL2: /^(是|y|yes|1|true|二层)$/i.test(r.b2l),
       aVlan: r.avlan, aVlanMode: (r.avm === 'trunk' || r.avm === 'hybrid') ? r.avm : (r.avlan ? 'access' : ''),
       bVlan: r.bvlan, bVlanMode: (r.bvm === 'trunk' || r.bvm === 'hybrid') ? r.bvm : (r.bvlan ? 'access' : ''),
-      aMask: parseInt(r.amask, 10) > 0 && parseInt(r.amask, 10) <= 32 ? parseInt(r.amask, 10) : 24,
-      bMask: parseInt(r.bmask, 10) > 0 && parseInt(r.bmask, 10) <= 32 ? parseInt(r.bmask, 10) : 24
+      aMask: clampMask(r.amask), bMask: clampMask(r.bmask)
     };
     // 旧单列回退：**仅当本行完全没有按端列时**才启用。
     // 按端列存在即说明是新格式导出，旧单列（= 源端值优先、无源端时取目标端值）只是给旧版本软件读的
@@ -323,9 +327,11 @@ function xlsxToGraph(buffer) {
     return /[ymdhs]/i.test(z.replace(/"[^"]*"|\[[^\]]*\]/g, ''));
   };
   const rows = [];
+  let truncated = false; // 超出 5000 行 / 64 列的部分被丢弃：必须带回调用方提示，静默缺设备最难排查
   try {
     const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
     const maxR = Math.min(range.e.r, 5000), maxC = Math.min(range.e.c, 63);
+    truncated = range.e.r > maxR || range.e.c > maxC;
     for (let r = range.s.r; r <= maxR; r++) {
       const row = [];
       for (let c = range.s.c; c <= maxC; c++) {
@@ -337,7 +343,9 @@ function xlsxToGraph(buffer) {
       rows.push(row);
     }
   } catch (e) { /* 空表/坏引用：按空数据处理 */ }
-  return recordsToGraph(parseRows(rows));
+  const graph = recordsToGraph(parseRows(rows));
+  if (truncated) graph.truncated = true;
+  return graph;
 }
 
 /* ---------- 示例数据 ---------- */
