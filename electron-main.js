@@ -361,7 +361,7 @@ function rebuildTrayMenu() {
   items.push({ label: '显示主窗口', click: () => {
     if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); }
   } });
-  items.push({ label: '停止全部监控', click: () => { monitor.stopAll(); linkMon.stopAll(); trayJobCount = 0; rebuildTrayMenu(); } });
+  items.push({ label: '停止全部监控', click: () => { monitor.stopAll(); linkMon.stopAll(); forgetMonitorStateAll(); trayJobCount = 0; rebuildTrayMenu(); } }); // 与 monitor:stopAll IPC 同口径：漏清归并窗口定时器会为已停设备弹离线通知
   items.push({ type: 'separator' });
   items.push({ label: '退出', click: () => { trayQuitting = true; monitor.stopAll(); linkMon.stopAll(); shell.closeAll(); app.quit(); } });
   tray.setContextMenu(Menu.buildFromTemplate(items));
@@ -530,7 +530,9 @@ function escalateTick() {
     if (!(min > 0)) return;
     const picks = AL.pickEscalations(monitorEvents, { now: Date.now(), minMinutes: min, minLevel: 'warning', maxPerRun: 5 });
     for (const p of picks) {
-      const ev = monitorEvents.find(x => x && x.ts === p.ts);
+      // 同毫秒多条事件时优先取「尚未升级」的那条（blind find 可能命中同 ts 的另一条，
+      // 导致真正该升级的事件永不升级）；事件无唯一 id，按 ts + 未认领启发式匹配
+      const ev = monitorEvents.find(x => x && x.ts === p.ts && !x.escalatedAt) || monitorEvents.find(x => x && x.ts === p.ts);
       if (ev) ev.escalatedAt = Date.now();
       const name = p.name || p.host || '设备';
       recordMonitorEvent({ key: p.key, deviceId: p.deviceId, host: p.host, name: p.name }, 'alert-escalate',
@@ -961,7 +963,9 @@ ipcMain.handle('shell:record-list', (e) => {
     const dir = shellRecDir();
     const items = (fs.readdirSync(dir) || [])
       .filter(n => SHELL_REC_RE.test(n))
-      .map(n => { const st = fs.lstatSync(path.join(dir, n)); if (!st.isFile()) return null; return { name: n, size: st.size, at: st.mtimeMs }; })
+      // 逐项容错（与 monitor:logs-tree 口径一致）：readdir 与 lstat 之间文件被外部删除时，
+      // 单条 ENOENT 不能让整个列表被外层 catch 吞成空
+      .map(n => { try { const st = fs.lstatSync(path.join(dir, n)); if (!st.isFile()) return null; return { name: n, size: st.size, at: st.mtimeMs }; } catch (e2) { return null; } })
       .filter(Boolean)
       .sort((a, b) => b.at - a.at);
     return { ok: true, items };
@@ -1662,7 +1666,9 @@ ipcMain.handle('evidence:save', (e, p) => {
   if (r.ok) {
     try {
       const ts = Number(p && p.eventTs);
-      const ev = monitorEvents.find(x => x && x.ts === ts && (!p.deviceId || x.deviceId === p.deviceId));
+      // 同毫秒多条事件时优先挂「尚未挂证据」的那条（blind find 会把证据挂到同 ts 的孪生事件上）
+      const ev = monitorEvents.find(x => x && x.ts === ts && !x.evidenceId && (!p.deviceId || x.deviceId === p.deviceId))
+        || monitorEvents.find(x => x && x.ts === ts && (!p.deviceId || x.deviceId === p.deviceId));
       if (ev) ev.evidenceId = r.id;
     } catch (err) { /* 挂接失败不影响取证本身 */ }
   }

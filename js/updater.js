@@ -293,6 +293,15 @@ class Updater extends EventEmitter {
     try { fs.mkdirSync(this.updateDir, { recursive: true }); } catch (e) { /* ignore */ }
     const exeName = sanitizeAssetName(info.exe.name);
     const dest = pj(this.updateDir, exeName);
+    // 旧版本升级包清道夫：升级文件名带版本号不互相覆盖，apply 成功/放弃后无人清理，
+    // userData/updates 每个历史版本累积 ~90MB。下载新包前清掉本次两份之外的残留
+    try {
+      const keep = new Set([dest, dest + '.sha256']);
+      for (const f of fs.readdirSync(this.updateDir)) {
+        if (keep.has(pj(this.updateDir, f))) continue;
+        try { fs.unlinkSync(pj(this.updateDir, f)); } catch (e2) { /* 占用中忽略 */ }
+      }
+    } catch (e) { /* 目录不存在等忽略 */ }
     this._setState('downloading', { name: exeName });
     // 失败/中止统一清理：exe 与 .sha256 清单都不残留（反复失败的升级不再在 updates/ 累积孤儿文件）
     let shaFile = null;
@@ -384,9 +393,14 @@ class Updater extends EventEmitter {
     if (this.platform !== 'win32') return { ok: false, error: '当前平台请到发布页手动下载', manual: true };
     const exePath = this.exePath;
     if (!exePath || !fs.existsSync(exePath)) return { ok: false, error: '未找到当前程序文件', manual: true };
+    // 重入守卫：两次并发 apply 都会通过 await 复验交错点，各自跑一轮「改名旧 exe → 复制新 exe →
+    // 启动辅助脚本」，产生两个新版进程与双份 .old/.new 清理路径的竞态——进行中直接拒绝
+    if (this._applying) return { ok: false, error: '升级正在进行中', manual: false };
+    this._applying = true;
+    const done = (r) => { this._applying = false; return r; };
     // 换入前复验：updates 目录在 userData 下（同用户可写），下载验证与 apply 之间升级包可能被
     // 同权限进程替换（二阶攻击）。此前只查存在性即换入——现在对照下载时通过校验的清单再验一次
-    return this._reverifyThenApply(exePath);
+    return this._reverifyThenApply(exePath).then(done, (e) => { throw done(e); });
   }
 
   /** apply 的复验 + 换入（拆出以便 await 校验 Promise，对外语义不变） */
