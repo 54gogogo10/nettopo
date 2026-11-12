@@ -8326,7 +8326,8 @@ function wire() {
         const r = TopoI18n.importPack(obj, 'merge');
         if (!r || !r.ok) { toast('导入失败：' + ((r && r.error) || '格式不正确')); return; }
         TopoI18n.applyChrome();
-        toast('语言包已导入：' + r.count + ' 条词条' + (r.dropped ? '，丢弃 ' + r.dropped + ' 条不合法项' : ''));
+        if (r.persisted === false) toast('语言包已临时生效（' + r.count + ' 条），但保存失败（浏览器存储空间不足）：重启后将丢失', 'warn');
+        else toast('语言包已导入：' + r.count + ' 条词条' + (r.dropped ? '，丢弃 ' + r.dropped + ' 条不合法项' : ''));
       };
       rd.readAsText(f, 'utf8');
     };

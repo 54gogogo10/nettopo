@@ -66,15 +66,19 @@
     return { format: PACK_FORMAT, formatVersion: PACK_VERSION, lang: 'en', name: 'English', count: Object.keys(entries).length, exportedAt: new Date().toISOString(), entries };
   };
 
-  /** 导入语言包：白名单清洗，merge（默认，覆盖同名词条）或 replace；返回 {ok,count,dropped,rejected} */
+  /** 导入语言包：白名单清洗，merge（默认，覆盖同名词条）或 replace；返回 {ok,count,dropped,rejected,persisted} */
   const importPack = (obj, mode) => {
     const body = obj && typeof obj === 'object' && obj.entries ? obj.entries : obj;
     const cleaned = cleanPackEntries(body);
     if (cleaned.rejected) return { ok: false, count: 0, dropped: 0, error: '语言包格式不正确（需要 {entries:{中文原文:译文}} 映射）' };
     userPack = mode === 'replace' ? cleaned.entries : Object.assign({}, userPack, cleaned.entries);
-    try { if (store) store.setItem(PACK_KEY, JSON.stringify({ format: PACK_FORMAT, formatVersion: PACK_VERSION, entries: userPack })); } catch (e) { /* 存储超限按未持久化处理 */ }
+    // 持久化失败必须如实上报（大语言包可能超 localStorage 配额）：假报成功会让用户重启后
+    // 发现词条全部丢失且无任何提示
+    let persisted = true;
+    try { if (store) store.setItem(PACK_KEY, JSON.stringify({ format: PACK_FORMAT, formatVersion: PACK_VERSION, entries: userPack })); }
+    catch (e) { persisted = false; }
     for (const cb of listeners) { try { cb(lang); } catch (e) { /* ignore */ } }
-    return { ok: true, count: Object.keys(cleaned.entries).length, dropped: cleaned.dropped };
+    return { ok: true, count: Object.keys(cleaned.entries).length, dropped: cleaned.dropped, persisted };
   };
 
   const clearPack = () => {

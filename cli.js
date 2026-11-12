@@ -198,7 +198,10 @@ async function cmdInspect(args) {
       r = { ok: false, outputs: [], error: String((e && e.message) || e) };
     }
     if (!r.ok) failed++;
-    results.push({ device: d.host, host: d.host, protocol: d.protocol, ok: !!r.ok, error: r.error || '', outputs: (r.outputs || []).map(o => ({ cmd: o.cmd, ok: true, text: String(o.text || '').trim() })) });
+    // runOneShot 的 errors（提示符未识别/写入失败等，整体 ok 仍可为 true）如实带入行级错误，
+    // 且单条命令不再硬编码成功——写入失败的命令在 CSV 里必须能看出来
+    const softErr = (r.errors && r.errors.length) ? ('；' + r.errors.join('；')) : '';
+    results.push({ device: d.host, host: d.host, protocol: d.protocol, ok: !!r.ok, error: (r.error || '') + softErr, outputs: (r.outputs || []).map(o => ({ cmd: o.cmd, ok: !!(o.text && String(o.text).trim()), text: String(o.text || '').trim() })) });
     await new Promise(res => setTimeout(res, 600)); // 设备 VTY 连接频率防御
   }
   try { sm.closeAll(); } catch (e) { /* ignore */ }
@@ -278,16 +281,23 @@ async function cmdCompliance(args) {
     const store = new ConfigBackupStore(dataBase(args));
     const items = (store.hosts().items || []);
     if (!items.length) throw new Error(`备份库 ${dataBase(args)} 为空（先跑 backup，或用 --file 指定配置文件）`);
+    let readFailed = 0;
     for (const it of items) {
       const latest = store.latest(it.device, it.host);
       const rd = latest ? store.read(it.device, it.host, latest) : { ok: false };
-      if (!rd.ok) continue;
+      if (!rd.ok) { readFailed++; continue; } // 读取失败不得静默跳过：全库读不到时门禁会假报「合规通过」（fail-open）
       scanText(`${it.device}(${it.host})`, rd.content);
+    }
+    if (readFailed) {
+      perHost.push({ host: `（${readFailed} 个配置源读取失败）`, violations: 0, viols: [], readFailed });
+      process.stderr.write(`警告：${readFailed} 个配置源读取失败，未参与合规判定\n`);
     }
   }
   const summary = complianceSummary(perHost);
   const lines = [];
+  let anyReadFailed = false;
   for (const h of perHost) {
+    if (h.readFailed) { anyReadFailed = true; lines.push(`# ${h.host}`); continue; }
     lines.push(`# ${h.host}：${h.violations} 项违规`);
     for (const v of h.viols) lines.push(`  ✗ [${v.negate ? '禁止出现' : '必须存在'}] ${v.name}：${v.text}`);
   }
@@ -295,7 +305,8 @@ async function cmdCompliance(args) {
   const body = lines.join('\n');
   if (args.out) { fs.writeFileSync(args.out, body, 'utf8'); process.stderr.write(`已写出 ${args.out}\n`); }
   else process.stdout.write(body + '\n');
-  process.exitCode = summary.exitCode;
+  // 读取失败视为门禁异常（退出码 1）：CI 不能把「读不到配置」当「合规通过」
+  process.exitCode = anyReadFailed ? Math.max(summary.exitCode || 0, 1) : summary.exitCode;
 }
 
 async function main() {

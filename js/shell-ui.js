@@ -282,6 +282,9 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   /* ---- 断线重连横幅：会话结束后在终端顶部显示「重新连接」按钮，原地重建同一标签 ---- */
   function showReconnectBar(s, reason) {
     if (!s.rcBar) return;
+    // 串口会话是渲染层 Web Serial 本地会话，主进程无对应记录——重连横幅点了必然失败，
+    // 不弹（断开原因已打印在终端里，重新选口请关标签重连）
+    if (s.meta && s.meta.protocol === 'serial') return;
     s.rcReason.textContent = reason || '连接已关闭';
     s.rcBar.classList.remove('hide');
   }

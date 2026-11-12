@@ -18,10 +18,18 @@ class RegexLab {
   constructor(opts) {
     opts = opts || {};
     this.timeoutMs = Math.max(200, Math.floor(opts.timeoutMs || DEFAULT_TIMEOUT_MS));
-    this.blocked = new Set(); // 被超时处决的模式（永久拉黑：进程内不再执行）
+    // 被超时处决的模式（带过期自愈）：超时处决存在 begin 消息竞态——第 i+1 项已卡死但其
+    // begin 尚未送达主进程时，被处决的是刚执行完的第 i 项。永久拉黑会让无辜的告警/合规
+    // 模式从此静默；10 分钟后允许重试，误杀可自愈（真凶重试会再次超时并续期拉黑）
+    this.blocked = new Map(); // pattern -> 拉黑时刻
   }
 
-  isBlocked(pattern) { return this.blocked.has(String(pattern)); }
+  isBlocked(pattern) {
+    const t = this.blocked.get(String(pattern));
+    if (t == null) return false;
+    if (Date.now() - t >= 10 * 60 * 1000) { this.blocked.delete(String(pattern)); return false; }
+    return true;
+  }
 
   /**
    * 执行一批正则。items: [{ pattern, flags?, op:'test'|'scan', text?, lines?, maxHits? }]
@@ -55,8 +63,8 @@ class RegexLab {
           // 「跑了没命中」与「规则坏了」（monitor.js 的「无法评估」分支会成死代码）
           out[outIdx] = { ok: r.ok !== false, blocked: false, hit: !!r.hit, line: r.line || null, hits: r.hits || [], error: r.error || null };
         } else if (k === res.badIndex) {
-          // 该项执行超时被处决：拉黑并标记
-          this.blocked.add(String(list[outIdx].pattern));
+          // 该项执行超时被处决：拉黑（带过期）并标记
+          this.blocked.set(String(list[outIdx].pattern), Date.now());
           out[outIdx] = { ok: false, blocked: true, hit: false, line: null, hits: [] };
         } else {
           nextRemaining.push(outIdx); // 元凶之前的项没跑到：重试
@@ -88,6 +96,8 @@ class RegexLab {
         if (worker) { try { worker.terminate(); } catch (e) { /* ignore */ } }
         resolve(val);
       };
+      // 超时处决存在 begin 消息竞态（被处决的可能是刚执行完的前一项）——拉黑带过期自愈，
+      // 见构造器注释；真凶重试会再次超时并续期拉黑，误杀项 10 分钟后自动恢复
       const timer = setTimeout(() => finish({ results: [], badIndex: curIndex, timedOut: true }), budget);
       try {
         worker = new Worker(path.join(__dirname, 'regex-lab-worker.js'));
