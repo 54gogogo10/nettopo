@@ -193,6 +193,7 @@ html[data-theme="dark"] .node { filter: drop-shadow(0 1px 3px rgba(0,0,0,.5)) dr
   100% { transform: scale(1.35); opacity: 0; }
 }
 .node .icon-chip { fill: rgba(255, 255, 255, .16); }
+.node .sheen { pointer-events: none; } /* 纯装饰层：不参与命中 */
 .node .nm { fill: #ffffff; font-size: 14px; font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,.25); }
 .node .tp { fill: rgba(255, 255, 255, .88); font-size: 11.5px; text-shadow: 0 1px 2px rgba(0,0,0,.3); }
 .node .mgmt { fill: rgba(255, 255, 255, .85); font-size: 11px; text-shadow: 0 1px 2px rgba(0,0,0,.3); }
@@ -215,10 +216,12 @@ html[data-theme="dark"] .node { filter: drop-shadow(0 1px 3px rgba(0,0,0,.5)) dr
 .mc-ev { display: flex; align-items: baseline; gap: 4px; }
 .link.inferred .lab .lb { font-style: italic; }
 .link.down.selected .ln { stroke: #ef4444; stroke-width: 3; }
-.link .lb {
-  font-size: 11px; fill: var(--text);
-  paint-order: stroke; stroke: var(--halo); stroke-width: 4px; stroke-linejoin: round;
-}
+/* 标注胶囊底垫：替代裸文字描边（旧 halo 只在纯色画布上有效，文字与连线/其他标注
+ * 穿插时依然不可读）；半透明面板色 + 1px 边框，随画布等比缩放 */
+.link .lb-bg { fill: var(--panel); opacity: .97; stroke: var(--border); stroke-width: 1; }
+html[data-theme="dark"] .link .lb-bg { opacity: .93; }
+.link:hover .lb-bg { opacity: 1; }
+.link .lb { font-size: 11px; fill: var(--text); }
 .link .lab { pointer-events: none; }
 
 .ann { cursor: move; }

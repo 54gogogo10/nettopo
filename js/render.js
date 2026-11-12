@@ -162,6 +162,11 @@ class Renderer {
       el('stop', { offset: 0, 'stop-color': c.c1 }, g);
       el('stop', { offset: 1, 'stop-color': c.c2 }, g);
     }
+    // 顶部受光渐变（玻璃质感）：叠在类型渐变之上的一层白色高光，不改变设备类型色语义
+    const sh = el('linearGradient', { id: 'g-sheen', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+    el('stop', { offset: 0, 'stop-color': '#ffffff', 'stop-opacity': 0.22 }, sh);
+    el('stop', { offset: 0.45, 'stop-color': '#ffffff', 'stop-opacity': 0.06 }, sh);
+    el('stop', { offset: 1, 'stop-color': '#ffffff', 'stop-opacity': 0 }, sh);
     const p = el('pattern', { id: 'gridP', width: 26, height: 26, patternUnits: 'userSpaceOnUse' }, defs);
     el('circle', { cx: 1.4, cy: 1.4, r: 1.25, class: 'grid-dot' }, p);
   }
@@ -345,6 +350,8 @@ class Renderer {
     const g = el('g', { class: 'node', 'data-id': n.id, transform: `translate(${n.x} ${n.y})` }, this.nodeLayer);
     const body = el('g', { class: 'body' }, g);
     el('rect', { class: 'shape', x: 0, y: 0, width: n.w, height: n.h, rx: 12, fill: `url(#g-${t.key})` }, body);
+    // 玻璃高光层：紧贴 shape 之上、图标与文字之下，赋予节点「受光面」立体感
+    el('rect', { class: 'sheen', x: 0, y: 0, width: n.w, height: n.h, rx: 12, fill: 'url(#g-sheen)' }, body);
     // 图标区：设备级自定义图标（n.icon：内置 key 或图片 dataURL）> 类型上传图片 > 内置图标
     // 图标区恒为正方形圆角方框；上传图片直接缩放拉伸填满整个方框（不裁切、不按比例留白）
     const iconKey = (n.icon && U.NODE_ICON_KEYS && U.NODE_ICON_KEYS.includes(n.icon)) ? n.icon : null;
@@ -439,15 +446,17 @@ class Renderer {
     // fill none 显式落在属性上：直角折线（多点路径）不设 fill 会被 SVG 默认黑色填充封闭成楔形
     const ln = el('path', { class: 'ln', d: 'M0 0', fill: 'none' }, g);
     const hit = el('path', { class: 'hit', d: 'M0 0', fill: 'none' }, g);
-    // 标注组：三行（A端接口IP / B端接口IP / 带宽），防碰撞后定位
+    // 标注组：三行（A端接口IP / B端接口IP / 带宽），防碰撞后定位；
+    // 底垫胶囊（lb-bg）在文字之下，解决裸文字与连线/其他标注穿插遮挡的可读性问题
     const lab = el('g', { class: 'lab' }, g);
+    const labBg = el('rect', { class: 'lb-bg', x: 0, y: 0, width: 0, height: 0, rx: 6 }, lab);
     const texts = [];
     for (let i = 0; i < 3; i++) {
       texts.push(el('text', { class: 'lb', y: 0 }, lab));
     }
     el('title', {}, g).textContent = '链路';
     this.linkEls.set(l.id, g);
-    this._linkParts.set(l.id, { ln, hit, lab, texts });
+    this._linkParts.set(l.id, { ln, hit, lab, labBg, texts });
   }
 
   /* ---------- 全量位置更新 ---------- */
@@ -646,6 +655,17 @@ class Renderer {
       // 标注等比缩放：不做 1/zoom 反向补偿（transform 只定位，尺寸随画布缩放）
       const ltr = `translate(${box.x} ${box.y})`;
       if (parts.labT !== ltr) { parts.labT = ltr; lab.setAttribute('transform', ltr); }
+      // 胶囊底垫：以标注盒（box 已含 12px 水平内衬）为准居中，同值不重写
+      if (parts.labBg) {
+        const bsig = box.w + '|' + box.h;
+        if (parts.labBgS !== bsig) {
+          parts.labBgS = bsig;
+          parts.labBg.setAttribute('x', (-box.w / 2).toFixed(1));
+          parts.labBg.setAttribute('y', (-box.h / 2).toFixed(1));
+          parts.labBg.setAttribute('width', box.w.toFixed(1));
+          parts.labBg.setAttribute('height', box.h.toFixed(1));
+        }
+      }
       const texts = parts.texts;
       ld.lines.forEach((ln2, i) => {
         const t = texts[i];
