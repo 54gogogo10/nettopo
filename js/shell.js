@@ -533,7 +533,9 @@ class ShellManager extends EventEmitter {
       if (!host) { resolve({ ok: false, outputs: [], fingerprint: null, error: '未填写主机地址', errors: [] }); return; }
       let port = parseInt(opts.port, 10);
       if (!(port >= 1 && port <= 65535)) port = protocol === 'telnet' ? 23 : 22;
-      // 命令白名单校验：含控制字符（防换行注入拆分/伪造命令）或超长的整批拒绝，空白行跳过
+      // 命令白名单校验：含控制字符（防换行注入拆分/伪造命令）或超长的整批拒绝，空白行跳过。
+      // 另按 runDeploy 同源口径做主进程危险命令复核（forbiddenHit）：oneshot 面板可只给 credId
+      // （主进程自动补齐凭据），渲染层的「只读白名单」被 XSS 即失效——破坏性命令必须在主进程侧拦截
       const commands = [];
       let cmdInvalid = false;
       for (const c of (Array.isArray(opts.commands) ? opts.commands : [])) {
@@ -541,16 +543,22 @@ class ShellManager extends EventEmitter {
         if (/[\u0000-\u001f\u007f]/.test(raw) || raw.length > 256) { cmdInvalid = true; break; }
         const t = raw.trim();
         if (!t) continue;
+        const fh = forbiddenHit(t);
+        if (fh) { resolve({ ok: false, outputs: [], fingerprint: null, error: '命令命中禁止清单，已拒绝执行：' + t.slice(0, 80) + '（命中片段 ' + fh + '）', errors: [] }); return; }
         if (commands.length >= 16) break;
         commands.push(t);
       }
       if (cmdInvalid) { resolve({ ok: false, outputs: [], fingerprint: null, error: '命令包含控制字符或超过 256 字符，已拒绝执行', errors: [] }); return; }
       if (!commands.length) { resolve({ ok: false, outputs: [], fingerprint: null, error: '未提供要执行的命令', errors: [] }); return; }
       // 前置命令（凭据档案携带，如思科用户模式需先 enable、FRR 直连 vty 需先 enable 才能读配置）：
-      // 单条、同样禁控制字符（防换行注入拆分/伪造命令）
+      // 单条、同样禁控制字符（防换行注入拆分/伪造命令），并同过禁止清单（与 runDeploy 的前置命令闸门同口径）
       const preCmd = String(opts.preCmd == null ? '' : opts.preCmd).trim();
       if (preCmd && (/[\u0000-\u001f\u007f]/.test(preCmd) || preCmd.length > 256)) {
         resolve({ ok: false, outputs: [], fingerprint: null, error: '前置命令包含控制字符或超过 256 字符，已拒绝执行', errors: [] }); return;
+      }
+      if (preCmd) {
+        const ph = forbiddenHit(preCmd);
+        if (ph) { resolve({ ok: false, outputs: [], fingerprint: null, error: '前置命令命中禁止清单，已拒绝执行：' + preCmd.slice(0, 80) + '（命中片段 ' + ph + '）', errors: [] }); return; }
       }
       const clamp = (v, lo, hi, d) => { const n = parseInt(v, 10); return (n >= lo && n <= hi) ? n : d; };
       const waitMs = clamp(opts.waitMs, 200, 20000, 1200);

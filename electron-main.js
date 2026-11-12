@@ -1301,7 +1301,8 @@ ipcMain.handle('shell:clipboard-write', (e, text) => {
 ipcMain.handle('shell:open-external', (e, url) => {
   if (!shellSender(e)) return { ok: false, error: 'forbidden' };
   const u = String(url || '');
-  if (u.length < 2048 && isHttpUrl(u)) require('electron').shell.openExternal(u);
+  if (!(u.length < 2048 && isHttpUrl(u))) return { ok: false, error: '仅允许打开 http/https 链接' };
+  require('electron').shell.openExternal(u);
   return { ok: true };
 });
 ipcMain.handle('shell:clipboard-read', (e) => {
@@ -1311,25 +1312,28 @@ ipcMain.handle('shell:clipboard-read', (e) => {
 
 /* ---- Web Shell SFTP（远程文件浏览 / 上传 / 下载）----
  * 复用已建立的 SSH 会话开 SFTP 通道；本地路径一律由主进程系统对话框产生，
- * 渲染层只传远程路径与会话 id，杜绝借 IPC 读写任意本地路径。 */
+ * 渲染层只传远程路径与会话 id，杜绝借 IPC 读写任意本地路径。
+ * 会话归属同 shell:data 的 shellUiSession 口径：SFTP 面板只存在于 Shell 窗的 ui 会话上，
+ * 会话 id 顺序自增可被枚举——不校验 owner 的话，被注入的渲染层可对后台监控/备份会话
+ * （owner='monitor'，凭据已由主进程建立）直接增删改远程设备文件系统，恰好绕过 shell:data 想拦的同一威胁 */
 ipcMain.handle('shell:sftp-list', (e, p) => {
-  if (!shellSender(e)) return Promise.resolve({ ok: false, error: 'forbidden' });
+  if (!shellSender(e) || !shellUiSession(p && p.id)) return Promise.resolve({ ok: false, error: 'forbidden' });
   return shell.sftpList(p && p.id, p && p.path);
 });
 ipcMain.handle('shell:sftp-mkdir', (e, p) => {
-  if (!shellSender(e)) return Promise.resolve({ ok: false, error: 'forbidden' });
+  if (!shellSender(e) || !shellUiSession(p && p.id)) return Promise.resolve({ ok: false, error: 'forbidden' });
   return shell.sftpMkdir(p && p.id, p && p.path);
 });
 ipcMain.handle('shell:sftp-remove', (e, p) => {
-  if (!shellSender(e)) return Promise.resolve({ ok: false, error: 'forbidden' });
+  if (!shellSender(e) || !shellUiSession(p && p.id)) return Promise.resolve({ ok: false, error: 'forbidden' });
   return shell.sftpRemove(p && p.id, p && p.path, !!(p && p.isDir));
 });
 ipcMain.handle('shell:sftp-rename', (e, p) => {
-  if (!shellSender(e)) return Promise.resolve({ ok: false, error: 'forbidden' });
+  if (!shellSender(e) || !shellUiSession(p && p.id)) return Promise.resolve({ ok: false, error: 'forbidden' });
   return shell.sftpRename(p && p.id, p && p.from, p && p.to);
 });
 ipcMain.handle('shell:sftp-download', async (e, p) => {
-  if (!shellSender(e)) return { ok: false, error: 'forbidden' };
+  if (!shellSender(e) || !shellUiSession(p && p.id)) return { ok: false, error: 'forbidden' };
   const sid = p && p.id;
   const remote = String((p && p.remotePath) || '');
   if (!sid || !remote || remote.length > 4096 || remote.indexOf('\0') >= 0) return { ok: false, error: '远程路径无效' };
@@ -1348,7 +1352,7 @@ ipcMain.handle('shell:sftp-download', async (e, p) => {
   return res;
 });
 ipcMain.handle('shell:sftp-upload', async (e, p) => {
-  if (!shellSender(e)) return { ok: false, error: 'forbidden' };
+  if (!shellSender(e) || !shellUiSession(p && p.id)) return { ok: false, error: 'forbidden' };
   const sid = p && p.id;
   const dir = String((p && p.dir) || '.');
   if (!sid || dir.length > 4096 || dir.indexOf('\0') >= 0) return { ok: false, error: '远程目录无效' };
@@ -1995,7 +1999,9 @@ ipcMain.handle('update:reveal', (e) => {
 const LOG_DIR_RE = /^(\d{4}-\d{2}-\d{2})$/;
 function safeLogComponent(name, allowDate) {
   name = String(name || '');
-  if (!name || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('..') >= 0 || name.length > 120) return null;
+  /* 同 net-services._resolveFile 口径拒 ':'（NTFS 交替数据流 / c: 跨盘形态）；纵深防御，
+   * 后续还有 date 正则与 startsWith(resolve) 边界终判兜底 */
+  if (!name || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('..') >= 0 || name.indexOf(':') >= 0 || name.length > 120) return null;
   if (allowDate && !LOG_DIR_RE.test(name)) return null;
   return name;
 }
