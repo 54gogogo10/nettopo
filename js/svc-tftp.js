@@ -31,6 +31,10 @@ const SESSION_IDLE_MS = 30000;   // 会话整体空闲上限
 // 握手期空闲上限：尚未发生任何数据交换的会话只给这么长时间（旧值 30s 让伪造源占住的槽位存活过久）
 const HANDSHAKE_IDLE_MS = 5000;
 const MAX_NAME_LEN = 120;
+// 来源目录治理（与 svc-syslog/svc-trap 同口径）：目录数上限 + 每分钟新建目录限速，
+// 防 WRQ 轮转伪源把收件库堆成「数十万小文件 + 数千目录」后拖死每次配额检查的全库 walk
+const MAX_HOST_DIRS = 1024;
+const MAX_NEW_DIRS_PER_MIN = 20;
 
 /** 文件名安全化：白名单外的字符替换，拒绝穿越成分（返回 null 表示整个请求拒收） */
 function sanitizeTftpName(name) {
@@ -365,7 +369,36 @@ class TftpServer extends EventEmitter {
     // 传 0 可完全关闭缓存（测试需要逐次即时口径时用）
     this._quotaScanTtl = (opts && Number(opts.quotaScanTtlMs) >= 0) ? Number(opts.quotaScanTtlMs) : 1000;
     this._quotaScan = { at: 0, bytes: 0 };
+    // 来源目录治理（与 syslog/trap 同口径）：WRQ 每个新来源 IP 建一个目录——不设上限时
+    // 伪源轮转可在 1GB 配额内堆出数十万小文件/数千目录，之后每个 WRQ 的全库配额 walk
+    // 都是秒级同步阻塞（配额内的 CPU 停摆）。上限 + 每分钟新建限速双闸
+    this.hostDirs = null; // 懒加载（首个 WRQ 时扫描一次）
+    this._newDirWinStart = 0;
+    this._newDirWinCount = 0;
     try { fs.mkdirSync(this.rootDir, { recursive: true }); } catch (e) { /* start 时再报 */ }
+  }
+
+  /** 来源目录准入：已知（LRU 移尾）或未满上限且未触发每分钟新建限速。
+   *  满员时不回收——TFTP 目录里是设备配置文件，删任何目录都比拒收新来源更不可接受 */
+  _dirAllowed(ipDirName) {
+    if (this.hostDirs === null) {
+      this.hostDirs = new Set();
+      try {
+        for (const h of fs.readdirSync(this.rootDir)) {
+          try { if (fs.lstatSync(path.join(this.rootDir, h)).isDirectory()) this.hostDirs.add(h); } catch (e2) { /* ignore */ }
+        }
+      } catch (e) { /* ignore */ }
+    }
+    if (this.hostDirs.has(ipDirName)) {
+      this.hostDirs.delete(ipDirName); this.hostDirs.add(ipDirName); // LRU：命中移到队尾
+      return true;
+    }
+    if (this.hostDirs.size >= MAX_HOST_DIRS) return false;
+    const nowMs = Date.now();
+    if (nowMs - this._newDirWinStart >= 60000) { this._newDirWinStart = nowMs; this._newDirWinCount = 0; }
+    if (++this._newDirWinCount > MAX_NEW_DIRS_PER_MIN) return false;
+    this.hostDirs.add(ipDirName);
+    return true;
   }
 
   /** 写入配额检查（WRQ 建立会话前调用）：单来源文件数 + 全库占用字节。
@@ -554,6 +587,12 @@ class TftpServer extends EventEmitter {
     const dir = path.resolve(this.rootDir, sanitizeIpDir(rinfo.address));
     const base = path.resolve(this.rootDir) + path.sep;
     if (!dir.startsWith(base)) { this.stats.denied++; this._sendErrorTo(rinfo, 2, 'Access violation', sock); return; }
+    // 来源目录准入（仅落盘方向需要）：满员/超速的新来源如实拒绝（ERROR 3 语义）
+    if (req.opcode !== 1 && !this._dirAllowed(path.basename(dir))) {
+      this.stats.quotaDenied++;
+      this._sendErrorTo(rinfo, 3, 'Too many source hosts', sock);
+      return;
+    }
     // 写入配额（仅 WRQ 落盘方向）：单来源文件数 + 全库字节上限，超限如实拒绝并计数
     if (req.opcode !== 1) {
       const q = this._quotaCheck(dir);

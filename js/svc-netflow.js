@@ -73,7 +73,12 @@ function parseV5(buf, out) {
 }
 
 /* ---------------- NetFlow v9 / IPFIX（模板机制） ---------------- */
-/** 解析模板 FlowSet（v9 id=0 数据模板 / id=1 选项模板；IPFIX id=2 / id=3）：返回新增/更新的模板数组 */
+/** 解析模板 FlowSet（v9 id=0 数据模板 / id=1 选项模板；IPFIX id=2 / id=3）：返回新增/更新的模板数组。
+ *  模板级校验：①字段数封顶（真实设备模板 < 64 字段；恶意 64KB 包可塞 ~16000 对 {type,len}
+ *  造成模板缓存的内存放大与展开时的 CPU 放大）②含 len=0 字段的模板整只丢弃——零长字段在
+ *  NetFlow/IPFIX 语义中无意义，且 totalLen 只计非零字段，"大量 len=0 + 1 个 len=1"的组合
+ *  会让展开循环每步 +1 却要跑完上万次内层迭代（单包 10 亿次迭代的同步死循环） */
+const MAX_TPL_FIELDS = 128;
 function parseTemplates(fsBody, isIpfix) {
   const tpls = [];
   let p = 0;
@@ -95,6 +100,8 @@ function parseTemplates(fsBody, isIpfix) {
         fields.push({ type: readUint(fsBody, p, 2), len: readUint(fsBody, p + 2, 2) });
       }
     }
+    if (!fields.length || fields.length > MAX_TPL_FIELDS) continue; // 空模板/字段数超限：整只丢弃
+    if (fields.some((f) => !f.len)) continue;     // 零长字段：恶意/畸形，整只丢弃
     tpls.push({ id: tplId, fields });
   }
   return tpls;
@@ -165,7 +172,11 @@ function parseNetflowPacket(buf, exporter, tmpl) {
       // 这类模板无信息可用，整段按丢弃处理。
       if (!(t.totalLen > 0)) { dropped++; p += fsLen; continue; }
       let q = 0;
-      while (q + t.totalLen <= body.length && parsed < MAX_FLOWS_PER_PKT) {
+      // 尝试次数兜底（含解不出 src/dst 的废记录）：防「totalLen 极小 + 字段数极多」的模板
+      // 让展开循环以 O(包长 × 字段数) 的成本同步空转——单 FlowSet 的解析成本必须与包长线性
+      let attempts = 0;
+      while (q + t.totalLen <= body.length && parsed < MAX_FLOWS_PER_PKT && attempts < MAX_FLOWS_PER_PKT * 2) {
+        attempts++;
         let fOff = q;
         const rec = { src: '', dst: '', sport: 0, dport: 0, proto: 0, bytes: null, pkts: null, tcpFlags: null, inIf: null, outIf: null, durMs: null };
         let first = null, last = null;
@@ -328,7 +339,15 @@ class NetflowServer extends EventEmitter {
       for (let i = 0; i < Math.floor(entries.length / 4); i++) this.agg.delete(entries[i][0]);
     }
     this.stats.flows += r.records.length;
-    this.stats.exporters = new Set(this.ring.map(x => x.exporter)).size;
+    // exporters 数量收敛为「新来源出现或距上次 ≥1s 才重算」：每包重建 5000 元素 Set 是常态化 CPU 税，
+    // 定期重算兼顾 ring 淘汰导致的来源减少
+    const nowMs = Date.now();
+    if (!this._expSeen || !this._expSeen.has(exporter) || nowMs - (this._expAt || 0) >= 1000) {
+      if (!this._expSeen) this._expSeen = new Set();
+      this._expSeen.add(exporter);
+      this._expAt = nowMs;
+      this.stats.exporters = new Set(this.ring.map(x => x.exporter)).size;
+    }
     this.emit('flows', { exporter, version: r.version, count: r.records.length, dropped: r.dropped || 0 });
   }
 
