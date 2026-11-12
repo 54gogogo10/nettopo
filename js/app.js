@@ -11,6 +11,8 @@ const T = (s) => (globalThis.TopoI18n ? TopoI18n.t(s) : s);
 /* localStorage 安全读取：浏览器禁用存储（隐私模式/沙箱）时 getItem 会抛异常，
  * 顶层状态初始化不能因此中断整个应用 */
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } };
+/* 写入同口径兜底：浏览器禁用存储时 setItem 同样会抛，裸调用会把后续 close()/toast 全部短路 */
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 存储被禁：忽略 */ } };
 
 /* ================= 状态 ================= */
 const state = {
@@ -423,6 +425,7 @@ function restore(s) {
     saveMonitorCfg().catch(() => {});
   }
   reconcileMonitors(); // 撤销/重做后对齐后台监控
+  saveGraph(); // 立即落盘：正常退出有 beforeunload 兜底，但崩溃/被杀后重开会让已撤销的修改「复活」
 }
 function pushUndo(pre) {
   // 快照入栈：pre 为拖拽开始前捕获的状态；其余操作在变更前调用本函数
@@ -1479,9 +1482,10 @@ function openConfigDeploy(presetNodeId, preset) {
     </div>`;
   root.appendChild(ov);
   ov.tabIndex = -1; ov.focus();
-  const close = () => ov.remove();
+  // 下发进行中禁止关窗（遮罩/Esc/关闭按钮同口径）：误关会丢掉结果视图与「生成回滚变更单」唯一入口
+  const close = () => { if (runBtn && !runBtn.disabled) { toast('下发进行中：请等待完成后再关闭'); return; } ov.remove(); };
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
-  ov.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !runBtn.disabled) { e.stopPropagation(); close(); } });
+  ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   ov.querySelector('[data-act=close]').onclick = close;
 
   const devEl = ov.querySelector('#cdDev'), vEl = ov.querySelector('#cdVendor');
@@ -1824,7 +1828,8 @@ function openDeployHistory(opts) {
     listEl.querySelectorAll('button[data-load]').forEach(b => {
       b.onclick = async () => {
         const it = items[parseInt(b.dataset.load, 10)];
-        const rd = await window.topoDeploy.record(it.name);
+        let rd;
+        try { rd = await window.topoDeploy.record(it.name); } catch (e) { toast('读取记录失败：' + String((e && e.message) || e), 'error'); return; }
         if (!rd.ok) { toast('读取记录失败：' + (rd.error || '')); return; }
         if (typeof opts.onLoad === 'function') { opts.onLoad(String(rd.rec.plan || rd.rec.lines.join('\n'))); close(); toast('已载入该次变更集：请核对后重新下发'); }
         else toast('请从「配置变更下发…」面板打开记录后再载入');
@@ -1833,7 +1838,8 @@ function openDeployHistory(opts) {
     listEl.querySelectorAll('button[data-del]').forEach(b => {
       b.onclick = async () => {
         const it = items[parseInt(b.dataset.del, 10)];
-        const r = await window.topoDeploy.recordRemove(it.name);
+        let r;
+        try { r = await window.topoDeploy.recordRemove(it.name); } catch (e) { toast('删除失败：' + String((e && e.message) || e), 'error'); return; }
         if (!r.ok) { toast('删除失败：' + (r.error || '')); return; }
         items = items.filter(x => x.name !== it.name);
         render();
@@ -1841,7 +1847,8 @@ function openDeployHistory(opts) {
     });
   };
   const viewRec = async (it) => {
-    const rd = await window.topoDeploy.record(it.name);
+    let rd;
+    try { rd = await window.topoDeploy.record(it.name); } catch (e) { toast('读取记录失败：' + String((e && e.message) || e), 'error'); return; }
     if (!rd.ok) { toast('读取记录失败：' + (rd.error || '')); return; }
     const rec = rd.rec;
     const v = document.createElement('div');
@@ -1883,7 +1890,8 @@ function openDeployHistory(opts) {
   ov.querySelector('#dhFolder').onclick = () => { if (window.topoDeploy.openFolder) window.topoDeploy.openFolder().catch(() => {}); };
   ov.querySelector('#dhClear').onclick = async () => {
     if (!items.length) { toast('没有记录可清空'); return; }
-    const r = await window.topoDeploy.clear();
+    let r;
+    try { r = await window.topoDeploy.clear(); } catch (e) { toast('清空失败：' + String((e && e.message) || e), 'error'); return; }
     if (!r.ok) { toast('清空失败：' + (r.error || '')); return; }
     items = []; render(); toast('已清空下发记录');
   };
@@ -1971,8 +1979,8 @@ function openTopoDiscovery() {
     </div>`;
   root.appendChild(ov);
   ov.tabIndex = -1; ov.focus();
-  let busy = false;
-  const close = () => { if (busy) { toast('发现进行中：请先点「停止」'); return; } ov.remove(); };
+  let busy = false; // 兼容旧引用：真正的运行标志是下方 running（此前守卫误判 busy 恒 false，运行中可关窗导致采集失控）
+  const close = () => { if (busy || running) { toast('发现进行中：请先点「停止」'); return; } ov.remove(); };
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
   ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   ov.querySelector('[data-act=close]').onclick = close;
@@ -2348,8 +2356,8 @@ function openProtoNeighbors() {
     </div>`;
   root.appendChild(ov);
   ov.tabIndex = -1; ov.focus();
-  let busy = false;
-  const close = () => { if (busy) { toast('采集进行中：请先点「停止」'); return; } protoWatchRefreshers.delete(refreshPw); ov.remove(); };
+  let busy = false; // 兼容旧引用：真正的运行标志是下方 running（守卫口径同拓扑发现）
+  const close = () => { if (busy || running) { toast('采集进行中：请先点「停止」'); return; } protoWatchRefreshers.delete(refreshPw); ov.remove(); };
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
   ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   ov.querySelector('[data-act=close]').onclick = close;
@@ -2640,8 +2648,8 @@ function openIpamAudit(data) {
     </div>`;
   root.appendChild(ov);
   ov.tabIndex = -1; ov.focus();
-  let busy = false;
-  const close = () => { if (busy) { toast('核对进行中：请先点「停止」'); return; } ov.remove(); };
+  let busy = false; // 兼容旧引用：真正的运行标志是下方 running（守卫口径同拓扑发现）
+  const close = () => { if (busy || running) { toast('核对进行中：请先点「停止」'); return; } ov.remove(); };
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
   ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   ov.querySelector('[data-act=close]').onclick = close;
@@ -4162,9 +4170,9 @@ function openAutoBackup() {
     state.autoBackup.on = ov.querySelector('#abOn').checked;
     state.autoBackup.minutes = Math.min(120, Math.max(1, Number(ov.querySelector('#abMin').value || 10)));
     state.autoBackup.keep = Math.min(200, Math.max(1, Number(ov.querySelector('#abKeep').value || 30) || 30));
-    localStorage.setItem('nettopo.autoBackup', state.autoBackup.on ? '1' : '0');
-    localStorage.setItem('nettopo.autoBackupMin', String(state.autoBackup.minutes));
-    localStorage.setItem('nettopo.autoBackupKeep', String(state.autoBackup.keep));
+    lsSet('nettopo.autoBackup', state.autoBackup.on ? '1' : '0');
+    lsSet('nettopo.autoBackupMin', String(state.autoBackup.minutes));
+    lsSet('nettopo.autoBackupKeep', String(state.autoBackup.keep));
     close();
     setupAutoBackup();
     toast(state.autoBackup.on ? '已启用自动备份（每 ' + state.autoBackup.minutes + ' 分钟，保留最近 ' + state.autoBackup.keep + ' 份）' : '已关闭自动备份');
@@ -4189,7 +4197,7 @@ function setupAutoBackup() {
       window.topoBackup.save({ content: JSON.stringify(data, null, 2), label: 'auto', keep: state.autoBackup.keep }).then((res) => {
         if (res && res.ok) toast('已自动备份工程（' + res.name + '，共 ' + res.count + ' 份）');
         else toast('自动备份失败：' + ((res && res.error) || '未知错误'));
-      }).catch(() => {});
+      }).catch((e) => { toast('自动备份失败：' + String((e && e.message) || e), 'error'); }); // 桥断/主进程异常不再静默停摆
     } else {
       // 浏览器版：无本地文件能力，回退为下载
       U.download(`自动备份_${U.fmtDate()}.nettopo`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }));
@@ -6134,7 +6142,7 @@ function handleModeClick(e, kind, id) {
 function toggleLabels() {
   state.showLabels = !state.showLabels;
   renderer.setShowLabels(state.showLabels);
-  localStorage.setItem('nettopo.showLabels', state.showLabels ? '1' : '0');
+  lsSet('nettopo.showLabels', state.showLabels ? '1' : '0');
   saveGraph();
   toast(state.showLabels ? '已显示链路标注' : '已隐藏链路标注');
 }
@@ -6143,7 +6151,7 @@ function toggleLabels() {
 function toggleHideTerminals() {
   state.hideTerminals = !state.hideTerminals;
   renderer.setHideTerminals(state.hideTerminals);
-  localStorage.setItem('nettopo.hideTerminals', state.hideTerminals ? '1' : '0');
+  lsSet('nettopo.hideTerminals', state.hideTerminals ? '1' : '0');
   if (state.hideTerminals) {
     let dropped = 0;
     for (const id of [...renderer.selIds]) {
@@ -6164,7 +6172,7 @@ function toggleHideTerminals() {
 function toggleSubnets() {
   state.showSubnets = !state.showSubnets;
   renderer.setSubnetView(state.showSubnets, state.subnetNames);
-  localStorage.setItem('nettopo.showSubnets', state.showSubnets ? '1' : '0');
+  lsSet('nettopo.showSubnets', state.showSubnets ? '1' : '0');
   saveGraph();
   updateLegend();
   toast(state.showSubnets ? '已显示子网分组' : '已隐藏子网分组');
@@ -6580,6 +6588,7 @@ function openModal(opts) {
       <div class="mf-head">
         <h3>${U.escHtml(T(opts.title))}</h3>
         ${opts.sub ? `<div class="m-sub">${U.escHtml(opts.sub)}</div>` : ''}
+        <button type="button" class="mf-x" data-act="cancel" title="${U.escHtml(T('关闭'))}" aria-label="${U.escHtml(T('关闭'))}">✕</button>
       </div>
       <form>
         <div class="mf-body">${rowsHtml}</div>
@@ -6746,7 +6755,8 @@ function openModal(opts) {
   };
 
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) closeGuarded(); });
-  ov.querySelector('[data-act=cancel]').addEventListener('click', closeGuarded);
+  // 头部 ✕ 与底部「取消」同 data-act：querySelectorAll 全量绑定（单取第一个会让底部按钮失效）
+  ov.querySelectorAll('[data-act=cancel]').forEach(b => b.addEventListener('click', closeGuarded));
   form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
   ov.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); closeGuarded(); }
@@ -7469,7 +7479,7 @@ function applyTheme() {
 }
 function toggleTheme() {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('nettopo.theme', state.theme);
+  lsSet('nettopo.theme', state.theme);
   applyTheme();
 }
 
