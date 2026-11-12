@@ -295,7 +295,7 @@ function initCommandPalette(menuDefs) {
     rows = cmds.concat(devs);
     idx = rows.length ? 0 : -1;
     if (!rows.length) {
-      listEl.innerHTML = '<div class="cp-empty">' + T('没有匹配的功能或设备') + '</div>';
+      listEl.innerHTML = '<div class="cp-empty">' + U.escHtml(T('没有匹配的功能或设备')) + '</div>';
       input.removeAttribute('aria-activedescendant');
       return;
     }
@@ -466,6 +466,7 @@ async function handleImport(file) {
   if (ext === 'xlsx' || ext === 'xls') {
     if (!window.XLSX) { toast('未加载 Excel 解析库（需联网），请改用 CSV 文件'); return; }
     graph = M.xlsxToGraph(buffer);
+    if (graph.truncated) toast('表格超出 5000 行或 64 列，超出部分已截断', 'warn');
   } else {
     graph = M.textToGraph(U.decodeBytes(buffer));
   }
@@ -6075,7 +6076,7 @@ function setHint(msg) {
   const t0 = Date.now();
   const DUR = 3;
   const show = (left) => {
-    $('#hintBar').innerHTML = `<span class="hb-txt">${U.escHtml(T(msg))}</span>${left == null ? '' : `<span class="hb-ct">${Math.max(left, 0)}s</span>`}<button class="hb-x" type="button" title="${T('退出当前模式')}">✕</button>`;
+    $('#hintBar').innerHTML = `<span class="hb-txt">${U.escHtml(T(msg))}</span>${left == null ? '' : `<span class="hb-ct">${Math.max(left, 0)}s</span>`}<button class="hb-x" type="button" title="${U.escHtml(T('退出当前模式'))}">✕</button>`;
   };
   const render = () => {
     const left = DUR - Math.floor((Date.now() - t0) / 1000);
@@ -6528,32 +6529,34 @@ function openModal(opts) {
   const fields = opts.fields || [];
   const rowsHtml = fields.map((f, i) => {
     const req = f.required ? ' <span class="req">*</span>' : '';
+    // 字段名进属性统一转义（当前调用方均为代码内字面量/白名单键，此处为防御纵深）
+    const fn = U.escHtml(f.name);
     let ctrl = '';
     if (f.type === 'select') {
-      ctrl = `<select name="${f.name}">${f.options.map(([v, lb]) =>
+      ctrl = `<select name="${fn}">${f.options.map(([v, lb]) =>
         `<option value="${U.escHtml(v)}" ${String(f.value) === String(v) ? 'selected' : ''}>${U.escHtml(lb)}</option>`).join('')}</select>`;
     } else if (f.type === 'checkbox') {
-      ctrl = `<label class="ck-field"><input name="${f.name}" type="checkbox"${f.value ? ' checked' : ''}/><span>${U.escHtml(f.tip || '')}</span></label>`;
+      ctrl = `<label class="ck-field"><input name="${fn}" type="checkbox"${f.value ? ' checked' : ''}/><span>${U.escHtml(f.tip || '')}</span></label>`;
     } else if (f.type === 'mgmts') {
       const vals = Array.isArray(f.value) ? f.value : [];
       const rows = (vals.length ? vals : ['']).map(v =>
         `<div class="mgmt-row"><input type="text" value="${U.escHtml(v)}" placeholder="例如 10.255.0.1（第一个为默认）"/><button type="button" class="tb icon mgmt-del" title="删除该管理口">✕</button></div>`).join('');
-      ctrl = `<div class="mgmt-list" data-field="${f.name}">${rows}<button type="button" class="tb mgmt-add" title="再增加一个管理口">＋ 增加管理口</button></div>`;
+      ctrl = `<div class="mgmt-list" data-field="${fn}">${rows}<button type="button" class="tb mgmt-add" title="再增加一个管理口">＋ 增加管理口</button></div>`;
     } else if (f.type === 'vlans') {
       const rows = Array.isArray(f.value) && f.value.length ? f.value : [{ id: '', ip: '' }];
       const vrows = rows.map(v =>
         `<div class="vlan-row"><input class="vlan-id" type="text" value="${U.escHtml(String(v.id || ''))}" placeholder="VLAN 编号 如 10"/><input class="vlan-ip" type="text" value="${U.escHtml(String(v.ip || ''))}" placeholder="IP 如 192.168.10.1"/><button type="button" class="tb icon vlan-del" title="删除该 VLAN 接口">✕</button></div>`).join('');
-      ctrl = `<div class="vlan-ctrl" data-vlan-ctrl="${f.name}"><div class="vlan-list" data-field="${f.name}">${vrows}<button type="button" class="tb vlan-add" title="再增加一个 VLAN 接口">＋ 增加 VLAN 接口</button></div></div>`;
+      ctrl = `<div class="vlan-ctrl" data-vlan-ctrl="${fn}"><div class="vlan-list" data-field="${fn}">${vrows}<button type="button" class="tb vlan-add" title="再增加一个 VLAN 接口">＋ 增加 VLAN 接口</button></div></div>`;
     } else if (f.type === 'icon') {
       const curKey = f.value && U.NODE_ICON_KEYS.includes(f.value) ? f.value : '';
       const curImg = f.value && !U.NODE_ICON_KEYS.includes(f.value) ? f.value : '';
       const optRows = [['', '跟随类型（使用设备类型默认图标）']]
         .concat((U.NODE_ICON_KEYS || []).map(k => [k, (U.NODE_ICON_LABELS[k] || k) + ' 图标']));
-      ctrl = `<div class="icon-ctrl" data-icon-ctrl="${f.name}">
-        <input type="hidden" name="${f.name}" value="${U.escHtml(curKey)}"/>
-        <input type="hidden" name="${f.name}Data" value="${U.escHtml(curImg)}"/>
+      ctrl = `<div class="icon-ctrl" data-icon-ctrl="${fn}">
+        <input type="hidden" name="${fn}" value="${U.escHtml(curKey)}"/>
+        <input type="hidden" name="${fn}Data" value="${U.escHtml(curImg)}"/>
         <div class="icon-line">
-          <select name="${f.name}Sel">${optRows.map(([v, lb]) => `<option value="${U.escHtml(v)}"${String(curKey) === String(v) && !curImg ? ' selected' : ''}>${U.escHtml(lb)}</option>`).join('')}<option value="__upload">＋ 上传图片…（按正方形裁切显示）</option></select>
+          <select name="${fn}Sel">${optRows.map(([v, lb]) => `<option value="${U.escHtml(v)}"${String(curKey) === String(v) && !curImg ? ' selected' : ''}>${U.escHtml(lb)}</option>`).join('')}<option value="__upload">＋ 上传图片…（按正方形裁切显示）</option></select>
           <button type="button" class="tb icon-clr" title="清除自定义图标">清除</button>
         </div>
         <div class="icon-prev-row">
@@ -6563,13 +6566,13 @@ function openModal(opts) {
       </div>`;
       setTimeout(() => U.fillIcons(), 0);
     } else if (f.type === 'textarea') {
-      ctrl = `<textarea name="${f.name}" placeholder="${U.escHtml(f.ph || '')}">${U.escHtml(f.value || '')}</textarea>`;
+      ctrl = `<textarea name="${fn}" placeholder="${U.escHtml(f.ph || '')}">${U.escHtml(f.value || '')}</textarea>`;
     } else if (f.type === 'password') {
-      ctrl = `<input name="${f.name}" type="password" value="${U.escHtml(f.value || '')}" placeholder="${U.escHtml(f.ph || '')}" autocomplete="off"/>`;
+      ctrl = `<input name="${fn}" type="password" value="${U.escHtml(f.value || '')}" placeholder="${U.escHtml(f.ph || '')}" autocomplete="off"/>`;
     } else {
-      ctrl = `<input name="${f.name}" type="text" value="${U.escHtml(f.value || '')}" placeholder="${U.escHtml(f.ph || '')}"/>`;
+      ctrl = `<input name="${fn}" type="text" value="${U.escHtml(f.value || '')}" placeholder="${U.escHtml(f.ph || '')}"/>`;
     }
-    return `<div class="frow"><label>${U.escHtml(T(f.label))}${req}</label>${ctrl}${f.required ? `<div class="frow-err" data-err="${f.name}"></div>` : ''}</div>`;
+    return `<div class="frow"><label>${U.escHtml(T(f.label))}${req}</label>${ctrl}${f.required ? `<div class="frow-err" data-err="${fn}"></div>` : ''}</div>`;
   }).join('');
 
   ov.innerHTML = `
@@ -6581,7 +6584,7 @@ function openModal(opts) {
       <form>
         <div class="mf-body">${rowsHtml}</div>
         <div class="m-actions">
-          <button type="button" class="tb" data-act="cancel">${T('取消')}</button>
+          <button type="button" class="tb" data-act="cancel">${U.escHtml(T('取消'))}</button>
           <button type="submit" class="tb primary">${U.escHtml(T(opts.submit || '确定'))}</button>
         </div>
       </form>
@@ -14269,6 +14272,9 @@ function openConfigSearch(presetDevice) {
     if (!last) return U.escHtml(raw);
     const kw = String(last.query.keyword || '');
     if (!kw) return U.escHtml(raw);
+    // 正则模式：复用合规规则同款嵌套量词启发式——高亮在主线程逐行 exec，
+    // 用户自输入的灾难性正则会卡死主窗口界面（用户自伤型 ReDoS，尽力拦截）
+    if (last.query.regex && /\([^()]*[+*?{|][^()]*\)[+*{]/.test(kw)) return U.escHtml(raw);
     let re = null;
     try {
       re = new RegExp(last.query.regex ? kw : escRe(kw), 'g' + (last.query.caseSensitive ? '' : 'i'));
