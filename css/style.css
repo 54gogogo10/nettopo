@@ -430,14 +430,18 @@ html[data-theme="dark"] .tabs { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .4); }
 
 /* ============ 右键菜单 ============ */
 #ctx {
-  position: fixed; z-index: 70; min-width: 168px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
-  box-shadow: var(--shadow); padding: 5px; animation: rise .12s ease;
+  position: fixed; z-index: 70; min-width: 172px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); padding: 6px;
+  animation: menuIn .14s cubic-bezier(.2, .9, .3, 1);
+  transform-origin: top left;
 }
+@keyframes menuIn { from { opacity: 0; transform: scale(.96) translateY(-3px); } to { opacity: 1; transform: none; } }
 #ctx.hidden { display: none; }
 #ctx .ci {
   display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
-  padding: 7px 10px; border-radius: 7px; font-size: 12.5px; color: var(--text);
+  padding: 7px 10px; border-radius: 8px; font-size: 12.5px; color: var(--text);
+  transition: background-color .1s, color .1s;
 }
 #ctx .ci:hover { background: var(--accent-soft); color: var(--accent); }
 #ctx .ci.danger:hover { background: rgba(220,38,38,.1); color: var(--danger); }
@@ -446,7 +450,8 @@ html[data-theme="dark"] .tabs { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .4); }
 /* ============ 弹窗 ============ */
 #modalRoot:empty { display: none; }
 .overlay {
-  position: fixed; inset: 0; z-index: 110; background: rgba(2, 6, 23, .45);
+  position: fixed; inset: 0; z-index: 110;
+  background: radial-gradient(90% 90% at 50% 30%, rgba(2, 6, 23, .48), rgba(2, 6, 23, .58));
   /* 不使用 backdrop-filter：个别环境（Electron/GPU）会导致弹窗内输入框无法点击/聚焦 */
   display: flex; align-items: center; justify-content: center;
   animation: fade .15s ease;
@@ -454,29 +459,32 @@ html[data-theme="dark"] .tabs { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .4); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .modal {
   width: 400px; max-width: calc(100vw - 40px); max-height: 84vh; overflow-y: auto;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 15px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .3); padding: 20px 22px; animation: rise .2s ease;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); padding: 20px 22px;
+  animation: modalIn .22s cubic-bezier(.2, .9, .3, 1);
 }
-.modal h3 { font-size: 16px; margin-bottom: 4px; }
-.modal .m-sub { color: var(--muted); font-size: 11.5px; margin-bottom: 14px; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
+.modal h3 { font-size: 16px; margin-bottom: 4px; letter-spacing: .2px; }
+.modal .m-sub { color: var(--muted); font-size: 11.5px; margin-bottom: 14px; line-height: 1.55; }
 .modal .m-sub b { color: var(--text); }
 .frow { margin-bottom: 12px; }
-.frow label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.frow label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 500; }
 .frow label .req { color: var(--danger); }
 .frow input:not([type=checkbox]), .frow select, .frow textarea {
   width: 100%; height: 34px; padding: 0 10px; font-size: 13px;
-  background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; outline: none;
-  transition: border-color .15s, box-shadow .15s;
+  background: var(--panel3, var(--panel2)); border: 1px solid var(--border); border-radius: 8px; outline: none;
+  transition: border-color .15s, box-shadow .15s, background-color .15s;
 }
+.frow input:not([type=checkbox]):hover, .frow select:hover, .frow textarea:hover { border-color: var(--muted); }
 .frow textarea { height: 64px; padding: 8px 10px; resize: vertical; }
 .frow input:not([type=checkbox]):focus, .frow select:focus, .frow textarea:focus {
-  border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--panel);
 }
 .frow .frow-inline { display: flex; gap: 8px; }
 .frow .frow-inline > div { flex: 1; }
 .frow .hint2 { font-size: 11px; color: var(--muted); margin-top: 3px; }
 .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-.m-actions .tb { height: 34px; padding: 0 18px; }
+.m-actions .tb { height: 34px; padding: 0 20px; }
 
 .help-body { font-size: 12.5px; color: var(--text); }
 .help-body h4 { font-size: 13px; margin: 14px 0 6px; color: var(--accent); }
@@ -564,20 +572,22 @@ html[data-theme="dark"] .tabs { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .4); }
 .tb .caret svg { width: 11px; height: 11px; opacity: .75; }
 .tb.mode-on .caret svg { transform: rotate(180deg); }
 #drop {
-  position: fixed; z-index: 70; min-width: 186px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
-  box-shadow: var(--shadow); padding: 5px; animation: rise .12s ease;
+  position: fixed; z-index: 70; min-width: 190px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); padding: 6px;
+  animation: menuIn .14s cubic-bezier(.2, .9, .3, 1); transform-origin: top left;
 }
 #drop.hidden { display: none; }
 #drop .ci {
   display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
-  padding: 7px 10px; border-radius: 7px; font-size: 12.5px; color: var(--text);
+  padding: 7px 10px; border-radius: 8px; font-size: 12.5px; color: var(--text);
+  transition: background-color .1s, color .1s;
 }
 #drop .ci:hover { background: var(--accent-soft); color: var(--accent); }
 #drop .ci.danger:hover { background: rgba(220,38,38,.1); color: var(--danger); }
 #drop .ci.mode-on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 #drop .ci .ic svg { width: 14px; height: 14px; }
-#drop .d-sep { height: 1px; background: var(--border); margin: 4px 8px; }
+#drop .d-sep { height: 1px; background: var(--border-soft, var(--border)); margin: 5px 8px; }
 /* 分组项与二级面板：分组菜单在 #drop 内绝对定位，右侧/下方空间不足时由脚本翻转 */
 #drop .d-item { position: relative; }
 #drop .d-lb { flex: 1; }
@@ -588,11 +598,11 @@ html[data-theme="dark"] .tabs { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .4); }
 #drop .d-sub {
   position: absolute; z-index: 2; left: calc(100% + 4px); top: -6px;
   width: max-content; min-width: 200px; max-width: min(440px, 92vw); max-height: calc(100vh - 12px); overflow-y: auto;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
-  box-shadow: var(--shadow); padding: 5px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow-lg); padding: 6px; animation: menuIn .12s ease;
 }
 #drop .d-sub.left { left: auto; right: calc(100% + 4px); }
-#drop .d-head { padding: 5px 10px 3px; font-size: 11px; color: var(--muted); font-weight: 600; }
+#drop .d-head { padding: 5px 10px 4px; font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
 
 
 /* ============ 路径高亮 ============ */
@@ -1081,19 +1091,24 @@ html[data-theme="dark"] .mc-dialog .mc-ev:hover .mc-ev-d { color: #fff; }
 .up-all { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 
 /* ---- 多图纸页签条 ---- */
-.sheet-bar { display: flex; align-items: center; gap: 6px; padding: 4px 10px 0; border-bottom: 1px solid var(--border); background: var(--panel); }
+.sheet-bar {
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px 0;
+  border-bottom: 1px solid var(--border); background: var(--chrome-grad);
+  box-shadow: inset 0 1px 0 var(--inset-hi);
+}
 .sheet-bar.hidden { display: none; }
 .sheet-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
 .sheet-tab {
   padding: 5px 14px; font-size: 12px; color: var(--muted); cursor: pointer;
-  border: 1px solid var(--border); border-bottom: none; border-radius: 8px 8px 0 0;
-  background: var(--panel2); white-space: nowrap; user-select: none;
+  border: 1px solid var(--border); border-bottom: none; border-radius: 9px 9px 0 0;
+  background: var(--panel3, var(--panel2)); white-space: nowrap; user-select: none;
+  transition: color .12s, border-color .12s, background-color .12s;
 }
 .sheet-tab:hover { color: var(--text); border-color: var(--accent); }
 .sheet-tab.active { color: var(--text); font-weight: 600; background: var(--bg, var(--panel)); border-color: var(--accent); }
 .sheet-add {
   flex: none; width: 24px; height: 24px; border-radius: 7px;
-  background: var(--panel2); border: 1px dashed var(--border);
+  background: var(--panel3, var(--panel2)); border: 1px dashed var(--border);
   font-size: 13px; color: var(--accent);
 }
 .sheet-add:hover { border-color: var(--accent); background: var(--accent-soft); }
@@ -1102,7 +1117,8 @@ html[data-theme="dark"] .mc-dialog .mc-ev:hover .mc-ev-d { color: #fff; }
 .quick-search {
   position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 90;
   width: min(560px, 92%); background: var(--panel); border: 1px solid var(--border);
-  border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; animation: rise .18s ease;
+  border-radius: 13px; box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi); overflow: hidden;
+  animation: rise .18s ease;
 }
 .quick-search .qs-row { display: flex; align-items: center; gap: 8px; padding: 9px 12px; }
 .quick-search .qs-row .ic { flex: none; width: 15px; height: 15px; color: var(--muted); }
@@ -1484,23 +1500,33 @@ input[type="radio"]:focus-visible,
   display: flex; flex-direction: column; padding: 0; overflow: hidden;
   max-height: min(84vh, 760px);
 }
-.modal-form .mf-head { padding: 18px 22px 0; flex: 0 0 auto; }
+.modal-form .mf-head { padding: 18px 22px 0; flex: 0 0 auto; position: relative; }
 .modal-form .mf-head h3 { margin-bottom: 4px; }
 .modal-form .mf-head .m-sub { margin-bottom: 12px; }
+/* 右上角关闭：与底部「取消」同 data-act，符合常规弹窗心智 */
+.mf-x {
+  position: absolute; right: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 8px;
+  color: var(--muted); font-size: 13px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background-color .12s, color .12s;
+}
+.mf-x:hover { background: rgba(220, 38, 38, .1); color: var(--danger); }
 .modal-form form { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: hidden; }
 .modal-form .mf-body { padding: 2px 22px 8px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
 .modal-form .m-actions {
-  margin-top: 0; padding: 12px 22px 16px; flex: 0 0 auto;
-  border-top: 1px solid var(--border); background: var(--panel);
+  margin-top: 0; padding: 12px 22px 15px; flex: 0 0 auto;
+  border-top: 1px solid var(--border-soft, var(--border));
+  background: linear-gradient(180deg, transparent, var(--panel2) 90%);
 }
 /* 其它可滚动弹窗的操作区贴底：直接子级 .m-actions 撑满宽度并压住底部，
  * 避免吸底后按钮下方还露出被滚动的内容（设备监控弹窗曾出现「保存」下透出一行维护窗口） */
 .modal:has(> .m-actions:last-child) { padding-bottom: 0; }
 .modal > .m-actions:last-child {
   position: sticky; bottom: 0; z-index: 3;
-  margin: 18px -22px 0; padding: 12px 22px 16px;
-  background: var(--panel); border-top: 1px solid var(--border);
-  border-radius: 0 0 15px 15px;
+  margin: 18px -22px 0; padding: 12px 22px 15px;
+  background: var(--panel); border-top: 1px solid var(--border-soft, var(--border));
+  border-radius: 0 0 16px 16px; box-shadow: 0 -6px 14px -12px rgba(15, 23, 42, .25);
 }
 
 /* 表单行内错误（比只把边框变红更可读） */
@@ -1539,8 +1565,9 @@ input[type="radio"]:focus-visible,
 .cmd-palette {
   width: 680px; max-width: calc(100vw - 32px); max-height: 72vh;
   display: flex; flex-direction: column; overflow: hidden;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .35);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--inset-hi);
+  animation: modalIn .2s cubic-bezier(.2, .9, .3, 1);
 }
 .cp-head { display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .cp-head > .ic { color: var(--muted); }
