@@ -19,6 +19,9 @@ test/*.svg
 test/*.vsdx
 test/_*.py
 test/_*.js
+test/_*.log
+test/_*.sh
+test/_*.txt
 
 # e2e 根目录截图输出
 /shot_*.png
