@@ -5677,9 +5677,11 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       const addrOf = (s) => { try { return s.address().address; } catch (e) { return ''; } };
       const t2 = new T2({ rootDir: path.join(tmpSvc, 'bind-tftp') });
       ok((await t2.start(0, ['127.0.0.1'])).ok && t2.socks.length === 1 && addrOf(t2.socks[0]) === '127.0.0.1', '监听地址：TFTP 绑定回环生效'); await t2.stop();
-      const s2 = new S2({ baseDir: path.join(tmpSvc, 'bind-syslog') });
-      const s2r = await s2.start(0, true, ['127.0.0.1']);
-      ok(s2r.ok && s2.udps.length === 1 && addrOf(s2.udps[0]) === '127.0.0.1' && s2.tcps.length === 1 && addrOf(s2.tcps[0]) === '127.0.0.1', '监听地址：Syslog UDP+TCP 绑定回环生效'); await s2.stop();
+      // 用 startSyslogWithRetry（先按 TCP 取号并重试）：start(0, true) 的 UDP 随机端口可能撞上
+      // Windows 已占用/保留的 TCP 端口而偶发 EADDRINUSE（见上方 freeTcpPort 注释），
+      // 该用例只验证回环绑定，不应受随机端口撞车影响
+      const { srv: s2, st: s2r } = await startSyslogWithRetry(path.join(tmpSvc, 'bind-syslog'));
+      ok(!!s2r && s2r.ok && s2.udps.length === 1 && addrOf(s2.udps[0]) === '127.0.0.1' && s2.tcps.length === 1 && addrOf(s2.tcps[0]) === '127.0.0.1', '监听地址：Syslog UDP+TCP 绑定回环生效'); await s2.stop();
       const t3 = new T3({ baseDir: path.join(tmpSvc, 'bind-trap') });
       ok((await t3.start(0, ['127.0.0.1'])).ok && t3.udps.length === 1 && addrOf(t3.udps[0]) === '127.0.0.1', '监听地址：Trap 绑定回环生效'); await t3.stop();
       const n2 = new N2({});
