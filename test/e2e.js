@@ -1308,9 +1308,17 @@ function findChrome() {
   const dlWait = async (dir, ext, ms) => {
     const t0 = Date.now();
     let f = [];
+    let lastSize = -1;
     while (Date.now() - t0 < (ms || 5000)) {
       f = fs.readdirSync(dir).filter(x => x.endsWith(ext));
-      if (f.length) return f;
+      if (f.length) {
+        // 下载文件可能先建名后写入：等大小非 0 且连续两次采样一致再返回，
+        // 避免 CI 上偶发读到空文件（曾导致「Unexpected end of JSON input」）
+        let size = 0;
+        try { size = fs.statSync(path.join(dir, f[0])).size; } catch (e) { size = 0; }
+        if (size > 0 && size === lastSize) return f;
+        lastSize = size;
+      }
       await new Promise(r => setTimeout(r, 100));
     }
     return f;
