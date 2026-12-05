@@ -97,7 +97,13 @@ pub_snmp()   { echo $((PUB_SNMP_BASE + ${1#r} - 1)); }
 # 宿主机 FORWARD 默认 DROP（Docker 设的）：不放行则测试机访问不到任何设备管理面
 # （上一轮实验室正是在这里翻车——「管理面全闭」）。规则带 nettopo-lab 注释便于精确回收。
 forward_allow() {
-  [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" = "1" ] || sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1
+  # 记录宿主机原值：teardown 还原，不把实验机的转发开关永久打开（自建自拆，不动系统策略）
+  local cur origf
+  origf="$LAB_ROOT/ip_forward.orig"
+  cur=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo 0)
+  mkdir -p "$LAB_ROOT" 2>/dev/null || true
+  [ -f "$origf" ] || echo "$cur" > "$origf" 2>/dev/null || true
+  [ "$cur" = "1" ] || sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1
   local a b
   for pair in "10.99.0.0/16|$CLIENT_NET" "$CLIENT_NET|10.99.0.0/16"; do
     a=${pair%%|*}; b=${pair##*|}
@@ -108,6 +114,14 @@ forward_allow() {
 forward_deny() {
   while iptables -D FORWARD -s 10.99.0.0/16 -d "$CLIENT_NET" -m comment --comment nettopo-lab -j ACCEPT 2>/dev/null; do :; done
   while iptables -D FORWARD -s "$CLIENT_NET" -d 10.99.0.0/16 -m comment --comment nettopo-lab -j ACCEPT 2>/dev/null; do :; done
+  # 还原 ip_forward 原值（此前只置 1 不还原，实验机重启前一直保持转发）
+  local origf v
+  origf="$LAB_ROOT/ip_forward.orig"
+  if [ -f "$origf" ]; then
+    v=$(cat "$origf" 2>/dev/null)
+    if [ "$v" = "0" ] || [ "$v" = "1" ]; then sysctl -w net.ipv4.ip_forward="$v" >/dev/null 2>&1; fi
+    rm -f "$origf" 2>/dev/null
+  fi
 }
 # 管理面发布：宿主机:高位端口 → 设备管理 IP（DNAT）；设备主动外联（Syslog/Trap/TFTP/FTP）
 # 经 MASQUERADE 出网卡，测试机侧看到的来源统一为宿主机 IP（便于测试机侧防火墙只放行一个地址）。

@@ -11,6 +11,8 @@ const { autoLayout, setMode, abortNudgeMerge, pushUndo, updateUndoBtns, normView
         normalizeMonitorHosts, encryptSecretValue, decryptSecretValue, secureBridge,
         transformHostSecrets, bindCredPicker, credPickerHtml, hydrateCredPickers, confirmBox,
         openModal, toast, getCredCache, setLayoutCancel, showProjectDiff } = TopoApp.late;
+// 跨模块共享常量：监控机密封装口径（由 app-monitor-core.js 导出，该文件先于本文件加载）
+const { SECRET_PREFIX, MON_SECRET_FIELDS, MON_SECRET_STRICT_DROP } = TopoApp.features.monitorCore;
 
 /* ================= 导入 ================= */
 async function handleImport(file) {
@@ -1008,11 +1010,15 @@ async function applyProjectData(data) {
     });
     state.sheetIdx = Math.min(Math.max(0, parseInt(data.sheetIdx, 10) || 0), state.sheets.length - 1);
     const act = state.sheets[state.sheetIdx];
-    act.nodes = state.nodes; act.links = state.links; act.texts = state.texts; // 顶层即当前页（避免二次 sanitize）
-    act.regions = state.regions;
-    // 底图取活动页那一份（与 restoreGraph / switchSheet 同口径，老工程顶层缺 underlay 时也能取回）
-    state.underlay = U.sanitizeUnderlay(act.underlay || state.underlay);
-    act.underlay = state.underlay;
+    // 畸形工程（sheets 条目全为非对象）会得到空数组：按单页语义回落，不能让 act 为 undefined 抛错
+    // （此时 state.nodes/links/regions 已被改写，抛错会留下半应用状态）
+    if (act) {
+      act.nodes = state.nodes; act.links = state.links; act.texts = state.texts; // 顶层即当前页（避免二次 sanitize）
+      act.regions = state.regions;
+      // 底图取活动页那一份（与 restoreGraph / switchSheet 同口径，老工程顶层缺 underlay 时也能取回）
+      state.underlay = U.sanitizeUnderlay(act.underlay || state.underlay);
+      act.underlay = state.underlay;
+    }
     refreshSheets();
   }
   renderer.showLabels = state.showLabels;
@@ -1020,7 +1026,7 @@ async function applyProjectData(data) {
   renderer.showSubnets = state.showSubnets;
   renderer.subnetNames = state.subnetNames;
   renderer.setDownLinks(state.downLinks);
-  U.seedCounters(state.nodes, state.links, state.texts);
+  U.seedCounters(state.nodes, state.links, state.texts, state.regions);
   // 恢复自定义配置模板（B）：白名单合并，工程覆盖本机同名
   if (data.cfgTemplates) {
     const n = U.mergeCustomCfgTemplates(data.cfgTemplates);

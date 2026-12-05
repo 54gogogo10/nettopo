@@ -69,14 +69,25 @@ class NotifyAggregator {
   flushOne(deviceId) {
     const key = String(deviceId == null ? '' : deviceId);
     const q = this.expired.get(key);
+    const cur = this.map.get(key);
+    const hasCur = !!(cur && cur.items.length);
     if (q && q.length) {
       const old = q.shift();
       if (!q.length) this.expired.delete(key);
+      // 旧窗口与当前窗口的缓存一并取走：宿主每次到期只调用一次 flushOne，若只返回旧窗口，
+      // 当前窗口的缓存就再也没有人取（不再有新推送时永久滞留、摘要永远发不出）
+      if (hasCur) {
+        this.map.delete(key);
+        return summarize({
+          items: old.items.concat(cur.items),
+          dropped: (old.dropped || 0) + (cur.dropped || 0),
+          first: old.first
+        });
+      }
       return summarize(old);
     }
-    const cur = this.map.get(key);
     this.map.delete(key);
-    if (!cur || !cur.items.length) return null;
+    if (!hasCur) return null;
     return summarize(cur);
   }
 

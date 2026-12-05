@@ -189,6 +189,9 @@ class Renderer {
     this.sel = { kind: null, id: null };
     this.selIds = new Set();
     this.selLinkIds = new Set();
+    // 高亮类随旧元素消失：同步清空记录，否则菜单仍显示「已高亮」且拖动节点时单个高亮会"复活"
+    this.pathHl = null;
+    this.impactHl = null;
     this._buildDefs(); // 同步自定义类型的渐变
     // 平行链路分组（标注垂直错开）
     this._pairIdx = new Map();
@@ -470,7 +473,8 @@ class Renderer {
   }
   _renderUnderlay() {
     const u = this.underlay;
-    const sig = u ? [u.visible ? 1 : 0, u.x, u.y, u.w, u.h, u.opacity, u.locked ? 1 : 0, u.adjust ? 1 : 0, String(u.dataUrl || '').length, u.name].join('|') : '';
+    // 签名含 zoom：调整手柄尺寸按 12/zoom 折算，缩放后必须重建才能保持屏幕视觉大小稳定
+    const sig = u ? [u.visible ? 1 : 0, u.x, u.y, u.w, u.h, u.opacity, u.locked ? 1 : 0, u.adjust ? 1 : 0, String(u.dataUrl || '').length, u.name, this.zoom].join('|') : '';
     if (sig === this._underlaySig) return;
     this._underlaySig = sig;
     const layer = this.underlayLayer;
@@ -482,8 +486,10 @@ class Renderer {
       class: 'underlay' + (u.adjust && !u.locked ? ' adjust' : ''),
       x: u.x, y: u.y, width: Math.max(1, u.w), height: Math.max(1, u.h),
       opacity: Math.max(0.02, Math.min(1, u.opacity == null ? 1 : u.opacity)),
-      preserveAspectRatio: 'none', href: u.dataUrl, 'xlink:href': u.dataUrl  // 双写：老 WebKit 只认 xlink
+      preserveAspectRatio: 'none', href: u.dataUrl
     }, layer);
+    // 老 WebKit 只认 xlink:href：必须用 setAttributeNS（el 内部走 setAttribute，双写不生效）
+    try { img.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', u.dataUrl); } catch (e) { /* ignore */ }
     if (!(u.adjust && !u.locked)) return;
     // 缩放手柄（右下角）：屏幕等效尺寸随缩放折算，视觉大小稳定
     const hs = 12 / this.zoom;
@@ -549,6 +555,16 @@ class Renderer {
       const g = this.textEls.get(t.id);
       if (g) g.setAttribute('transform', `translate(${t.x} ${t.y}) scale(${tz})`);
     }
+    // 标注缓存失效：节点几何（拖拽 / 区域整体移动 / 力导向布局 / 手动缩放节点框）变化后必须重排，
+    // 否则标注留在旧坐标与连线脱节。旧实现只在 setData / LOD / 开关变化时失效，拖拽后不刷新。
+    let gsig = 0;
+    for (const n of this.nodes) {
+      gsig = (gsig * 31 + Math.round(Number(n.x) || 0) * 73856093
+        + Math.round(Number(n.y) || 0) * 19349663
+        + Math.round(Number(n.w) || 0) * 83492791
+        + Math.round(Number(n.h) || 0) * 2654435) | 0;
+    }
+    if (gsig !== this._labelGeoSig) { this._labelGeoSig = gsig; this._labelDirty = true; }
     const geom = U.linkGeom(this.nodes, this.links, { ortho: !!this.orthoLinks });
     // ---- 标注布局（量宽 + 防碰撞求解）：重活按需执行，结果缓存供渲染段复用 ----
     const SIZE = 11;
@@ -931,7 +947,7 @@ class Renderer {
       svgElRemove(this.svg, 'pointercancel', cancel);
       const d = this._drag;
       this._drag = null;
-      if (d && d.moved) { this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); } // 全量档：标注重排/区域计数
+      if (d && d.moved) { this._labelDirty = true; this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); } // 全量档：标注重排/区域计数
     };
     // 系统取消指针（触控笔接管/窗口失焦等）：同 up 收尾但不带点击语义，防 _drag 悬挂
     const cancel = () => {
@@ -940,7 +956,7 @@ class Renderer {
       svgElRemove(this.svg, 'pointercancel', cancel);
       const d = this._drag;
       this._drag = null;
-      if (d && d.moved) { this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); }
+      if (d && d.moved) { this._labelDirty = true; this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); }
     };
     svgElAdd(this.svg, 'pointermove', move);
     svgElAdd(this.svg, 'pointerup', up);

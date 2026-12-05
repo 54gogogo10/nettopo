@@ -14,6 +14,12 @@
     return;
   }
   const $ = (s, r) => (r || document).querySelector(s);
+  // 主题跟随主窗口（同一 file:// 源共享 localStorage）
+  const applyThemeFromStore = () => {
+    try { document.documentElement.setAttribute('data-theme', localStorage.getItem('nettopo.theme') === 'dark' ? 'dark' : 'light'); } catch (e) { /* ignore */ }
+  };
+  applyThemeFromStore();
+  try { window.addEventListener('storage', (e) => { if (!e || e.key === 'nettopo.theme') applyThemeFromStore(); }); } catch (e) { /* ignore */ }
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const escAttr = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -71,6 +77,9 @@
     const id = 'w' + (++seq);
     const tabEl = document.createElement('div');
     tabEl.className = 'wv-tab';
+    tabEl.setAttribute('role', 'tab');
+    tabEl.setAttribute('aria-selected', 'false');
+    tabEl.tabIndex = 0;
     tabEl.innerHTML = '<span class="spin" style="display:none"></span><span class="tt"></span><span class="x" title="关闭页面">×</span>';
     tabEl.querySelector('.tt').textContent = info.title || url;
     tabEl.title = url;
@@ -88,13 +97,14 @@
 
     wv.addEventListener('page-title-updated', (e) => { rec.titleEl.textContent = e.title || rec.titleEl.textContent; });
     wv.addEventListener('dom-ready', () => {
-      // 兼容性：覆盖 alert/confirm/prompt，避免设备管理页弹窗等待导致页面卡死（用元素方法，随时可用）
+      // 兼容性：覆盖 alert/prompt，避免设备管理页弹窗等待导致页面卡死（用元素方法，随时可用）。
+      // confirm **不覆写**：此前无条件返回 true，会把设备页自身的二次确认（删除配置/保存/重启）
+      // 静默自动同意，用户既看不到也拦不住。保留 Electron 原生确认框，由用户真正裁决。
       try {
         wv.executeJavaScript(`(() => {
           try {
             const log = (t, m) => { try { console.log('[webview:' + t + '] ' + String(m == null ? '' : m).slice(0, 300)); } catch (e) {} };
             window.alert = (m) => log('alert', m);
-            window.confirm = (m) => { log('confirm', m); return true; };
             window.prompt = (m, d) => { log('prompt', m); return d == null ? '' : String(d); };
           } catch (e) {}
         })()`).catch(() => {});
@@ -133,6 +143,10 @@
       if (e.target.classList.contains('x')) { closeTab(id); return; }
       activate(id);
     });
+    tabEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(id); }
+      else if (e.key === 'Delete') { e.preventDefault(); closeTab(id); }
+    });
     activate(id);
     return rec;
   }
@@ -141,6 +155,7 @@
     for (const [tid, t] of tabs) {
       const on = tid === id;
       t.tabEl.classList.toggle('active', on);
+      t.tabEl.setAttribute('aria-selected', on ? 'true' : 'false');
       t.pageEl.classList.toggle('active', on);
       if (on) {
         let cur = '';
@@ -184,7 +199,7 @@
     ov.id = 'certModal';
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal" role="dialog" style="width:480px">
+      <div class="modal" role="dialog" aria-modal="true" style="width:480px">
         <h3>安全告警 · 证书不受信任</h3>
         <div class="m-sub">该页面使用的 HTTPS 证书未被系统信任（自签名或已过期/无效）。请确认站点身份后再继续。</div>
         <div class="frow"><label>站点</label><span style="font:12px/1.6 Consolas,monospace;color:var(--text);word-break:break-all">${escAttr(info.host || '')}</span></div>
@@ -216,7 +231,7 @@
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal wv-dialog" role="dialog">
+      <div class="modal wv-dialog" role="dialog" aria-modal="true">
         <h3>打开网页</h3>
         <div class="m-sub">输入设备管理 Web 页地址（http:// 或 https://）。</div>
         <div class="frow"><label>网址</label><input id="wvUrl" type="text" placeholder="例如 http://10.255.0.1"/></div>
@@ -289,3 +304,4 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
+

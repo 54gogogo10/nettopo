@@ -29,13 +29,21 @@ function updateStats() {
  * （含监控/链路徽标状态），此时只同步选中态 class、不重建 DOM——数千设备时点一下画布
  * 不再触发整个侧栏重排。签名是 O(节点/链路) 的字符串拼接，远轻于重建列表。 */
 let _panelSig = '';
+/** 类型外观签名：类型管理改色/换图/改标签后侧栏色点与名称也要刷新（只含长度与颜色，不搬运图片本体） */
+function typeSigOf() {
+  const ov = U.typeOverrides || {};
+  const parts = Object.keys(ov).sort().map(k => k + ':' + (ov[k] && ov[k].c1 || '') + ':' + (ov[k] && ov[k].c2 || '') + ':' + ((ov[k] && ov[k].img || '').length));
+  const ct = (U.customTypes || []).map(t => t && (t.key + ':' + (t.label || '') + ':' + (t.c1 || '') + ':' + (t.c2 || '')));
+  return parts.join(',') + '|' + ct.join(',');
+}
 function panelSigOf(q) {
+  const tp = 'T\x01' + typeSigOf() + '\x02';
   const mon = Object.keys(state.monitorStatus).map(k => k + '\x03' + (state.monitorStatus[k] && state.monitorStatus[k].state || '')).join('\x04');
   const lnk = linkTasks().filter(t => t.enabled).map(t => t.id).join(',');
   if (state.tab === 'nodes') {
-    return 'N\x01' + q + '\x02' + state.nodes.map(n => n.id + '\x03' + n.name + '\x03' + (n.note || '') + '\x03' + (n.type || '')).join('\x04') + '\x05' + mon + '\x06' + lnk;
+    return tp + 'N\x01' + q + '\x02' + state.nodes.map(n => n.id + '\x03' + n.name + '\x03' + (n.note || '') + '\x03' + (n.type || '')).join('\x04') + '\x05' + mon + '\x06' + lnk;
   }
-  return 'L\x01' + q + '\x02' + state.links.map(l => l.id + '\x03' + (l.aIf || '') + '\x03' + (l.bIf || '') + '\x03' + (l.aIp || '') + '\x03' + (l.bIp || '') + '\x03' + (l.bw || '')).join('\x04') + '\x05' + mon;
+  return tp + 'L\x01' + q + '\x02' + state.links.map(l => l.id + '\x03' + (l.aIf || '') + '\x03' + (l.bIf || '') + '\x03' + (l.aIp || '') + '\x03' + (l.bIp || '') + '\x03' + (l.bw || '')).join('\x04') + '\x05' + mon;
 }
 function refreshPanel() {
   scheduleAlertTopology();   // 拓扑/监控配置变化后重推邻接表（防抖 + 去重，供主进程归并上游失联告警）

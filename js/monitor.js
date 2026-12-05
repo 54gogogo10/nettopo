@@ -295,9 +295,12 @@ function berOid(oid) {
 }
 function decodeOidBody(b) {
   if (!b || !b.length) return '';
+  // 解析上限（与 snmp-v3.js 的 MAX_OID_LEN/MAX_OID_ARCS 同口径）：恶意 agent 可用超长 OID
+  // 放大内存与字符串拼接成本
+  if (b.length > 128) b = b.slice(0, 128);
   const arr = [Math.floor(b[0] / 40), b[0] % 40];
   let v = 0;
-  for (let i = 1; i < b.length; i++) {
+  for (let i = 1; i < b.length && arr.length < 64; i++) {
     v = (v << 7) | (b[i] & 0x7f);
     if (!(b[i] & 0x80)) { arr.push(v); v = 0; }
   }
@@ -360,7 +363,9 @@ function parseSnmpResponse(buf) {
     const oidT = parts[0], valT = parts[1];
     const oid = (oidT && oidT.tag === 0x06) ? decodeOidBody(oidT.body) : '';
     let value = null;
-    if (valT && valT.tag === 0x04) value = valT.body.toString('utf8');
+    // 单值长度上限（与 snmp-v3.js 的 MAX_TEXT 同口径）：单包 UDP 可达 64KB，walk 每列攒 2048 条时
+    // 无上限会把单列内存放大到上百 MB
+    if (valT && valT.tag === 0x04) value = valT.body.slice(0, 65536).toString('utf8');
     else if (valT && valT.tag === 0x06) value = decodeOidBody(valT.body);
     // 数值类型：Integer / Counter / Gauge / TimeTicks / Counter64（ifTable 64 位计数器）
     else if (valT && [0x02, 0x41, 0x42, 0x43, 0x46].includes(valT.tag) && valT.body.length) {
@@ -503,10 +508,12 @@ async function v3Request(pduTag, host, v3cfg, oids, timeoutMs, port) {
   }
 }
 
-/** SNMP 请求目标：sysinfo 配 v3 时返回 v3 用户对象，否则返回 v2c 团体字（透传给 snmpGet/snmpWalk 系列的 target 形参） */
+/** SNMP 请求目标：sysinfo 配 v3 时返回 v3 用户对象，否则返回 v2c 团体字（透传给 snmpGet/snmpWalk 系列的 target 形参）。
+ *  选了 v3 却缺用户名/口令时**不得**回落到 v2c 明文团体字轮询：那会让用户以为已启用 USM，
+ *  实际把 community 明文发到网络上。此处返回 v3 目标，由 snmpRequest 如实报错。 */
 function snmpTargetOf(job) {
   const si = job.sysinfo || {};
-  if (si.version === 'v3' && si.v3User) {
+  if (si.version === 'v3') {
     return { user: si.v3User, authProto: si.v3AuthProto, authPass: si.v3AuthPass, privProto: si.v3PrivProto, privPass: si.v3PrivPass };
   }
   return si.community || 'public';
@@ -709,9 +716,11 @@ function httpCheck(probe, cb) {
     const name = typeof r.name === 'string' ? r.name.trim().slice(0, 64) : '';
     const pattern = typeof r.pattern === 'string' ? r.pattern.trim().slice(0, 256) : '';
     if (!id || !name || !pattern) continue;
-    // 启发式拒绝嵌套量词（如 (a+)+ / (a?)+ / (a|aa)*）：主进程侧另有 RegexLab 工作线程超时兜底，
-    // 此处静态过滤是第一道廉价防线（组内含量词/分支的「被量词化的组」是指数回溯的高发形态）
+    // 启发式拒绝灾难性回溯：主进程侧另有 RegexLab 工作线程超时兜底，此处静态过滤是第一道廉价防线
+    // ① 组内含量词/分支的「被量词化的组」是指数回溯的高发形态（(a+)+ / (a|aa)*）
     if (/\([^()]*[+*?{|][^()]*\)[+*{]/.test(pattern)) continue;
+    // ② 链式贪婪通配（.*.*.*x）：无括号同样会指数回溯（与 util.js cleanComplianceRules 同口径）
+    if ((pattern.match(/\.\s*[+*]/g) || []).length >= 3) continue;
     let re = null;
     try { re = new RegExp(pattern, 'i'); } catch (e) { continue; }
     seen.add(id);
@@ -1326,6 +1335,12 @@ class MonitorManager extends EventEmitter {
     sysinfo.v3AuthPass = String(sOpt.v3AuthPass || '').slice(0, 128);
     sysinfo.v3PrivProto = String(sOpt.v3PrivProto).toLowerCase() === 'des' ? 'des' : 'aes';
     sysinfo.v3PrivPass = String(sOpt.v3PrivPass || '').slice(0, 128);
+    // 选了 v3 但用户名/认证口令为空：拒绝启动监控并如实报错，不静默降级为 v2c 明文团体字
+    // （snmpTargetOf 旧实现会回落 community；noAuth 用户也会让 v3 报文不认证不加密，
+    //  与界面「v3 用户名（USM 认证/加密）」的语义不符）
+    if (sysinfo.version === 'v3' && (!sysinfo.v3User || !sysinfo.v3AuthPass)) {
+      return { ok: false, error: 'SNMP v3 需要填写 v3 用户名与认证口令（在「v3 口令设置」中配置）；如需 v2c 请把安全模式改回 v2c' };
+    }
     let snmpIntervalSec = parseFloat(sOpt.intervalSec);
     if (!Number.isFinite(snmpIntervalSec)) snmpIntervalSec = 60;
     sysinfo.intervalSec = Math.max(30, Math.min(3600, snmpIntervalSec));
@@ -1843,7 +1858,7 @@ class MonitorManager extends EventEmitter {
         job.gen++;
         const gen = job.gen;
         clearTimeout(job.backupTimer);
-        job.backupTimer = setTimeout(() => this._runBackup(job, gen), Math.max(job.initDelayMs, 1000) + 1500 + (job.backup.mode === 'own' ? phaseOf(job.key, START_JITTER_MS) : 0));
+        job.backupTimer = setTimeout(() => this._runBackup(job, gen), Math.max(job.initDelayMs, 1000) + 1500 + phaseOf(job.key, START_JITTER_MS));
       }
       return;
     }
@@ -1866,7 +1881,7 @@ class MonitorManager extends EventEmitter {
     // 配置自动备份：先于命令循环执行一次，之后按备份间隔调度（用当前 gen，避免快照过期）
     if (job.backup.enabled) {
       clearTimeout(job.backupTimer);
-      job.backupTimer = setTimeout(() => this._runBackup(job, gen), Math.max(job.initDelayMs, 1000) + 1500 + (job.backup.mode === 'own' ? phaseOf(job.key, START_JITTER_MS) : 0));
+      job.backupTimer = setTimeout(() => this._runBackup(job, gen), Math.max(job.initDelayMs, 1000) + 1500 + phaseOf(job.key, START_JITTER_MS));
     }
     // SNMP 自动识别：每次会话建立后执行一次（延迟 2s 等设备就绪），结果经 sysinfo 事件回填
     if (job.sysinfo && job.sysinfo.enabled) {
@@ -2434,8 +2449,10 @@ class MonitorManager extends EventEmitter {
             job._alertPending.shift();
           }
         }
-        // 备份捕获窗口内的行先入暂存（下面统一过滤命令回显）；字节封顶防撑爆内存
-        if (job._backupCap) captured.push(t);
+        // 备份捕获窗口内的行先入暂存（下面统一过滤命令回显）；字节封顶防撑爆内存。
+        // 备份正文只做关键字打码：口令精确串替换会把配置里与口令同名的普通单词（如 admin）
+        // 一并换成 ******，破坏入库的基线配置（diff/回滚都基于它）
+        if (job._backupCap) captured.push(maskSecretLine(t).text);
       }
     }
     // 输出到达后去抖检查告警（避免高频输出逐行触发正则）。
@@ -2702,15 +2719,24 @@ class MonitorManager extends EventEmitter {
       await sleep(job.backup.waitMs);
     }
     // 分页仍在进行（半行缓冲尾部是 More 标记，_onOutput 已自动补空格翻页）：逐屏延长等待，
-    // 否则未关分页设备的多屏配置会被固定等待窗口拦腰截断（真机实测：云路由 running-config 约 8 屏）。上限 10 屏 × 500ms。
-    for (let i = 0; i < 10 && /^[\s-]*more[\s-]*$/i.test(String(job.lineBuf || '').trim()); i++) {
+    // 否则未关分页设备的多屏配置会被固定等待窗口拦腰截断（真机实测：云路由 running-config 约 8 屏）。
+    // 上限放宽到 40 屏 × 500ms；到上限仍在分页则**不入库**——半份配置当完整基线会污染 diff 与回滚。
+    for (let i = 0; i < 40 && RE_MORE.test(String(job.lineBuf || '').trim()); i++) {
       await sleep(500);
     }
     await sleep(300); // 尾部输出缓冲
     const cap = job._backupCap;
     job._backupCap = null;
     if (!job.enabled || job.stopping || gen !== job.gen || !cap) return;
-    if (cap.truncated) this._logLine(job, '警告：备份输出超出 ' + Math.floor(MAX_BACKUP_CAPTURE_CHARS / 1024 / 1024) + 'MB 上限，超出部分已丢弃');
+    const stillPaging = RE_MORE.test(String(job.lineBuf || '').trim());
+    if (stillPaging || cap.truncated) {
+      this._finishBackup(job, gen, {
+        ok: false,
+        error: stillPaging ? '设备输出仍在分页（More），配置采集不完整，本次不入库（请在设备上关闭分页或调大等待）'
+          : '备份输出超出 ' + Math.floor(MAX_BACKUP_CAPTURE_CHARS / 1024 / 1024) + 'MB 上限被截断，本次不入库'
+      });
+      return;
+    }
     this._saveBackup(job, gen, cap.lines.join('\n'));
   }
 
@@ -2794,6 +2820,24 @@ class MonitorManager extends EventEmitter {
       // 备份会话中途断开检测：shell.write 对已断会话是静默 no-op，若无此检测，命令序列在设备
       // 掉线后继续空转并把截断的输出当正常备份入库（对照复用会话路径的 !job.sid 存活检查）
       let dead = false;
+      let lastMoreAt = 0;
+      let moreRetry = null;
+      // 分页自动翻页：独立会话不经过 _onOutput，若不在此处理 More，设备会停在首屏干等，
+      // 备份被截断后仍当成功入库（这是回滚基线被污染的直接原因之一）。
+      const pumpMore = () => {
+        if (!ownReady || dead || !job.enabled || job.stopping || gen !== job.gen) return;
+        if (!RE_MORE.test(String(lineBuf || '').trim())) return;
+        const now = Date.now();
+        if (now - lastMoreAt > 150) {
+          lastMoreAt = now;
+          try { this.shell.write(sid, ' '); } catch (e) { /* ignore */ }
+        } else if (!moreRetry) {
+          moreRetry = setTimeout(() => {
+            moreRetry = null;
+            if (RE_MORE.test(String(lineBuf || '').trim())) { lastMoreAt = Date.now(); try { this.shell.write(sid, ' '); } catch (e) { /* ignore */ } }
+          }, 160);
+        }
+      };
       const onEnd = (sid2, reason) => {
         if (sid2 !== sid) return;
         dead = true;
@@ -2808,7 +2852,7 @@ class MonitorManager extends EventEmitter {
         // 与 _onOutput 同口径按 256K 强制断行，断行段同样走凭据打码与字节上限
         if (lineBuf.length > MAX_LINEBUF_CHARS) {
           const cut = lineBuf.slice(0, MAX_LINEBUF_CHARS).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-          if (cut && ownReady && lineChars + cut.length + 1 <= MAX_BACKUP_CAPTURE_CHARS) { lines.push(this._maskSecrets(job, cut)); lineChars += cut.length + 1; }
+          if (cut && ownReady && lineChars + cut.length + 1 <= MAX_BACKUP_CAPTURE_CHARS) { lines.push(maskSecretLine(cut).text); lineChars += cut.length + 1; }
           lineBuf = lineBuf.slice(MAX_LINEBUF_CHARS);
         }
         const parts = lineBuf.split('\n');
@@ -2816,9 +2860,10 @@ class MonitorManager extends EventEmitter {
         for (const ln of parts) {
           let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
           if (!ownReady && PROMPT_RE.test(t.trim())) ownReady = true; // 独立会话就绪判据
-          if (t) t = this._maskSecrets(job, t); // 凭据打码：恶意服务端回显密码不得落入备份文件
+          if (t) t = maskSecretLine(t).text; // 只做关键字打码：口令精确串替换会破坏配置正文（见 _onOutput 同处注释）
           if (t && lineChars + t.length + 1 <= MAX_BACKUP_CAPTURE_CHARS) { lines.push(t); lineChars += t.length + 1; }
         }
+        pumpMore();
       };
       this.shell.on('output', onOut);
       this.shell.on('end', onEnd);
@@ -2841,22 +2886,32 @@ class MonitorManager extends EventEmitter {
           try { this.shell.write(sid, cmd + eol); } catch (e) { /* ignore */ }
           await sleep(job.backup.waitMs);
         }
+        // 分页仍在进行（pumpMore 已自动补空格翻页）：逐屏等待剩余配置收完（上限 40 屏 × 500ms）
+        for (let i = 0; i < 40 && !dead && RE_MORE.test(String(lineBuf || '').trim()); i++) await sleep(500);
         await sleep(400); // 尾部输出缓冲
         // 尾部半行（末行无换行/收尾提示符）冲进结果（提示符行由 cleanBackupLines 剔除）：
         // 同样过凭据打码——恶意设备把密码回显留在无换行结尾的尾段时不得明文落入备份文件
-        const tail = this._maskSecrets(job, lineBuf.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ''));
+        const tail = maskSecretLine(lineBuf.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')).text;
         if (tail.trim()) lines.push(tail);
         this.shell.removeListener('output', onOut);
         this.shell.removeListener('end', onEnd);
+        if (moreRetry) { clearTimeout(moreRetry); moreRetry = null; }
         try { this.shell.close(sid); } catch (e) { /* ignore */ }
         // 会话已断：已收内容是截断的半份配置，不得当正常备份入库（_finishBackup 已带失败结果）
         if (dead || !job.enabled || job.stopping || gen !== job.gen) { resolveCmds(); return; }
+        // 仍在分页：剩余配置未收完，半份配置不得当完整基线入库
+        if (RE_MORE.test(String(lineBuf || '').trim())) {
+          this._finishBackup(job, gen, { ok: false, error: '设备输出仍在分页（More），配置采集不完整，本次不入库（请在设备上关闭分页）' });
+          resolveCmds();
+          return;
+        }
         // 过滤命令回显（含提示符前缀整行/残片）与提示符行：只保留命令执行后的输出内容
         this._saveBackup(job, gen, cleanBackupLines(lines, job.backup.commands).join('\n'));
         resolveCmds();
       })().catch(() => {
         this.shell.removeListener('output', onOut);
         this.shell.removeListener('end', onEnd);
+        if (moreRetry) { clearTimeout(moreRetry); moreRetry = null; }
         // 兜底关会话：正常路径末尾已 close，异常 reject 路径若不关，连接会残留到设备侧超时
         try { this.shell.close(sid); } catch (e) { /* ignore */ }
         resolveCmds();

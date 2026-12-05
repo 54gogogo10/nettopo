@@ -84,8 +84,10 @@ function emptyKey(key, name, host) {
   return { key: String(key), name: String(name || ''), host: String(host || ''), ifs: {}, updatedAt: 0 };
 }
 function newDay() {
-  // [samples, upSamples, inSumKbps, inMaxKbps, outSumKbps, outMaxKbps, inP95Kbps, outP95Kbps]
-  return [0, 0, 0, 0, 0, 0, null, null];
+  // [samples, upSamples, inSumKbps, inMaxKbps, outSumKbps, outMaxKbps, inP95Kbps, outP95Kbps,
+  //  inSamples, outSamples]——最后两位是收/发各自的样本数：单侧缺速率（walk 失败/计数器回绕）
+  //  时只计入对应侧，避免用总样本数做除数把平均值系统性拉低。旧文件缺这两位按 0 处理并回退总数。
+  return [0, 0, 0, 0, 0, 0, null, null, 0, 0];
 }
 
 class CapacityStore {
@@ -96,6 +98,7 @@ class CapacityStore {
     this.maxIfs = Math.max(1, Number(opts && opts.maxIfs) || MAX_IFS_PER_KEY);
     this.map = new Map();     // key -> keyRecord
     this.dirty = new Set();   // 待落盘 key
+    this.badKeys = new Set(); // 文件损坏/版本不符的 key：只读保护，flush 不覆盖原文件（留人工挽救余地）
     this.stats = { droppedIfs: 0, droppedDays: 0, badFiles: 0, truncatedFiles: 0 };
   }
 
@@ -108,6 +111,7 @@ class CapacityStore {
     if (this.map.has(key)) return this.map.get(key);
     const file = fileOfKey(this.baseDir, key);
     let rec = null;
+    let structuralBad = false;
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (raw && raw.v === FILE_VERSION && raw.key === key && raw.ifs && typeof raw.ifs === 'object') {
@@ -132,11 +136,19 @@ class CapacityStore {
           }
           rec.ifs[name] = iface;
         }
+      } else {
+        structuralBad = true; // 版本/结构不符：同样按损坏保护，不能当空库覆盖（最长 180 天历史会被清空）
       }
     } catch (e) {
       let exists = false;
       try { exists = fs.existsSync(file); } catch (e2) { exists = false; }
       if (exists) this.stats.badFiles++;
+      if (exists) this.badKeys.add(key);
+      rec = null;
+    }
+    if (structuralBad) {
+      this.stats.badFiles++;
+      this.badKeys.add(key);
       rec = null;
     }
     if (!rec) rec = emptyKey(key, '', '');
@@ -176,8 +188,8 @@ class CapacityStore {
       if (raw.oper === 'up') d[1]++;
       const inK = Number.isFinite(inBps) ? Math.max(0, Math.round(inBps / 1000)) : 0;
       const outK = Number.isFinite(outBps) ? Math.max(0, Math.round(outBps / 1000)) : 0;
-      if (Number.isFinite(inBps)) { d[2] += inK; if (inK > d[3]) d[3] = inK; }
-      if (Number.isFinite(outBps)) { d[4] += outK; if (outK > d[5]) d[5] = outK; }
+      if (Number.isFinite(inBps)) { d[2] += inK; if (inK > d[3]) d[3] = inK; d[8] = (Number(d[8]) || 0) + 1; }
+      if (Number.isFinite(outBps)) { d[4] += outK; if (outK > d[5]) d[5] = outK; d[9] = (Number(d[9]) || 0) + 1; }
       let h = iface.h[dk];
       if (!h) h = iface.h[dk] = [new Array(HIST_BUCKETS).fill(0), new Array(HIST_BUCKETS).fill(0)];
       if (Number.isFinite(inBps)) h[0][bucketOf(inK)]++;
@@ -225,6 +237,8 @@ class CapacityStore {
     for (const key of [...this.dirty]) {
       const rec = this.map.get(key);
       if (!rec) { this.dirty.delete(key); continue; }
+      // 损坏文件只读保护：不覆盖（否则下一次 flush 就把最长的历史记录清空，且无任何提示）
+      if (this.badKeys.has(key)) continue;
       // 单文件上限：从最旧日期开始丢，直到序列化后小于上限（正常数据远不会触发）
       let text = '';
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -236,7 +250,11 @@ class CapacityStore {
       const file = fileOfKey(this.baseDir, key);
       const tmp = file + '.tmp-' + process.pid;
       try {
-        fs.writeFileSync(tmp, text, 'utf8');
+        const fd = fs.openSync(tmp, 'w');
+        try {
+          fs.writeFileSync(fd, text, 'utf8');
+          try { fs.fsyncSync(fd); } catch (e2) { /* 不支持时忽略 */ }
+        } finally { try { fs.closeSync(fd); } catch (e2) { /* ignore */ } }
         fs.renameSync(tmp, file);
         written++;
         bytes += Buffer.byteLength(text, 'utf8');
@@ -300,6 +318,8 @@ class CapacityStore {
         let s = 0, up = 0, iS = 0, iM = 0, oS = 0, oM = 0;
         let hi = new Array(HIST_BUCKETS).fill(0), ho = new Array(HIST_BUCKETS).fill(0), histS = 0;
         let days = 0;
+        // 收/发各自样本数：单侧缺速率时不参与另一侧的均值（旧文件没有这两位 → 回退总样本数）
+        let iN = 0, oN = 0;
         // 直方图只保留 histDays 天：更早的日期只有日 P95，按样本数加权估算窗口 P95（并标 approx）
         let p95InW = 0, p95InN = 0, p95OutW = 0, p95OutN = 0;
         for (const [dk, d] of Object.entries(iface.d)) {
@@ -309,6 +329,8 @@ class CapacityStore {
           s += d[0]; up += d[1];
           iS += d[2]; iM = Math.max(iM, d[3]);
           oS += d[4]; oM = Math.max(oM, d[5]);
+          const wIn = Number(d[8]) || 0, wOut = Number(d[9]) || 0;
+          iN += wIn; oN += wOut;
           const h = iface.h[dk];
           if (h) {
             let hs = 0;
@@ -318,11 +340,14 @@ class CapacityStore {
           // 每日 P95（有直方图用直方图，过期日期用折算值）按样本数加权：窗口跨过直方图保留期时用它兜底
           const dayPi = h ? histP95(h[0]) : (d[6] != null ? { kbps: d[6] } : null);
           const dayPo = h ? histP95(h[1]) : (d[7] != null ? { kbps: d[7] } : null);
-          if (dayPi) { p95InW += dayPi.kbps * d[0]; p95InN += d[0]; }
-          if (dayPo) { p95OutW += dayPo.kbps * d[0]; p95OutN += d[0]; }
+          const nIn = wIn || d[0], nOut = wOut || d[0];
+          if (dayPi) { p95InW += dayPi.kbps * nIn; p95InN += nIn; }
+          if (dayPo) { p95OutW += dayPo.kbps * nOut; p95OutN += nOut; }
         }
         if (!s) continue;
-        const coveragePct = Math.max(0, Math.min(100, Math.round(histS / s * 1000) / 10));
+        // 覆盖率分母与直方图样本同口径：单侧缺速率时用两侧样本数的均值
+        const dirN = (iN && oN) ? (iN + oN) / 2 : s;
+        const coveragePct = Math.max(0, Math.min(100, Math.round(histS / Math.max(1, dirN) * 1000) / 10));
         let pi = histP95(hi), po = histP95(ho);
         // 只有全部样本都落在直方图保留期内才用合并直方图；否则用按日 P95 加权估算，并如实标 approx
         if (coveragePct < 99.5) {
@@ -338,7 +363,7 @@ class CapacityStore {
           ifName: name, speedBps: iface.sp || 0,
           days, samples: s, upSamples: up,
           availPct: s ? Math.round(up / s * 1000) / 10 : null,
-          inAvgKbps: Math.round(iS / s), outAvgKbps: Math.round(oS / s),
+          inAvgKbps: Math.round(iS / (iN || s)), outAvgKbps: Math.round(oS / (oN || s)),
           inMaxKbps: iM, outMaxKbps: oM,
           inP95Kbps: pi ? pi.kbps : null, inP95LowKbps: pi ? pi.low : null, inP95HighKbps: pi ? pi.high : null, inP95Approx: !!(pi && pi.approx),
           outP95Kbps: po ? po.kbps : null, outP95LowKbps: po ? po.low : null, outP95HighKbps: po ? po.high : null, outP95Approx: !!(po && po.approx),
@@ -379,7 +404,7 @@ class CapacityStore {
       const po = h ? histP95(h[1]) : null;
       out.push({
         date: dk, samples: d[0], upSamples: d[1],
-        inAvgKbps: d[0] ? Math.round(d[2] / d[0]) : 0, outAvgKbps: d[0] ? Math.round(d[4] / d[0]) : 0,
+        inAvgKbps: d[0] ? Math.round(d[2] / (Number(d[8]) || d[0])) : 0, outAvgKbps: d[0] ? Math.round(d[4] / (Number(d[9]) || d[0])) : 0,
         inMaxKbps: d[3], outMaxKbps: d[5],
         inP95Kbps: pi ? pi.kbps : (d[6] == null ? null : d[6]),
         inP95LowKbps: pi ? pi.low : null, inP95HighKbps: pi ? pi.high : null,

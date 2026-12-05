@@ -142,7 +142,9 @@ function openConfigDeploy(presetNodeId, preset) {
   root.appendChild(ov);
   ov.tabIndex = -1; ov.focus();
   // 下发进行中禁止关窗（遮罩/Esc/关闭按钮同口径）：误关会丢掉结果视图与「生成回滚变更单」唯一入口
-  const close = () => { if (runBtn && !runBtn.disabled) { toast('下发进行中：请等待完成后再关闭'); return; } ov.remove(); };
+  // 用独立 running 标志判定：runBtn.disabled 同时被「未勾选确认」等状态复用，不能作为下发闸门
+  let running = false;
+  const close = () => { if (running) { toast('下发进行中：请等待完成后再关闭'); return; } ov.remove(); };
   ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
   ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   ov.querySelector('[data-act=close]').onclick = close;
@@ -262,10 +264,11 @@ function openConfigDeploy(presetNodeId, preset) {
     if (!text || !text.trim()) { toast('该设备没有可生成的配置（缺少接口/地址等信息）'); return; }
     planEl.value = text;
     lastResult = null;
+    ackEl.checked = false; // 变更集被整体替换：原「已核对」确认作废（与编辑输入的语义一致）
     refreshPreview();
     toast('已按当前拓扑生成该设备的配置片段，请核对后再下发');
   };
-  ov.querySelector('#cdWipe').onclick = () => { planEl.value = ''; lastResult = null; rollBtn.disabled = true; refreshPreview(); };
+  ov.querySelector('#cdWipe').onclick = () => { planEl.value = ''; lastResult = null; rollBtn.disabled = true; ackEl.checked = false; refreshPreview(); };
   ackEl.onchange = updateRunState;
   warnAckEl.onchange = updateRunState;
   lockAckEl.onchange = updateRunState;
@@ -345,6 +348,7 @@ function openConfigDeploy(presetNodeId, preset) {
     const pass = passEl.value || (c.cred ? c.cred.password : '');
     if (!user && !cdPatch.credId) { toast('请填写账号，或在「凭据库」里选一条档案'); return; }
     runBtn.disabled = true; csvBtn.disabled = true; rollBtn.disabled = true;
+    running = true;
     lastResult = null;
     prevEl.innerHTML = '<div class="bk-empty">下发中：' + U.escHtml(c.node.name) + '（' + U.escHtml(c.host) + '）——先强制备份当前运行配置，再逐行下发 ' + parsed.lines.length + ' 行…</div>';
     let r;
@@ -376,6 +380,7 @@ function openConfigDeploy(presetNodeId, preset) {
     csvBtn.disabled = false;
     rollBtn.disabled = !(r && r.backupFile);          // 有前置备份才谈得上回滚
     toast(r.ok ? '下发完成：' + r.appliedCount + ' 行' : ('下发未完成：' + (r.error || '未知错误')));
+    running = false;
   };
 
   csvBtn.onclick = () => {
@@ -421,6 +426,7 @@ function openConfigDeploy(presetNodeId, preset) {
       planEl.value = rb.text;
       lastResult = null;
       rollBtn.disabled = true;
+      ackEl.checked = false; // 载入新变更单：原「已核对」确认作废
       vc();
       refreshPreview();
       toast('回滚变更单已载入：请核对预览后执行（记为回滚下发）');
@@ -428,7 +434,7 @@ function openConfigDeploy(presetNodeId, preset) {
   };
 
   ov.querySelector('#cdHist').onclick = () => openDeployHistory({
-    onLoad: (plan) => { planEl.value = plan; lastResult = null; rollBtn.disabled = true; refreshPreview(); }
+    onLoad: (plan) => { planEl.value = plan; lastResult = null; rollBtn.disabled = true; ackEl.checked = false; refreshPreview(); }
   });
 
   // 预填变更集（备份中心「恢复此备份」入口）：先于首次 syncDevice，拉到基线后 refreshPreview 即用该内容预判

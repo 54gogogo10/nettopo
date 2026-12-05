@@ -28,11 +28,27 @@ var TITLE_PREFIX = '网络拓扑管理软件 · ';
 
 function normLevel(v) { return LEVEL_RANK[v] != null ? v : 'warning'; }
 
+/** 回环地址判定：http 明文仅对本机调试地址放行（钉钉签名等会随查询串明文外发，公网必须 https） */
+function isLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '::1' || h === '0:0:0:0:0:0:0:1' || /^127\./.test(h);
+}
+/** 地址安全校验：https 一律允许；http 仅限回环地址（本地联调/自建接收端不外发签名） */
+function urlAllowed(url) {
+  const s = String(url || '').trim();
+  if (!s || s.length > 2048) return false;
+  let u;
+  try { u = new URL(s); } catch (e) { return false; }
+  if (u.protocol === 'https:') return true;
+  if (u.protocol === 'http:') return isLoopbackHost(u.hostname);
+  return false;
+}
+
 /** 配置归一化（脏数据逐字段回默认，绝不整包失效）：损坏或手改的设置只影响其自身字段 */
 function normalizeWebhookCfg(raw) {
   raw = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   let url = String(raw.url == null ? '' : raw.url).trim();
-  if (!/^https?:\/\/./i.test(url) || url.length > 2048) url = '';
+  if (!urlAllowed(url)) url = '';
   let cooldownSec = parseInt(raw.cooldownSec, 10);
   if (!Number.isFinite(cooldownSec)) cooldownSec = 10;
   cooldownSec = Math.max(0, Math.min(3600, cooldownSec));
@@ -125,6 +141,7 @@ class WebhookSender {
     this._loadCfg = typeof opts.loadCfg === 'function' ? opts.loadCfg : () => normalizeWebhookCfg(null);
     this._log = typeof opts.log === 'function' ? opts.log : (() => {});
     this._lastAt = 0;
+    this._lastRank = -1;  // 上一条实际外发的等级：高等级告警可穿透冷却，不被低等级挤掉
     this._dropped = 0; // 冷却期间丢弃条数（下一轮成功发送时随日志带出）
   }
   cfg() { return normalizeWebhookCfg(this._loadCfg()); }
@@ -138,8 +155,13 @@ class WebhookSender {
     try { cfg = this.cfg(); } catch (e) { return; }
     if (!this.shouldSend(cfg, level)) return;
     const now = Date.now();
-    if (now - this._lastAt < cfg.cooldownSec * 1000) { this._dropped++; return; }
+    const rank = LEVEL_RANK[normLevel(level)];
+    const dt = now - this._lastAt;
+    // 冷却期内只压同等级/更低等级：emergency/critical 必须能穿透冷却期（否则先到的 warning
+    // 会把真正紧急的告警挤掉）；时钟回拨（dt < 0）视为冷却已过，不能因系统时间调整而长期静默
+    if (dt >= 0 && dt < cfg.cooldownSec * 1000 && rank <= this._lastRank) { this._dropped++; return; }
     this._lastAt = now;
+    this._lastRank = rank;
     const disp = buildDispatch(cfg, { title: title, body: body, level: level, ts: now });
     const dropped = this._dropped; this._dropped = 0;
     postJson(disp.url, disp.payload, cfg.timeoutSec * 1000).then((r) => {

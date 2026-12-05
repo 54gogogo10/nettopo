@@ -18,6 +18,8 @@ const SHELL_LOG_MAX_BYTES = 32 * 1024 * 1024;
 /** WebShell 审计日志保留天数（跨天清理，与监控日志/内置 syslog 服务同口径）：此前只有单文件
  *  滚动、无总量回收，长期运行会把 userData 所在盘无界写满 */
 const WEBLOG_KEEP_DAYS = 90;
+/** 交互式 Web Shell 会话数上限（后台监控/采集不占名额）：防群发或注入的渲染层无上限建连 */
+const MAX_UI_SESSIONS = 32;
 
 /* ---------- 配置下发：危险命令闸门（主进程独立实现） ---------- */
 /** 危险命令分段归一化：与渲染层 U.deploySegments **同口径、互不依赖**（两侧各有一份，
@@ -30,23 +32,27 @@ function deploySegments(line) {
   const src = String(line == null ? '' : line).trim();
   if (!src) return out;
   for (let seg of src.replace(/["']/g, ' ').split(/;|&&|\|\||\|/)) {
-    seg = String(seg).trim();
-    if (!seg) continue;
-    let prev = '', guard = 0;
-    while (prev !== seg && guard++ < 8) {
-      prev = seg;
-      seg = seg.replace(/^(?:sudo|do|vtysh|nt-cli)\b\s*/i, '')
-        .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')
-        .replace(/^[^A-Za-z0-9/._-]+/, '')
-        .replace(/[^A-Za-z0-9/._-]+$/, '')
-        .trim();
-    }
-    if (!seg) continue;
-    out.push(seg);
-    // 纯路径（无空格）额外取末段：/sbin/reboot → reboot（含空格的说明文字不取，防误判）
-    if (!/\s/.test(seg) && /\//.test(seg)) {
-      const base = seg.replace(/^.*\//, '');
-      if (base && base !== seg) out.push(base);
+    // 多个 -c 的包装行（`vtysh -c "conf t" -c "reload"`）：每个 -c 后的参数都是独立命令，
+    // 必须各自参与比对，否则第二个 -c 之后的 reload 等危险命令会漏检（与渲染层同口径）
+    for (const part of String(seg).split(/\s+(?:-c|--command)(?:\s+|=)/)) {
+      seg = String(part).trim();
+      if (!seg) continue;
+      let prev = '', guard = 0;
+      while (prev !== seg && guard++ < 8) {
+        prev = seg;
+        seg = seg.replace(/^(?:sudo|do|vtysh|nt-cli)\b\s*/i, '')
+          .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')
+          .replace(/^[^A-Za-z0-9/._-]+/, '')
+          .replace(/[^A-Za-z0-9/._-]+$/, '')
+          .trim();
+      }
+      if (!seg) continue;
+      out.push(seg);
+      // 纯路径（无空格）额外取末段：/sbin/reboot → reboot（含空格的说明文字不取，防误判）
+      if (!/\s/.test(seg) && /\//.test(seg)) {
+        const base = seg.replace(/^.*\//, '');
+        if (base && base !== seg) out.push(base);
+      }
     }
   }
   return out;
@@ -246,6 +252,13 @@ class ShellManager extends EventEmitter {
     const cleanLog = (s) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, '');
     const host = cleanLog(opts.host).trim();
     if (!host) return { ok: false, error: '未填写主机地址' };
+    // 交互式会话数上限：群发全选数百设备 / 被注入的渲染层可无上限新建连接与 socket；
+    // 后台监控/采集（owner='monitor'）不占该名额（它们有任务表与并发上限自管）
+    if (opts.owner !== 'monitor') {
+      let uiN = 0;
+      for (const s of this.sessions.values()) { if (s && s.owner !== 'monitor' && !s.ended) uiN++; }
+      if (uiN >= MAX_UI_SESSIONS) return { ok: false, error: '打开的会话过多（' + MAX_UI_SESSIONS + ' 个），请先关闭部分标签' };
+    }
     let port = parseInt(opts.port, 10);
     if (!(port >= 1)) port = protocol === 'telnet' ? 23 : 22;
     if (!(port <= 65535)) port = protocol === 'telnet' ? 23 : 22; // 端口钳制，防异常大端口
@@ -275,7 +288,8 @@ class ShellManager extends EventEmitter {
       // 断开后总是全新 connect 重建）。closeAll('monitor') 借此只关 UI 会话，不误杀后台监控连接
       owner: opts.owner === 'monitor' ? 'monitor' : 'ui',
       username: cleanLog(opts.username).trim().slice(0, 128) || 'admin',
-      password: String(opts.password || ''),
+      // 凭据长度钳制（与 monitor._validate 同口径）：摘要有上限，避免超长字符串常驻内存/审计日志
+      password: String(opts.password || '').slice(0, 1024),
       cols: Math.max(parseInt(opts.cols, 10) || 80, 10),
       rows: Math.max(parseInt(opts.rows, 10) || 24, 5),
       timeout: tout,
@@ -288,7 +302,7 @@ class ShellManager extends EventEmitter {
       unattended: !!opts.unattended,
       jump,
       // SSH 公钥认证（可选）：私钥内容 + 私钥口令；缺省仍走密码/keyboard-interactive
-      privateKey: typeof opts.privateKey === 'string' ? opts.privateKey.trim() : '',
+      privateKey: typeof opts.privateKey === 'string' ? opts.privateKey.trim().slice(0, 65536) : '',
       keyPassphrase: typeof opts.keyPassphrase === 'string' ? opts.keyPassphrase.slice(0, 1024) : '',
       // 输出编码（utf8 | gbk）：老设备/中文环境常为 GBK，其余回落 utf8
       encoding: opts.encoding === 'gbk' ? 'gbk' : 'utf8'
@@ -552,6 +566,12 @@ class ShellManager extends EventEmitter {
         if (!t) continue;
         const fh = forbiddenHit(t);
         if (fh) { resolve({ ok: false, outputs: [], fingerprint: null, error: '命令命中禁止清单，已拒绝执行：' + t.slice(0, 80) + '（命中片段 ' + fh + '）', errors: [] }); return; }
+        // 告警类/自断管理通道类：与 runDeploy 同口径要求显式确认（渲染层只读白名单失效时，
+        // oneshot 仍不能无确认地下发 shutdown / undo ssh 这类命令）
+        const wh = warnHit(t);
+        if (wh && !opts.ackWarn) { resolve({ ok: false, outputs: [], fingerprint: null, error: '命令属告警类，需显式确认（ackWarn）后执行：' + t.slice(0, 80) + '（' + wh + '）', errors: [] }); return; }
+        const lk = selfLockHit(t);
+        if (lk && !opts.ackSelfLock) { resolve({ ok: false, outputs: [], fingerprint: null, error: '命令可能自断管理通道，需显式确认（ackSelfLock）后执行：' + t.slice(0, 80) + '（' + lk + '）', errors: [] }); return; }
         if (commands.length >= 16) break;
         commands.push(t);
       }
@@ -566,6 +586,10 @@ class ShellManager extends EventEmitter {
       if (preCmd) {
         const ph = forbiddenHit(preCmd);
         if (ph) { resolve({ ok: false, outputs: [], fingerprint: null, error: '前置命令命中禁止清单，已拒绝执行：' + preCmd.slice(0, 80) + '（命中片段 ' + ph + '）', errors: [] }); return; }
+        const pwh = warnHit(preCmd);
+        if (pwh && !opts.ackWarn) { resolve({ ok: false, outputs: [], fingerprint: null, error: '前置命令属告警类，需显式确认（ackWarn）后执行：' + preCmd.slice(0, 80) + '（' + pwh + '）', errors: [] }); return; }
+        const plk = selfLockHit(preCmd);
+        if (plk && !opts.ackSelfLock) { resolve({ ok: false, outputs: [], fingerprint: null, error: '前置命令可能自断管理通道，需显式确认（ackSelfLock）后执行：' + preCmd.slice(0, 80) + '（' + plk + '）', errors: [] }); return; }
       }
       const clamp = (v, lo, hi, d) => { const n = parseInt(v, 10); return (n >= lo && n <= hi) ? n : d; };
       const waitMs = clamp(opts.waitMs, 200, 20000, 1200);
@@ -577,7 +601,7 @@ class ShellManager extends EventEmitter {
         protocol, host, port,
         username: cleanLog(opts.username).trim().slice(0, 128) || 'admin',
         password: String(opts.password || ''),
-        privateKey: typeof opts.privateKey === 'string' ? opts.privateKey.trim() : '',
+        privateKey: typeof opts.privateKey === 'string' ? opts.privateKey.trim().slice(0, 65536) : '',
         keyPassphrase: typeof opts.keyPassphrase === 'string' ? opts.keyPassphrase.slice(0, 1024) : '',
         jump: opts.jump && typeof opts.jump === 'object' ? opts.jump : null,
         cols: 200, rows: 50, // 宽终端：减少设备输出折行（表格解析更稳）
@@ -645,7 +669,10 @@ class ShellManager extends EventEmitter {
           if (!t) continue;
           if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
           if (pwMasks.length) { for (const p of pwMasks) { if (t.indexOf(p) >= 0) t = t.split(p).join('******'); } }
-          if (curCap && curCap.chars + t.length + 1 <= 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
+          if (curCap) {
+            if (curCap.chars + t.length + 1 <= 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
+            else curCap.truncated = true; // 超上限：如实标记，调用方（巡检/采集）能看出输出不完整
+          }
         }
         maybeMore();
       };
@@ -742,12 +769,15 @@ class ShellManager extends EventEmitter {
           await sleep(150); // 尾部缓冲
           // 半行残留冲进本命令窗口（末行无换行/收尾提示符）
           const tail = (lineBuf || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-          if (tail.trim()) { curCap.lines.push(tail); curCap.chars += tail.length + 1; }
+          if (tail.trim()) {
+            if (curCap.chars + tail.length + 1 <= 1024 * 1024) { curCap.lines.push(tail); curCap.chars += tail.length + 1; }
+            else curCap.truncated = true;
+          }
           lineBuf = '';
           // 剥命令回显：首行「提示符+命令」或命令本身
           const lines = curCap.lines;
           if (lines.length && (lines[0].trim() === cmd || lines[0].trim().endsWith(cmd))) lines.shift();
-          outputs.push({ cmd, text: lines.join('\n') });
+          outputs.push({ cmd, text: lines.join('\n'), truncated: !!curCap.truncated });
         }
         finish(true, null);
       })().catch((e) => finish(false, '采集异常：' + String((e && e.message) || e)));
@@ -838,7 +868,7 @@ class ShellManager extends EventEmitter {
         protocol, host, port,
         username: cleanLog(opts.username).trim().slice(0, 128) || 'admin',
         password: String(opts.password || ''),
-        privateKey: typeof opts.privateKey === 'string' ? opts.privateKey.trim() : '',
+        privateKey: typeof opts.privateKey === 'string' ? opts.privateKey.trim().slice(0, 65536) : '',
         keyPassphrase: typeof opts.keyPassphrase === 'string' ? opts.keyPassphrase.slice(0, 1024) : '',
         jump: opts.jump && typeof opts.jump === 'object' ? opts.jump : null,
         cols: 200, rows: 50,
@@ -923,7 +953,10 @@ class ShellManager extends EventEmitter {
           if (!t) continue;
           if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
           if (pwMasks.length) { for (const p of pwMasks) { if (t.indexOf(p) >= 0) t = t.split(p).join('******'); } }
-          if (curCap && curCap.chars + t.length + 1 <= 4 * 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
+          if (curCap) {
+            if (curCap.chars + t.length + 1 <= 4 * 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
+            else curCap.truncated = true; // 超 4MB：标记输出被截断（备份基线不完整，不得当成功）
+          }
         }
         maybeMore();
       };
@@ -996,10 +1029,11 @@ class ShellManager extends EventEmitter {
         const tail = (lineBuf || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
         if (tail.trim() && curCap) { curCap.lines.push(tail); curCap.chars += tail.length + 1; }
         lineBuf = '';
-        const ls = curCap ? curCap.lines : [];
+        const cap = curCap;
         curCap = null;
+        const ls = cap ? cap.lines : [];
         if (ls.length && (ls[0].trim() === cmd || (cmd && ls[0].trim().endsWith(cmd)))) ls.shift();
-        return { text: ls.join('\n'), err: null };
+        return { text: ls.join('\n'), err: null, truncated: !!(cap && cap.truncated) };
       };
       /** 设备报错行提取（无则空串） */
       const errOf = (text) => {
@@ -1034,6 +1068,7 @@ class ShellManager extends EventEmitter {
           const be = errOf(rb.text);
           if (rb.err) backup.error = rb.err;
           else if (!backup.content.trim()) backup.error = '取当前运行配置为空（' + showCmd + '）';
+          else if (rb.truncated) backup.error = '当前运行配置输出超过 4MB 上限被截断，回滚基线不完整';
           else if (be) backup.error = '取当前运行配置时设备报错：' + be;
           else backup.ok = true;
           if (settled) return;
@@ -1389,6 +1424,8 @@ class ShellManager extends EventEmitter {
       hostHash: 'sha256',
       hostVerifier: makeVerifier(o.host, o.port, pendingRec, o.expectFp || '')
     };
+    // 交互式首连要等人工核对指纹（见上方 readyTimeout 注释）：无人值守路径保持 12 秒快速失败
+    cfg.readyTimeout = o.unattended ? 12000 : 120000;
     if (o.privateKey) {
       cfg.privateKey = o.privateKey;
       if (o.keyPassphrase) cfg.passphrase = o.keyPassphrase; // 私钥口令错误时 ssh2 报 decrypt 错误走 error 状态
@@ -1423,6 +1460,7 @@ class ShellManager extends EventEmitter {
         hostHash: 'sha256',
         hostVerifier: makeVerifier(o.jump.host, o.jump.port || 22, jumpRec, o.jump.expectFp || '')
       };
+      jumpCfg.readyTimeout = o.unattended ? 12000 : 120000; // 跳板同样可能等待人工核对指纹
       if (o.jump.privateKey) {
         jumpCfg.privateKey = o.jump.privateKey;
         if (o.jump.keyPassphrase) jumpCfg.passphrase = o.jump.keyPassphrase;

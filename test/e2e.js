@@ -87,6 +87,7 @@ function findChrome() {
   await new Promise(r => setTimeout(r, 250));
   const selCard = await page.evaluate(() => document.querySelector('#selCard').textContent.slice(0, 60));
   console.log('节点选中卡片:', JSON.stringify(selCard));
+  if (!selCard || selCard.length < 2) errors.push('[select] 点击节点后详情卡为空');
   await page.screenshot({ path: 'shot_selected.png' });
 
   // 拖拽节点 → 位置变化 + 撤销可用
@@ -117,6 +118,7 @@ function findChrome() {
   await new Promise(r => setTimeout(r, 250));
   const linkCard = await page.evaluate(() => document.querySelector('#selCard').textContent.includes('连线'));
   console.log('点击连线后选中保持:', linkCard);
+  if (!linkCard) errors.push('[select] 点击连线后详情卡未显示连线信息（选中未保持）');
   await page.screenshot({ path: 'shot_link_selected.png' });
 
   // 添加连线模式提示（当前 UI：编辑下拉菜单）
@@ -132,6 +134,7 @@ function findChrome() {
   await new Promise(r => setTimeout(r, 150));
   const hint = await page.evaluate(() => document.querySelector('#hintBar').textContent);
   console.log('连线模式提示:', JSON.stringify(hint));
+  if (!hint || !hint.trim()) errors.push('[linkmode] 进入「添加连线」后状态栏无模式提示');
   await page.screenshot({ path: 'shot_linkmode.png' });
   await menuClick('添加连线');
 
@@ -148,6 +151,7 @@ function findChrome() {
   await new Promise(r => setTimeout(r, 250));
   const modal = await page.evaluate(() => document.querySelector('.modal') ? document.querySelector('.modal h3').textContent : '(无弹窗)');
   console.log('编辑弹窗:', JSON.stringify(modal));
+  if (!modal || modal === '(无弹窗)') errors.push('[edit] 双击节点未弹出编辑弹窗');
   await page.screenshot({ path: 'shot_modal.png' });
   await page.evaluate(() => document.querySelector('#modalRoot .overlay').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
   await new Promise(r => setTimeout(r, 150));

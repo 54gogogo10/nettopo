@@ -131,6 +131,20 @@ async function openAiSettings() {
   // 在操作区追加「保存并测试连接」：先保存当前表单值再发连通性测试请求
   const actions = ov.querySelector('.m-actions');
   if (!actions) return;
+  // 已保存 Key 的清除通路（此前界面只能"留空保持"，Key 泄露/换服务商时无法从界面移除）
+  if (cfg.apiKeySet) {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button'; clearBtn.className = 'tb'; clearBtn.textContent = '移除已保存的 Key';
+    clearBtn.title = '删除本机经系统加密保存的 API Key（其它设置不受影响）';
+    clearBtn.onclick = async () => {
+      if (!(await confirmBox('移除本机保存的 API Key？移除后需重新填写才能使用 AI 解析。'))) return;
+      let r = null;
+      try { r = await ai.setConfig({ clearApiKey: true }); } catch (e) { r = null; }
+      toast(r && r.ok ? '已移除保存的 API Key' : ('移除失败：' + ((r && r.error) || '未知错误')));
+      if (r && r.ok) { form.elements.apiKey.value = ''; form.elements.apiKey.placeholder = 'sk-…（本地服务可留空）'; }
+    };
+    actions.insertBefore(clearBtn, actions.firstChild);
+  }
   const btn = document.createElement('button');
   btn.type = 'button'; btn.className = 'tb'; btn.textContent = '保存并测试连接';
   btn.onclick = async () => {
@@ -308,9 +322,14 @@ async function openAiAnalysis(kind, preset) {
   /* ---- 开始解析：读内容 → 检查配置 → 流式接收 ---- */
   const runAnalyze = async () => {
     if (running || !source) return;
+    // 先占位再 await：两次异步读取（getConfig / load）期间按钮仍可点，连点会覆盖 unsub
+    // 造成 ai:chunk 监听器泄漏，且第二次请求被主进程单飞拒绝后按钮状态错乱
+    running = true;
+    updateBtns();
     let cfg = null;
     try { cfg = await ai.getConfig(); } catch (e) { /* ignore */ }
     if (!cfg || !cfg.ok || !cfg.baseUrl || !cfg.model) {
+      running = false; updateBtns();
       toast('请先在「AI 设置」中配置 API 地址与模型名');
       openAiSettings();
       return;
@@ -318,9 +337,8 @@ async function openAiAnalysis(kind, preset) {
     let content = '';
     setStatus('正在读取内容…', true);
     try { content = source.load ? await source.load() : String(source.content || ''); }
-    catch (e) { setStatus('读取内容失败：' + String((e && e.message) || e)); updateBtns(); return; }
-    if (!String(content).trim()) { setStatus('内容为空，无法解析'); updateBtns(); return; }
-    running = true; updateBtns();
+    catch (e) { running = false; setStatus('读取内容失败：' + String((e && e.message) || e)); updateBtns(); return; }
+    if (!String(content).trim()) { running = false; setStatus('内容为空，无法解析'); updateBtns(); return; }
     lastResult = null;
     resultEl.textContent = '';
     metaEl.textContent = '';

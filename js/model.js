@@ -104,7 +104,12 @@ function parseRows(rows) {
   const head = rows[0] || [];
   const headRoles = head.map(mapHeader);
   const headHits = headRoles.filter(Boolean).length;
-  const hasHeader = headHits >= 3 && headRoles.some(r => r === 'sa' || r === 'sb');
+  // 两列「源设备,目标设备」表头也要识别：只按 ≥3 列判定时，这类表会被当成数据，
+  // 表头行凭空变成两台设备 + 一条链路。为避免把无表头数据首行（设备1/设备2）误判成表头，
+  // 两列形态额外要求表头文字带明确的端点语义（源/目标/起点/终点/本端/对端/from/to…）
+  const twoColHead = head.length === 2 && headRoles[0] === 'sa' && headRoles[1] === 'sb'
+    && head.some(h => /源|目标|起点|终点|本端|对端|from|to|src|dst|source|target/i.test(String(h)));
+  const hasHeader = (headHits >= 3 && headRoles.some(r => r === 'sa' || r === 'sb')) || twoColHead;
 
   let roles;
   let data;
@@ -112,10 +117,15 @@ function parseRows(rows) {
     roles = headRoles;
     data = rows.slice(1);
   } else {
-    // 无表头：按位置推断 [设备A, 设备B, 接口A, IP A, 接口B, IP B, 带宽, 备注]——README 契约列序
-    // （与 EXPORT_HEAD 的导出列序不同：删掉表头的本项目导出回读须保留表头才不错位）
+    // 无表头：默认按位置推断 [设备A, 设备B, 接口A, IP A, 接口B, IP B, 带宽, 备注]——README 契约列序。
+    // 但「本项目导出后删掉表头再导入」的列序是 EXPORT_KEYS（第 3 列源IP、第 4 列掩码），
+    // 若不识别会整列错位（源接口被当目标设备）。用首行特征判别后按导出列序映射。
+    const first = rows[0] || [];
+    const exportedShape = first.length >= 5
+      && /^\d{1,3}(\.\d{1,3}){3}$/.test(String(first[2] == null ? '' : first[2]).trim())
+      && (/^\d{1,2}$/.test(String(first[3] == null ? '' : first[3]).trim()) || /^255\./.test(String(first[3] == null ? '' : first[3]).trim()));
     const pos = ['sa', 'sb', 'si', 'sip', 'sii', 'sib', 'bw', 'note'];
-    roles = head.map((_, i) => pos[i] || null);
+    roles = exportedShape ? EXPORT_KEYS.slice() : head.map((_, i) => pos[i] || null);
     data = rows;
   }
 

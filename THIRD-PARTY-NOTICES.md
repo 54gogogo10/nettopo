@@ -17,6 +17,8 @@
 | asn1（ssh2 依赖） | 0.2.x | MIT | SSH ASN.1 解析 | 随源分发 |
 | bcrypt-pbkdf（ssh2 依赖） | 1.x | BSD-3-Clause | SSH 密钥口令派生 | 随源分发 |
 | nan / cpu-features（ssh2 可选依赖） | — | MIT | 原生加速（可选，缺失时回落 JS 实现） | 随源分发 |
+| tweetnacl（ssh2 依赖，打包进 asar） | 0.14.5 | Unlicense | SSH 加密原语（Ed25519 等） | `node_modules/tweetnacl/package.json` |
+| safer-buffer（ssh2 依赖，打包进 asar） | 2.1.2 | MIT | Buffer API 兼容层 | `node_modules/safer-buffer/package.json` |
 
 ## 二、构建与开发依赖（不进入发行产物）
 

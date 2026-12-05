@@ -140,15 +140,22 @@ class ConfigBackupStore {
       if (bytes > this.quota.maxBytes) {
         return { ok: false, error: '单份备份（' + Math.round(bytes / 1024) + 'KB）超过备份库配额上限（' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：请调大配额' };
       }
+      // 写入前的最近一份（用于 diff 与 first 判定）必须在淘汰**之前**取：
+      // 淘汰可能把它删掉，之后 latest() 为空，diff 退化成「与上次有变化」误报
+      const prevBefore = this.latest(device, host);
+      const protect = prevBefore ? path.resolve(dir, prevBefore) : '';
+      // 记账可能因用户在资源管理器删备份、或换过备份目录而偏大：拒绝前先实扫校准一次，
+      // 避免「明明有空间却一直拒写」且提示无处可循。
+      // 注意 quota.check 成功即记账，这里必须用纯比较判断「是否放不下」，不能先调一次 check 再调一次
+      if (this.quota.usedBytes + bytes > this.quota.maxBytes) { try { this.quota.scan(this.baseDir); } catch (e) { /* ignore */ } }
       if (!this.quota.check(bytes)) {
         const need = bytes - (this.quota.maxBytes - this.quota.usedBytes);
-        const ev = this._evictOldestGlobal(need);
+        const ev = this._evictOldestGlobal(need, protect);
         if (!this.quota.check(bytes)) {
-          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库或调大配额' };
+          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库，或在 settings.json 调整 configBackupQuotaMB' };
         }
       }
       fs.mkdirSync(dir, { recursive: true });
-      const prevBefore = this.latest(device, host); // 写入前的最近一份（用于 diff 与 first 判定）
       let name = 'cfg_' + ts() + '.cfg';
       let seq = 0;
       while (fs.existsSync(path.join(dir, name))) {
@@ -388,8 +395,9 @@ class ConfigBackupStore {
   }
 
   /** 全库淘汰最旧备份（跨设备/主机，按文件名字典序=时间戳序），直到释放 needBytes 或删完。
-   *  供字节配额超限时腾空间；返回 {count, freedBytes}。删除失败跳过该份继续尝试下一份。 */
-  _evictOldestGlobal(needBytes) {
+   *  protectPath：本次写入设备的上一份备份（绝对路径）——不参与淘汰，否则 diff 基线被删、
+   *  变更判定退化为「有变化」。返回 {count, freedBytes}。删除失败跳过该份继续尝试下一份。 */
+  _evictOldestGlobal(needBytes, protectPath) {
     const all = [];
     let devs = [];
     try { devs = fs.readdirSync(this.baseDir); } catch (e) { return { count: 0, freedBytes: 0 }; }
@@ -423,6 +431,7 @@ class ConfigBackupStore {
     let freed = 0, count = 0;
     for (const it of all) {
       if (freed >= needBytes) break;
+      if (protectPath && path.resolve(it.full) === protectPath) continue;
       try {
         fs.unlinkSync(it.full);
         freed += it.size;

@@ -296,8 +296,9 @@ class TrapServer extends EventEmitter {
     this.maxTotalBytes = Math.max(1024 * 1024, Math.floor(Number(opts.maxTotalBytes) || 1024 * 1024 * 1024));
     this._diskBytes = 0;  // 全库占用字节（启动扫描 + 写入增量维护，超限清理后重扫校准）
     this._quotaAt = 0;    // 上次超限触发「清理+重扫」的时间（节流）
-    this.stats = { rxPackets: 0, malformed: 0, dropped: 0, v3Unknown: 0, v3AuthFail: 0, communityReject: 0, diskDropped: 0, dirsRecycled: 0, hostsOverCap: 0 };
+    this.stats = { rxPackets: 0, malformed: 0, dropped: 0, droppedByIp: 0, v3Unknown: 0, v3AuthFail: 0, communityReject: 0, diskDropped: 0, dirsRecycled: 0, hostsOverCap: 0 };
     this._winStart = 0;
+    this._rateByIp = new Map(); // 来源 IP 独立限速窗口（防单源挤占全局配额）
     this._winCount = 0;
     try { fs.mkdirSync(this.baseDir, { recursive: true }); } catch (e) { /* start 时再报 */ }
     this._cleanupOld();
@@ -391,8 +392,14 @@ class TrapServer extends EventEmitter {
 
   _ingest(buf, peer, peerPort, sock) {
     const now = Date.now();
+    // 按来源限速（与 syslog 同口径）：全局窗口下单个洪泛源可挤掉所有真实设备的 Trap
+    const src = String(peer || '').replace(/^::ffff:/, '') || '?';
+    let rf = this._rateByIp.get(src);
+    if (!rf || now - rf.win >= 1000) { rf = { win: now, n: 0 }; this._rateByIp.set(src, rf); }
+    if (++rf.n > this.maxPerSec) { this.stats.dropped++; this.stats.droppedByIp++; return; }
+    if (this._rateByIp.size > 2048) { for (const k of [...this._rateByIp.keys()].slice(0, 1024)) this._rateByIp.delete(k); }
     if (now - this._winStart >= 1000) { this._winStart = now; this._winCount = 0; }
-    if (++this._winCount > this.maxPerSec) { this.stats.dropped++; return; }
+    if (++this._winCount > this.maxPerSec * 10) { this.stats.dropped++; return; }
     this.stats.rxPackets++;
     const r = parseTrapPacket(buf);
     if (!r.ok) {
@@ -537,13 +544,17 @@ class TrapServer extends EventEmitter {
         } catch (e) { /* ignore */ }
       }
       const known = this.hostDirs.has(hostDir);
+      // 新建目录限速对两条路径都生效（满员分支此前绕过限速：先打满名额再逐条触发全表扫描，
+      // 单源即可打满主进程事件循环）——与 syslog 同口径
+      if (!known) {
+        const nowMs = Date.now();
+        if (nowMs - this._newDirWinStart >= 60000) { this._newDirWinStart = nowMs; this._newDirWinCount = 0; }
+        if (++this._newDirWinCount > MAX_NEW_DIRS_PER_MIN) { this.stats.diskDropped++; return; }
+      }
       if (known || this.hostDirs.size < MAX_HOST_DIRS) {
         if (known) {
           this.hostDirs.delete(hostDir); this.hostDirs.add(hostDir); // 命中即移到队尾（LRU）
         } else {
-          const nowMs = Date.now();
-          if (nowMs - this._newDirWinStart >= 60000) { this._newDirWinStart = nowMs; this._newDirWinCount = 0; }
-          if (++this._newDirWinCount > MAX_NEW_DIRS_PER_MIN) { this.stats.diskDropped++; return; }
           this.hostDirs.add(hostDir);
         }
       } else {
@@ -588,7 +599,10 @@ class TrapServer extends EventEmitter {
     if (!this.hostDirs) return null;
     const nowMs = Date.now();
     const cutoff = nowMs - this.keepDays * 86400000;
+    // 每次最多检查 64 个候选：满员洪流下不能每条消息同步扫描上千个目录（与 syslog 同口径）
+    let scanned = 0;
     for (const h of this.hostDirs) {
+      if (scanned++ >= 64) break;
       let active = false;
       for (const k of this.streams.keys()) { if (k.slice(0, k.indexOf('\x00')) === h) { active = true; break; } }
       if (active) continue;

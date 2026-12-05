@@ -607,17 +607,22 @@ function forgetMonitorState(key) {
   lastBackupErrAt.delete(key);
   lastBackupChangeAt.delete(key);
   lastHttpOk.delete(key);
+  // 归并登记同清：否则根因恢复时会给已停设备补发「仍不可达」的离线通知
+  try { alertDeps.forget(key); } catch (e) { /* ignore */ }
 }
 function forgetMonitorStateAll() {
   for (const t of pendingOffline.values()) clearTimeout(t);
   pendingOffline.clear(); mutedOfflineNotified.clear();
   lastProbeOk.clear(); lastAlertOn.clear(); lastAlertPatterns.clear();
   lastBackupErrAt.clear(); lastBackupChangeAt.clear(); lastHttpOk.clear();
+  try { alertDeps.forgetAll(); } catch (e) { /* ignore */ }
 }
 function fireOffline(info) {
   pendingOffline.delete(info.key);
   const dep = alertDeps.judgeOffline(info.key);
-  if (dep.suppress) {
+  // 根因本身处于静默/维护窗口时不得抑制下游：根因通知被吞、下游通知又被归并，两侧都收不到
+  const rootMuted = dep.suppress ? mutedNow(String(dep.rootKey).split('@')[0]) : false;
+  if (dep.suppress && !rootMuted) {
     alertDeps.noteSuppressed(info.key, dep.rootKey);
     // 只归并通知；事件时间线照常记录并写明归并原因（证据不丢）
     recordMonitorEvent(info, 'offline', '探测失败，设备可能离线（上游 ' + dep.rootName + ' 同时失联，通知已归并）');
@@ -856,7 +861,7 @@ const linkMon = new LinkMonitor({
         privateKey: seg.from.privateKey || p.privateKey || '',
         keyPassphrase: seg.from.keyPassphrase || p.keyPassphrase || '',
         preCmd: seg.from.preCmd || p.preCmd || '',
-        expectFp: seg.from.expectFp || ''
+        expectFp: pinnedFpOf(seg.from.host, seg.from.port || p.port || '', seg.from.expectFp || '')
       };
       let r = null;
       try {
@@ -1180,6 +1185,27 @@ function credPatchOf(p) {
 }
 
 /* ---- Web Shell IPC ---- */
+/** 渲染层提交的 expectFp 只接受「该 host:port 已钉扎的指纹」。
+ *  expectFp 的语义是"复用已信任指纹做严格比对"，不是"自行指定要信任哪把钥匙"——
+ *  若放任渲染层自造，被注入的渲染层可拿凭据库里的 credId 把口令送往任意主机并短路 TOFU
+ *  （shell.js 的 makeVerifier 在有 expectFp 时完全不查信任库）。不匹配/主机未钉扎时返回空串，
+ *  交回信任门：首连人工确认或钉扎变化即拒。 */
+function pinnedFpOf(host, port, fp) {
+  const f = String(fp == null ? '' : fp).trim();
+  if (!f) return '';
+  let v = null;
+  try { v = monitor.verifyFingerprint(host, port); } catch (e) { v = null; }
+  return (v && v.ok && !v.first && v.fp === f) ? f : '';
+}
+/** 一次性会话/下发载荷的指纹字段净化：目标与跳板各自只保留已钉扎值 */
+function sanitizeExpectFp(p) {
+  if (!p || typeof p !== 'object') return p;
+  if (p.expectFp) p.expectFp = pinnedFpOf(p.host, p.port, p.expectFp);
+  if (p.jump && typeof p.jump === 'object' && p.jump.expectFp) {
+    p.jump = Object.assign({}, p.jump, { expectFp: pinnedFpOf(p.jump.host, p.jump.port, p.jump.expectFp) });
+  }
+  return p;
+}
 /** Shell 相关 IPC 仅允许主窗口与 Shell 窗口调用（两窗口都加载同一 preload） */
 function shellSender(e) {
   return !!(e && e.sender && (
@@ -1229,7 +1255,7 @@ ipcMain.handle('ui:get-zoom', (e) => {
 });
 ipcMain.handle('shell:connect', (e, opts) => {
   if (!shellSender(e)) return { ok: false, error: 'forbidden' };
-  opts = opts || {};
+  opts = sanitizeExpectFp(Object.assign({}, opts || {}));
   const r = shell.connect(opts);
   if (r.ok) {
     const host = String(opts.host || '').trim();
@@ -1439,7 +1465,12 @@ ipcMain.handle('backup:reset-dir', (e) => {
 function monitorGuard(e) {
   return !!(mainWin && !mainWin.isDestroyed() && e && e.sender === mainWin.webContents);
 }
-ipcMain.handle('monitor:start', (e, opts) => monitorGuard(e) ? monitor.start(opts || {}) : { ok: false, error: 'forbidden' });
+ipcMain.handle('monitor:start', (e, opts) => {
+  if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
+  // expectFp 只接受已钉扎值：被注入的渲染层不能自造指纹让主进程用已存口令连任意主机
+  sanitizeExpectFp(opts);
+  return monitor.start(opts || {});
+});
 ipcMain.handle('monitor:stop', (e, p) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
   const key = String((p && p.key) || '');
@@ -1836,6 +1867,7 @@ ipcMain.handle('shell:oneshot', (e, p) => {
   if (!cp.ok) return Promise.resolve({ ok: false, outputs: [], fingerprint: null, error: cp.error, errors: [] });
   const opts = Object.assign({}, p || {}, cp.patch);
   delete opts.credId;
+  sanitizeExpectFp(opts); // expectFp 只接受已钉扎值，防自造指纹短路 TOFU
   return shell.runOneShot(opts);
 });
 
@@ -1859,6 +1891,7 @@ ipcMain.handle('deploy:run', async (e, p) => {
   const cpD = credPatchOf(p);
   if (!cpD.ok) return { ok: false, error: cpD.error };
   p = Object.assign({}, p || {}, cpD.patch);
+  sanitizeExpectFp(p); // expectFp 只接受已钉扎值，防自造指纹短路 TOFU
   const dh = deployTargetOf(p);
   if (!dh) return { ok: false, error: '缺少管理地址' };
   const v = deployVendor(p && p.vendor);
@@ -2187,9 +2220,26 @@ ipcMain.handle('backupcfg:ignore-reset', (e) => {
 });
 
 /* ---- 内置网络服务 IPC（TFTP / FTP / Syslog，仅主窗口可调用） ---- */
+/** 内置网络服务配置的对外视图：机密字段一律清空，只回「是否已设置」布尔。
+ *  运行态明文（FTP 口令、SNMPv3 auth/priv 口令）只在主进程内使用——与凭据库/AI 密钥
+ *  「明文不回渲染层」的口径一致。新生成的随机 FTP 口令经 _generatedFtpPassword 单独下发
+ * （设备侧 copy 命令必须用到，属于一次性告知；不是已存口令的读取通道）。 */
+function netSvcPublicCfg(cfg, generatedPwd) {
+  const out = JSON.parse(JSON.stringify(cfg || {}));
+  const set = { ftpPassword: false, v3AuthPass: false, v3PrivPass: false };
+  if (out.ftp && typeof out.ftp === 'object') { set.ftpPassword = !!out.ftp.password; out.ftp.password = ''; }
+  if (out.trap && out.trap.v3 && typeof out.trap.v3 === 'object') {
+    set.v3AuthPass = !!out.trap.v3.authPass; out.trap.v3.authPass = '';
+    set.v3PrivPass = !!out.trap.v3.privPass; out.trap.v3.privPass = '';
+  }
+  delete out._ftpPasswordChanged;
+  out._secretSet = set;
+  if (generatedPwd) out._generatedFtpPassword = generatedPwd;
+  return out;
+}
 ipcMain.handle('netsvc:get', (e) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
-  return { ok: true, cfg: netSvc.getConfig(), status: netSvc.status(), ips: localIPv4s() };
+  return { ok: true, cfg: netSvcPublicCfg(netSvc.getConfig()), status: netSvc.status(), ips: localIPv4s() };
 });
 ipcMain.handle('netsvc:set', async (e, p) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
@@ -2197,6 +2247,18 @@ ipcMain.handle('netsvc:set', async (e, p) => {
   // 渲染层载荷尺寸封顶（纵深）：正常面板载荷 < 4KB，超限视为异常输入直接拒绝，
   // 防 settings.json 被无界撑大（applyConfig 内各字段本身有白名单归一化）
   try { if (Buffer.byteLength(JSON.stringify(cfg), 'utf8') > 64 * 1024) return { ok: false, error: '配置载荷过大' }; } catch (err) { return { ok: false, error: '配置载荷无效' }; }
+  // 机密字段留空 = 保持原值（面板回显已被清空，空串不能当成「清空口令」）
+  {
+    const curCfg = netSvc.getConfig() || {};
+    if (cfg.ftp && typeof cfg.ftp === 'object' && cfg.ftp.password === '' && curCfg.ftp && curCfg.ftp.password) {
+      cfg.ftp.password = curCfg.ftp.password;
+    }
+    if (cfg.trap && cfg.trap.v3 && typeof cfg.trap.v3 === 'object' && curCfg.trap && curCfg.trap.v3) {
+      for (const f of ['authPass', 'privPass']) {
+        if (cfg.trap.v3[f] === '' && curCfg.trap.v3[f]) cfg.trap.v3[f] = curCfg.trap.v3[f];
+      }
+    }
+  }
   // SNMP v3 用户名与认证口令必须成对：只填用户名会让 normalizeV3User 静默降级为 noAuth，
   // 此后同网段任意主机都能伪造（含空用户名的）明文 Trap 进系统通知与事件时间线。
   // 要收无认证 Trap 就清空用户名（v3 接收整体不启用），不存在「填了用户却不认证」的合法形态。
@@ -2237,7 +2299,7 @@ ipcMain.handle('netsvc:set', async (e, p) => {
     loadAppSettings().netSvc = stored;
     saveAppSettings();
   } catch (err) { /* 落盘失败不影响运行态 */ }
-  return { ok: true, cfg: effective, status, ftpPasswordChanged };
+  return { ok: true, cfg: netSvcPublicCfg(effective, ftpPasswordChanged ? effective.ftp.password : ''), status, ftpPasswordChanged };
 });
 ipcMain.handle('netsvc:files', (e) => monitorGuard(e) ? netSvc.listFiles() : { ok: false, error: 'forbidden' });
 ipcMain.handle('netsvc:file-read', (e, p) => monitorGuard(e) ? netSvc.readFile(p) : { ok: false, error: 'forbidden' });
@@ -2654,14 +2716,27 @@ ipcMain.handle('ai:daily-set', (e, p) => {
 });
 
 app.whenReady().then(() => {
+  // 备份库字节配额：settings.json 可配（configBackupQuotaMB / projectBackupQuotaMB，单位 MB）。
+  // 此前上限写死 2GB、报错让用户「调大配额」却无处可调；这里在设置加载后统一应用
+  try {
+    const qs = loadAppSettings() || {};
+    const applyQuota = (store, key) => {
+      const mb = Number(qs[key]);
+      if (store && store.quota && Number.isFinite(mb) && mb >= 16) {
+        store.quota.maxBytes = Math.min(1024 * 1024, Math.floor(mb)) * 1024 * 1024; // 上限 1TB
+      }
+    };
+    applyQuota(configBackup, 'configBackupQuotaMB');
+    try { applyQuota(getBackupStore(), 'projectBackupQuotaMB'); } catch (e) { /* ignore */ }
+  } catch (e) { /* 设置不可读时沿用默认配额 */ }
   // Web Serial（Console 串口）：渲染层 navigator.serial 需要主进程放行——
-  // 选择器自动取首个端口（Console 场景插上即可用），权限检查对 serial 一律放行
+  // 选择器自动取首个端口（Console 场景插上即可用）。权限检查处理器统一在下方
+  // defaultSession 的合并注册里放行 serial（setPermissionCheckHandler 是覆盖语义，不能分两次注册）
   try {
     session.defaultSession.on('select-serial-port', (event, contents, portList, webContents, callback) => {
       event.preventDefault();
       callback(portList && portList.length ? portList[0].portId : '');
     });
-    session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'serial');
     session.defaultSession.setDevicePermissionHandler((details) => !!(details && details.deviceType === 'serial'));
   } catch (e) { logCrash('serial', e); }
   // 导出文件时弹出「另存为」对话框
@@ -2680,15 +2755,69 @@ app.whenReady().then(() => {
   webPartition.setPermissionRequestHandler((wc, permission, callback) => callback(permission === 'fullscreen'));
   webPartition.setPermissionCheckHandler((wc, permission) => permission === 'fullscreen');
   // 主窗/Shell 窗（defaultSession，本地渲染层）同口径收敛：被注入的渲染层不应能静默请求
-  // 通知/定位/媒体等权限（与 webPartition 的 deny-all 保持一致，仅放行 fullscreen）
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(permission === 'fullscreen'));
-  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'fullscreen');
+  // 通知/定位/媒体等权限；仅放行 fullscreen 与 serial（Web Serial Console 功能需要）。
+  // 注意 setPermissionCheckHandler 是覆盖语义：必须一次注册合并放行项，分两次写会把 serial 抹掉
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(permission === 'fullscreen' || permission === 'serial'));
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'fullscreen' || permission === 'serial');
   // 设备管理页（webview 分区，远程不可信内容）下载同样弹出「另存为」，避免静默写文件到下载目录
   session.fromPartition('persist:nettopo-web').on('will-download', (e, item) => {
     item.setSaveDialogOptions({
       title: '保存下载文件',
       defaultPath: path.join(app.getPath('downloads'), item.getFilename())
     });
+  });
+  // 导航守卫：宿主窗口（主窗/Shell 窗/设备页宿主窗）只允许导航到本应用自身的三个本地页面——
+  // 一旦被诱导跳转到其它本地 HTML（如攻击者经 TFTP/FTP 收件目录投递的 evil.html），preload 桥
+  //（topoShell/topoSecure/topoUpdate/topoNetSvc）会随之泄露，且绕开页面 CSP；webview guest 不受限
+  // 允许的本地页面：loadFile 相对 app.getAppPath() 解析，打包后可能与 __dirname 不等，两者都纳入
+  // 注意：必须先于 createWindow() 注册——BrowserWindow 构造时同步触发 web-contents-created，
+  // 注册晚了主窗口就完全没有 will-navigate / setWindowOpenHandler 这层保护
+  const pageBases = [__dirname];
+  try { const ap = app.getAppPath(); if (ap && ap !== __dirname) pageBases.push(ap); } catch (e) { /* ignore */ }
+  const ALLOWED_PAGES = new Set();
+  for (const b of pageBases) for (const f of ['index.html', 'shell.html', 'webview.html']) ALLOWED_PAGES.add(path.resolve(b, f).toLowerCase());
+  const isAllowedLocalPage = (rawUrl) => {
+    let u;
+    try { u = new URL(String(rawUrl)); } catch (e) { return false; }
+    if (u.protocol !== 'file:') return false;
+    let p;
+    try { p = decodeURIComponent(u.pathname); } catch (e) { return false; }
+    // Windows 下 file:///D:/... 的 pathname 为 /D:/...：去除前导斜杠后交由 path.resolve 归一
+    p = p.replace(/^\/([A-Za-z]:)/, '$1');
+    return ALLOWED_PAGES.has(path.resolve(p).toLowerCase());
+  };
+  app.on('web-contents-created', (e, contents) => {
+    contents.on('will-navigate', (ev, url) => {
+      // 设备页内嵌 guest 可自由导航（另有 popup 拦截），但仅限 http(s)——与 will-attach-webview
+      // 的 src 校验同口径：guest 后续跳到 file:/javascript: 等一律拒（Chromium webSecurity 之外再兜一层）
+      if (contents.getType() === 'webview') {
+        if (!/^https?:\/\//i.test(url)) ev.preventDefault();
+        return;
+      }
+      if (!isAllowedLocalPage(url)) ev.preventDefault();
+    });
+    // 纵深：guest 一律无 preload、无 Node；src 仅放行 http(s)（渲染层已校验，此处兜底）
+    contents.on('will-attach-webview', (ev, webPreferences, params) => {
+      try {
+        delete webPreferences.preload;
+        webPreferences.nodeIntegration = false;
+        webPreferences.contextIsolation = true;
+        // 显式覆写而非依赖从宿主继承：<webview webpreferences="sandbox=no"> / disablewebsecurity
+        // 这类元素属性会带来降级的 guest，只有在这里主动纠正才拦得住（Electron 安全清单的要求）
+        webPreferences.sandbox = true;
+        webPreferences.webSecurity = true;
+        webPreferences.allowRunningInsecureContent = false;
+        webPreferences.nodeIntegrationInSubFrames = false;
+        webPreferences.webviewTag = false;
+        // guest 会话固定为设备页专用分区：该分区装有 deny-all 权限处理器与下载另存为；
+        // 不强制的话被注入的宿主可自建 <webview partition="persist:x"> 落到无任何处理器的会话
+        webPreferences.partition = 'persist:nettopo-web';
+        if (!/^https?:\/\//i.test(String((params && params.src) || ''))) ev.preventDefault();
+      } catch (err) { /* ignore */ }
+    });
+    if (contents.getType() !== 'webview') {
+      try { contents.setWindowOpenHandler(() => ({ action: 'deny' })); } catch (err) { /* ignore */ }
+    }
   });
   createWindow();
   applyTray();
@@ -2773,54 +2902,6 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     else if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); } // 托盘模式隐藏后经 Dock 唤回
-  });
-  // 导航守卫：宿主窗口（主窗/Shell 窗/设备页宿主窗）只允许导航到本应用自身的三个本地页面——
-  // 一旦被诱导跳转到其它本地 HTML（如攻击者经 TFTP/FTP 收件目录投递的 evil.html），preload 桥
-  //（topoShell/topoSecure/topoUpdate/topoNetSvc）会随之泄露，且绕开页面 CSP；webview guest 不受限
-  // 允许的本地页面：loadFile 相对 app.getAppPath() 解析，打包后可能与 __dirname 不等，两者都纳入
-  const pageBases = [__dirname];
-  try { const ap = app.getAppPath(); if (ap && ap !== __dirname) pageBases.push(ap); } catch (e) { /* ignore */ }
-  const ALLOWED_PAGES = new Set();
-  for (const b of pageBases) for (const f of ['index.html', 'shell.html', 'webview.html']) ALLOWED_PAGES.add(path.resolve(b, f).toLowerCase());
-  const isAllowedLocalPage = (rawUrl) => {
-    let u;
-    try { u = new URL(String(rawUrl)); } catch (e) { return false; }
-    if (u.protocol !== 'file:') return false;
-    let p;
-    try { p = decodeURIComponent(u.pathname); } catch (e) { return false; }
-    // Windows 下 file:///D:/... 的 pathname 为 /D:/...：去除前导斜杠后交由 path.resolve 归一
-    p = p.replace(/^\/([A-Za-z]:)/, '$1');
-    return ALLOWED_PAGES.has(path.resolve(p).toLowerCase());
-  };
-  app.on('web-contents-created', (e, contents) => {
-    contents.on('will-navigate', (ev, url) => {
-      // 设备页内嵌 guest 可自由导航（另有 popup 拦截），但仅限 http(s)——与 will-attach-webview
-      // 的 src 校验同口径：guest 后续跳到 file:/javascript: 等一律拒（Chromium webSecurity 之外再兜一层）
-      if (contents.getType() === 'webview') {
-        if (!/^https?:\/\//i.test(url)) ev.preventDefault();
-        return;
-      }
-      if (!isAllowedLocalPage(url)) ev.preventDefault();
-    });
-    // 纵深：guest 一律无 preload、无 Node；src 仅放行 http(s)（渲染层已校验，此处兜底）
-    contents.on('will-attach-webview', (ev, webPreferences, params) => {
-      try {
-        delete webPreferences.preload;
-        webPreferences.nodeIntegration = false;
-        webPreferences.contextIsolation = true;
-        // 显式覆写而非依赖从宿主继承：<webview webpreferences="sandbox=no"> / disablewebsecurity
-        // 这类元素属性会带来降级的 guest，只有在这里主动纠正才拦得住（Electron 安全清单的要求）
-        webPreferences.sandbox = true;
-        webPreferences.webSecurity = true;
-        webPreferences.allowRunningInsecureContent = false;
-        webPreferences.nodeIntegrationInSubFrames = false;
-        webPreferences.webviewTag = false;
-        if (!/^https?:\/\//i.test(String((params && params.src) || ''))) ev.preventDefault();
-      } catch (err) { /* ignore */ }
-    });
-    if (contents.getType() !== 'webview') {
-      try { contents.setWindowOpenHandler(() => ({ action: 'deny' })); } catch (err) { /* ignore */ }
-    }
   });
 });
 

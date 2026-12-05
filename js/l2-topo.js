@@ -139,7 +139,7 @@ function inferLinks(devices, opts) {
   const o = opts || {};
   const maxLinks = Math.max(1, Math.min(2000, parseInt(o.maxLinks, 10) || 200));
   const list = (Array.isArray(devices) ? devices : []).filter(d => d && d.id && Array.isArray(d.fdb) && d.fdb.length);
-  const stats = { devices: list.length, macs: 0, truncated: 0, pairs: 0, skippedNoUnique: 0, skippedAmbiguous: 0, skippedSelf: 0 };
+  const stats = { devices: list.length, macs: 0, truncated: 0, pairs: 0, skippedNoUnique: 0, skippedAmbiguous: 0, skippedSelf: 0, skippedStatus: 0 };
 
   // 每台设备：端口 → MAC 集合；MAC → 端口集合（判「独占」用）
   const views = new Map();
@@ -149,6 +149,11 @@ function inferLinks(devices, opts) {
       const mac = normMac(e.mac);
       const port = intOf(e.port);
       if (!mac || isNoiseMac(mac) || !Number.isFinite(port) || port <= 0) continue;
+      // dot1dTpFdbStatus：只采信 learned(3) 与缺失（老设备不返回状态表）。
+      // invalid(2) 是待老化项、self(4) 是本机桥地址、mgmt(5) 是管理地址——都不是真实终端学习项，
+      // 参与推断会凭空造出「假链路」写进拓扑
+      const st = (e && e.status != null) ? intOf(e.status) : 0;
+      if (st && st !== 3) { stats.skippedStatus++; continue; }
       if (!portMacs.has(port)) portMacs.set(port, new Set());
       portMacs.get(port).add(mac);
       if (!macPorts.has(mac)) macPorts.set(mac, new Set());

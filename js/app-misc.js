@@ -78,7 +78,7 @@ function openRackView() {
         const others = arr.slice(1).map(x => x.node.name).concat(s.conflicts || []);
         const bad = others.length > 0;
         const n = s.node;
-        const color = (U.getType(n.type) || {}).color || '#8fa0b8';
+        const color = (U.getType(n.type) || {}).c1 || '#8fa0b8'; // getType 返回 c1/c2/stroke，没有 color 字段
         for (let k = u; k > u - s.span && k >= 1; k--) claimed.add(k);
         cells.push('<div class="rv-u rv-filled' + (bad ? ' rv-bad' : '') + '" style="height:' + (22 * s.span) + 'px" title="' + U.escHtml(n.name + '（' + ((U.getType(n.type) || {}).label || '') + '）' + (n.model ? ' · ' + n.model : '') + (bad ? ' · U 位与 ' + [...new Set(others)].join('、') + ' 重叠' : '')) + '">'
           + '<span class="rv-n">' + (s.span > 1 ? (s.u + '-' + (s.u + s.span - 1)) + 'U' : s.u + 'U') + '</span>'

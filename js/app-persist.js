@@ -42,8 +42,9 @@ saveGraph.flush = () => {
       texts: state.texts,
       regions: state.regions,
       // 底图必须落盘：单图纸工程没有 sheets，缺这一项刷新后底图就永久消失；
-      // 多图纸工程另有 sheets[i].underlay 一份（本项与活动页保持一致）
-      underlay: state.underlay,
+      // 多图纸工程活动页的底图在 sheets[sheetIdx].underlay（restoreGraph 优先取它），
+      // 顶层再存一份会让单张 6MB 底图序列化两遍、白白撑爆 localStorage 配额
+      underlay: (state.sheets && state.sheets.length) ? null : state.underlay,
       pan: renderer.pan,
       zoom: renderer.zoom,
       // 活动页在 sheets 里的 nodes/links/texts/regions 用占位数组：顶层已是同一份数据的本体，
@@ -154,11 +155,13 @@ function restoreGraph() {
       });
       state.sheetIdx = Math.min(Math.max(0, parseInt(d.sheetIdx, 10) || 0), state.sheets.length - 1);
       const act = state.sheets[state.sheetIdx];
-      act.nodes = state.nodes; act.links = state.links; act.texts = state.texts;
-      act.regions = state.regions;
-      // 底图取活动页那一份（多图纸各页独立；写回活动页与 switchSheet 同口径）
-      state.underlay = U.sanitizeUnderlay(act.underlay);
-      act.underlay = state.underlay;
+      if (act) {
+        act.nodes = state.nodes; act.links = state.links; act.texts = state.texts;
+        act.regions = state.regions;
+        // 底图取活动页那一份（多图纸各页独立；写回活动页与 switchSheet 同口径）
+        state.underlay = U.sanitizeUnderlay(act.underlay);
+        act.underlay = state.underlay;
+      }
       refreshSheets(); // 页签栏须随 sheets 重建：启动序列的 refreshSheets 先于 restoreGraph 执行，此刻 sheets 仍为空——不补则刷新后页签栏隐藏、他页不可达（与 applyProjectData 同口径）
     } else {
       state.underlay = U.sanitizeUnderlay(d.underlay);   // 单图纸：取顶层（saveGraph 已写入）

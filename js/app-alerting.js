@@ -970,6 +970,8 @@ function openLinkMonitor() {
 
 /** 让启用了监控的设备与主进程运行状态对齐：期望集合 = deviceId@host，停止多余任务、启动缺失任务 */
 
-TopoApp.features.alerting = { alertRankOf, alertTopologySnapshot, pushAlertTopology, scheduleAlertTopology, deviceIdFromMonitorKey, aggregateMonitorState, aggregateMonitorText, alertLevelList, alertLevelName, alertLevelRank, alertLevelOf, alertAudioCtx, playAlertTone, playAlertSound, pumpAlertSound, previewAlertSound, alertToneText, openAlertSoundConfig, openWebhookConfig, linkBridge, linkTasks, linkTaskOf, linkStatusOf, stripLinkTask, saveLinkTasks, loadLinkTasks, linkPayloadOf, linkTaskSignature, nextLinkTaskId, linkOverlayOn, worstLinkState, syncLinkMonOverlay, linkBadgeHtml, syncLinkStatus, reconcileLinkMon, commitLinkTasks, removeLinkTask, addLinkTasksForAllLinks, openLinkPathDialog, openLinkTaskEdit, linkSegsHtml, linkStateText, openLinkMonitor };
+TopoApp.features.alerting = { alertRankOf, alertTopologySnapshot, pushAlertTopology, scheduleAlertTopology, deviceIdFromMonitorKey, aggregateMonitorState, aggregateMonitorText, alertLevelList, alertLevelName, alertLevelRank, alertLevelOf, alertAudioCtx, playAlertTone, playAlertSound, pumpAlertSound, previewAlertSound, alertToneText, openAlertSoundConfig, openWebhookConfig, linkBridge, linkTasks, linkTaskOf, linkStatusOf, stripLinkTask, saveLinkTasks, loadLinkTasks, linkPayloadOf, linkTaskSignature, nextLinkTaskId, linkOverlayOn, worstLinkState, syncLinkMonOverlay, linkBadgeHtml, syncLinkStatus, reconcileLinkMon, commitLinkTasks, removeLinkTask, addLinkTasksForAllLinks, openLinkPathDialog, openLinkTaskEdit, linkSegsHtml, linkStateText, openLinkMonitor,
+  // 跨模块共享的常量/集合（app-monitor-core.js、app-wire.js 会解构使用，勿在本地重复声明）
+  LINK_OVERLAY_KEY, LINK_MODE_CN, linkViewRefreshers };
 Object.assign(TopoApp.fns, TopoApp.features.alerting);
 })();

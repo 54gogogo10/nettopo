@@ -267,10 +267,18 @@ class DeployStore {
   /** 实时修剪：总数超过 MAX_KEEP 时按时间删最旧；返回错误说明（无错返回空串） */
   _trim() {
     try {
-      const all = this.list(1000);
-      if (!all.ok || (all.total || 0) <= MAX_KEEP) return '';
-      const excess = all.items.slice(MAX_KEEP);
-      for (const it of excess) this.remove(it.name);
+      // list 封顶 1000 条：存量超过 1000 时一次只能看到最新 1000 条。旧实现固定 slice(MAX_KEEP)
+      // 每次删 500 条，一次修剪会把 1001 条过度削到约 200 条——按 total−MAX_KEEP 精确删，循环到收敛
+      for (let guard = 0; guard < 20; guard++) {
+        const all = this.list(1000);
+        if (!all.ok) return all.error || '';
+        const total = Number(all.total) || 0;
+        if (total <= MAX_KEEP) return '';
+        const want = Math.min(all.items.length, total - MAX_KEEP);
+        if (want <= 0) return '';
+        const excess = all.items.slice(-want); // 最新在前：取尾部（最旧）want 条
+        for (const it of excess) this.remove(it.name);
+      }
       return '';
     } catch (e) { return String((e && e.message) || e); }
   }

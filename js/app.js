@@ -5,6 +5,8 @@
 'use strict';
 // 核心基础设施（别名 / localStorage 兜底 / 全局状态）见 js/app-core.js（阶段 0 抽出）
 const { U, M, Layout, $, $$, T, lsGet, lsSet, state, sheetUndoStore } = TopoApp.core;
+// 跨模块共享常量：监控机密字段清单（由 app-monitor-core.js 导出，调试钩子脱敏用）
+const { MON_SECRET_FIELDS } = TopoApp.features.monitorCore;
 // 撤销/重做见 js/app-history.js（阶段 1 抽出）
 const { snapshot, restore, pushUndo, undo, redo, updateUndoBtns } = TopoApp.features.history;
 // 选中与选中详情卡片见 js/app-selection.js（阶段 1 抽出）

@@ -111,11 +111,18 @@ function buildReport(p) {
     const bucketsAll = Array.isArray(series[key]) ? series[key] : [];
     const buckets = bucketsAll.filter(b => Array.isArray(b) && Number.isFinite(b[0]) && b[0] >= from && b[0] < to);
     const days = (daily[key] && typeof daily[key] === 'object') ? daily[key] : {};
-    // 按天汇总：落在区间内的整天（首尾不足一天的按比例无法从日汇总得知，故只在整段区间都无明细时使用）
+    // 按天汇总：只取「完整落在区间内」的整天。首尾不足一天的日汇总会把区间外的小时也计入
+    //（可用率口径超出区间），此前还会把 coveragePct 顶到 100%——非整日区间直接跳过该天
     let dayUp = 0, dayDown = 0;
     const fromDay = dayKey(from), toDay = dayKey(to - 1);
+    const fromDate = new Date(from);
+    const toDate = new Date(to - 1);
+    const alignedFrom = from === new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate()).getTime();
+    const alignedTo = (to - 1) === new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate(), 23, 59, 59, 999).getTime();
     for (const [dk, v] of Object.entries(days)) {
       if (!v || dk < fromDay || dk > toDay) continue;
+      if (dk === fromDay && !alignedFrom) continue;
+      if (dk === toDay && !alignedTo) continue;
       dayUp += Math.max(0, parseInt(v.up, 10) || 0);
       dayDown += Math.max(0, parseInt(v.down, 10) || 0);
     }
@@ -191,9 +198,11 @@ function buildReport(p) {
   return { ok: true, rows, summary, range: { from, to }, coverage, bucketMs };
 }
 
-function fmtPct(v) {
+function fmtPct(v, down) {
   if (v == null || !Number.isFinite(v)) return '—';
-  return (v >= 99.995 ? '100' : v.toFixed(v >= 99 ? 2 : 1)) + '%';
+  // 与 app-reports.slaFmtPct 同口径：有中断样本时不用 100% 掩盖
+  if (v >= 99.995) return down > 0 ? (Math.floor(v * 100) / 100).toFixed(2) + '%' : '100%';
+  return v.toFixed(v >= 99 ? 2 : 1) + '%';
 }
 /** 时长文案：秒 / 分 / 时 分 / 天 时 分 */
 function fmtDur(ms) {

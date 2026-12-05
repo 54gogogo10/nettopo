@@ -145,6 +145,12 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     return;
   }
   const $ = (s, r) => (r || document).querySelector(s);
+  // 主题跟随主窗口（同一 file:// 源共享 localStorage）：否则主窗切暗色后本页仍固定浅色
+  const applyThemeFromStore = () => {
+    try { document.documentElement.setAttribute('data-theme', localStorage.getItem('nettopo.theme') === 'dark' ? 'dark' : 'light'); } catch (e) { /* ignore */ }
+  };
+  applyThemeFromStore();
+  try { window.addEventListener('storage', (e) => { if (!e || e.key === 'nettopo.theme') applyThemeFromStore(); }); } catch (e) { /* ignore */ }
   const escAttr = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   // 终端横幅文本净化：标题/host/原因可源自恶意 CSV/工程或设备错误消息，字面 ESC(0x1b) 会被
@@ -153,6 +159,18 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   const tabsEl = $('#shTabs'), termsEl = $('#shTerms'), emptyEl = $('#shEmpty');
   const ctxEl = $('#shCtx'), fontValEl = $('#shFontVal');
   const sessions = new Map(); // sid -> { tabEl, wrapEl, term, fit, dotEl, ended, buf }
+
+  /** 统一的「向会话写入」出口：串口 Console 会话没有主进程管道（sendData 会被静默丢弃），
+   *  必须走渲染层本地的 rec.serialWrite。群发/快捷按钮/命令面板/AI 下发全部经此函数，
+   *  避免某些入口"看起来发了、设备实际没收到"。 */
+  function writeToSession(id, data) {
+    const rec = sessions.get(id);
+    if (!rec || rec.ended) return false;
+    if (rec.meta && rec.meta.protocol === 'serial' && rec.serialWrite) {
+      try { rec.serialWrite(data); return true; } catch (e) { return false; }
+    }
+    try { window.topoShell.sendData(id, data); return true; } catch (e) { return false; }
+  }
 
   /* ---- 终端字号（本地记忆，9~28px） ---- */
   const FONT_KEY = 'topoShellFontSize';
@@ -206,6 +224,15 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     }
     // 首次连接：弹出指纹确认（TOFU），用户确认后由主进程放行握手
     if (state === 'fingerprint' && info.host) showFingerprintConfirm(info);
+    // 会话在确认框还开着时已失败（握手超时/连接中断）：关掉确认框，避免用户对着一个已死会话点「信任」
+    if (state === 'error') {
+      const m = $('#fpModal');
+      if (m && (!info.host || m.dataset.host === String(info.host))) {
+        const next = fpQueue.shift();
+        m.remove();
+        if (next) showFingerprintConfirm(next);
+      }
+    }
   }
   // 并发首连（对多台新设备同时发起连接）时，第二个指纹事件到达时确认框还在——直接丢弃会让
   // 该会话在主进程侧永远等不到 trustFingerprint，直到 12s 握手超时失败。排队依次展示。
@@ -216,8 +243,9 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.id = 'fpModal';
     ov.className = 'overlay';
+    ov.dataset.host = String(info.host || '');
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true">
         <h3>首次连接 · 确认主机指纹</h3>
         <div class="m-sub">首次连接 ${escAttr(info.host || '')}，请核对 SSH 主机密钥指纹（可用 <b>ssh-keygen -l -E sha256</b> 比对）：</div>
         <div class="frow"><code style="font:12px/1.7 Consolas,monospace;color:var(--text);background:var(--panel2);padding:6px 10px;border-radius:8px;word-break:break-all">${escAttr(info.fp || '')}</code></div>
@@ -318,6 +346,10 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     emptyEl.classList.add('hidden');
     const tabEl = document.createElement('div');
     tabEl.className = 'sh-tab';
+    // 标签栏为 role=tablist（shell.html）：子项补齐 tab 角色与键盘可达性
+    tabEl.setAttribute('role', 'tab');
+    tabEl.setAttribute('aria-selected', 'false');
+    tabEl.tabIndex = 0;
     tabEl.innerHTML = '<span class="dot"></span><span class="tt"></span><span class="cast" title="勾选参与群发（多标签命令广播）"></span><span class="x" title="关闭连接">×</span>';
     tabEl.querySelector('.tt').textContent = info.title || sid;
     tabEl.title = info.title || sid;
@@ -391,6 +423,10 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
       if (e.target.classList.contains('cast')) { if (castMode) toggleCastSel(sid); return; }
       activate(sid);
     });
+    tabEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(sid); }
+      else if (e.key === 'Delete' || (e.key === 'w' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); closeTab(sid); }
+    });
     activate(sid);
     if (castMode && !rec.ended) castSel.add(sid); // 群发模式下新建的标签默认参与
     refreshCastCount();
@@ -412,6 +448,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     for (const [id, s] of sessions) {
       const on = id === sid;
       s.tabEl.classList.toggle('active', on);
+      s.tabEl.setAttribute('aria-selected', on ? 'true' : 'false');
       s.wrapEl.classList.toggle('active', on);
       if (on) {
         requestAnimationFrame(() => {
@@ -522,7 +559,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
           const s2 = sessions.get(id);
           if (!s2 || s2.ended) return;
           if (p.type === 'pause') await new Promise((r) => setTimeout(r, p.ms));
-          else window.topoShell.sendData(id, p.data);
+          else writeToSession(id, p.data);
         }
       })();
     }
@@ -554,7 +591,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog cast-diff-dialog" role="dialog" style="width:92vw;max-width:1400px;height:84vh;display:flex;flex-direction:column">
+      <div class="modal sh-dialog cast-diff-dialog" role="dialog" aria-modal="true" style="width:92vw;max-width:1400px;height:84vh;display:flex;flex-direction:column">
         <h3>群发结果对比</h3>
         <div class="m-sub">${d.names.length} 个标签的终端输出（各取最近 200 行）；<span class="cd-hl">高亮行</span>为未在全部标签中同时出现的差异行。</div>
         <div class="cd-grid">${d.perOut.map((out, i) => `
@@ -634,7 +671,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog" style="width:920px;height:82vh;display:flex;flex-direction:column">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true" style="width:920px;height:82vh;display:flex;flex-direction:column">
         <h3>回放录像 · ${escAttr(item.name)}</h3>
         <div class="m-sub">${rec.entries.length} 条输出 · 录制时长约 ${Math.round(rec.duration / 1000)} 秒。回放为只读终端，输入已禁用。</div>
         <div id="rpTerm" style="flex:1;overflow:hidden;background:#0b1220;border-radius:8px;padding:6px 0 6px 8px"></div>
@@ -710,7 +747,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog" style="width:620px">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true" style="width:620px">
         <h3>回放录像</h3>
         <div class="m-sub">选择要回放的会话录像（${items.length} 个）。录像保存在本机 shell-recordings 目录。</div>
         <div id="rpList" style="max-height:46vh;overflow:auto">${items.length ? '' : '<div class="bk-empty">暂无录像：点击顶栏「⏺ 录制」开始录制会话输出</div>'}</div>
@@ -887,7 +924,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true">
         <h3>${escAttr(title)}</h3>
         <div class="m-sub">${escAttr(hint || '')}</div>
         <div class="frow"><input id="spIn" type="text" value="${escAttr(defval || '')}" spellcheck="false" autocomplete="off"/></div>
@@ -917,7 +954,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true">
         <h3>${escAttr(title)}</h3>
         <div class="m-sub">${escAttr(text || '')}</div>
         <div class="m-actions">
@@ -1197,7 +1234,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     for (const c of cmds) {
       const s = sessions.get(sid);
       if (!s || s.ended) { toast('会话已断开，剩余命令未下发'); break; }
-      window.topoShell.sendData(sid, c + '\r');
+      writeToSession(sid, c + '\r');
       recordCmd(c); // 历史命令：AI 生成并实际下发的命令进入命令面板候选
       sent++;
       if (sent < cmds.length) await new Promise((r) => setTimeout(r, 400));
@@ -1394,7 +1431,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     for (const p of parts) {
       if (a.s.ended) return;
       if (p.type === 'pause') await new Promise((r) => setTimeout(r, p.ms));
-      else window.topoShell.sendData(a.id, p.data);
+      else writeToSession(a.id, p.data);
     }
   };
   function renderBar() {
@@ -1423,7 +1460,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true">
         <h3>${editing ? '编辑快捷按钮' : '新建快捷按钮'}</h3>
         <div class="m-sub">点击按钮把内容发送到当前会话；内容支持 \\n 回车、\\t 制表、\\p 暂停 1 秒；变量 {ip} {hostname} {port} {user} 按当前会话实际值替换。</div>
         <div class="frow"><label>按钮名称</label><input id="bbLabel" type="text" value="${escAttr(b.label)}" placeholder="例如：查看版本"/></div>
@@ -1541,7 +1578,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog" style="width:600px">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true" style="width:600px">
         <h3>连接书签</h3>
         <div class="m-sub">双击条目或点「连接」直接建立连接；记住的密码经系统级加密保存、使用时自动解密。</div>
         <div id="bmList" style="max-height:52vh;overflow:auto">${items.length ? '' : '<div class="bk-empty">暂无书签：新建连接时勾选「保存为书签」即可收藏常用连接</div>'}</div>
@@ -1650,7 +1687,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     for (const p of parts) {
       if (a.s.ended) return;
       if (p.type === 'pause') await sleepMs(p.ms);
-      else window.topoShell.sendData(a.id, p.data);
+      else writeToSession(a.id, p.data);
     }
   };
   const buildPaletteItems = () => {
@@ -1733,7 +1770,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     const ov = document.createElement('div');
     ov.className = 'overlay';
     ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog">
+      <div class="modal sh-dialog" role="dialog" aria-modal="true">
         <h3>新建 Web Shell 连接</h3>
         <div class="m-sub">通过 SSH 或 Telnet 连接设备的管理口地址。</div>
         <div class="frow">
@@ -2057,3 +2094,4 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
+

@@ -40,7 +40,7 @@ const checks = [
   [html.includes('<title>NetTopo e2e 测试页</title>'), '标题已替换'],
   [html.includes('href="../css/'), 'css 前缀 ../'],
   [html.includes('src="../js/'), 'js 前缀 ../'],
-  [html.includes('data-act') || true, 'body 完整'],
+  [html.includes('id="svg"') && html.includes('id="listWrap"'), 'body 关键节点完整'],
   [(html.match(/<script/g) || []).length === (src.match(/<script/g) || []).length + 1, 'script 数量 = index + 1（内联主题）'],
   [html.includes('_closeHint'), 'hintBar 钩子已插入']
 ];

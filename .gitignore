@@ -5,6 +5,7 @@ dist/
 # 构建/诊断产物（保留打包配置）
 build/*
 !build/electron-builder.yml
+!build/electron-builder-linux.yml
 !build/afterPack.cjs
 
 # 测试临时产物（保留脚本与用例）；smoke-*.js 为需桌面环境的本机冒烟诊断脚本（CI 不使用），不入库

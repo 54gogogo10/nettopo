@@ -9,6 +9,22 @@ const { U, $, state } = TopoApp.core;
 const { toast, confirmBox, monitorBridge, monitorKey, openAiAnalysis,
         openComplianceCheck, openConfigDeploy, openConfigIgnoreRules } = TopoApp.late;
 
+/* 设备预设定位：调用方可能传节点 id（监控配置弹窗、菜单），而日志/备份目录以「清洗后的设备名」为键。
+ * 先按 id 解析出设备名，再按主进程 sanitizeFilename 同口径清洗；纯设备名传入时原样清洗。
+ * 注意：必须与 js/monitor.js 的 sanitizeFilename 保持一致，否则预设定位会落空。 */
+function presetDeviceKey(preset) {
+  const raw = String(preset == null ? '' : preset);
+  if (!raw) return '';
+  const n = state.nodes.find(x => x.id === raw);
+  let out = String((n && n.name) || raw);
+  out = out.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').trim();
+  out = out.replace(/\.\./g, '_').replace(/^\.+/, '').replace(/[. ]+$/, '');
+  if (!out) out = 'device';
+  if (/^(con|prn|aux|nul|clock\$|com[1-9]|lpt[1-9])(?:\.|$)/i.test(out)) out = '_' + out;
+  if (out.length > 60) out = out.slice(0, 60);
+  return out;
+}
+
 /* ================= 监控日志浏览器（按设备/日期浏览、搜索） ================= */
 function openMonitorLogs(devicePreset) {
   const bridge = monitorBridge();
@@ -61,6 +77,7 @@ function openMonitorLogs(devicePreset) {
   let globalHits = []; // 全局跨文件搜索扁平命中：{device,date,file,line,text}
   let hitPos = -1;
   let searchJob = 0;   // 竞态防护：只展示最后一次搜索的结果
+  let readJob = 0;     // 竞态防护：快速连点两个日志文件时，先发后至的旧响应不得覆盖当前文件内容
 
   const renderFiles = () => {
     const dev = tree.devices.find(d => d.device === cur.device);
@@ -73,11 +90,13 @@ function openMonitorLogs(devicePreset) {
         renderFiles();
         rawContent = '';
         rawTruncated = false;
+        const my = ++readJob;
         try {
           const r = await bridge.logsRead(cur.device, cur.date, cur.file);
+          if (my !== readJob) return; // 期间已切到别的文件：丢弃过期响应
           if (r && r.ok) { rawContent = r.content; rawTruncated = !!r.truncated; }
           else rawContent = '（读取失败：' + ((r && r.error) || '未知错误') + '）';
-        } catch (e) { rawContent = '（读取失败）'; }
+        } catch (e) { if (my !== readJob) return; rawContent = '（读取失败）'; }
         // 点击具体文件：退出全局搜索态，直接浏览该文件
         if (searchEl.value.trim()) { searchEl.value = ''; globalHits = []; hitPos = -1; }
         renderFileWithTarget(-1);
@@ -228,7 +247,8 @@ function openMonitorLogs(devicePreset) {
   bridge.logsTree().then((r) => {
     if (r && r.ok) tree = r;
     if (devicePreset) {
-      const hit = tree.devices.find(d => d.device === String(devicePreset));
+      const want = presetDeviceKey(devicePreset);
+      const hit = tree.devices.find(d => d.device === want) || tree.devices.find(d => d.device === String(devicePreset));
       if (hit) { cur.device = hit.device; cur.date = hit.dates[0] ? hit.dates[0].date : ''; if (cur.date && hit.dates[0].files.length) cur.file = hit.dates[0].files[0].name; }
     }
     if (!cur.device && tree.devices.length) {
@@ -441,6 +461,7 @@ function openConfigSearch(presetDevice) {
     csvBtn.disabled = false;
   };
 
+  let runSeq = 0;      // 竞态防护：连点「检索」时只采纳最后一次请求的结果
   const run = async () => {
     const keyword = kwEl.value.trim();
     if (!keyword) { toast('请输入检索关键字'); kwEl.focus(); return; }
@@ -450,11 +471,13 @@ function openConfigSearch(presetDevice) {
       device: devEl.value || '', maskSecrets: maskEl.checked, context: 2,
       from: days ? Date.now() - days * 86400000 : 0
     };
+    const my = ++runSeq;
     bodyEl.innerHTML = '<div class="bk-empty">检索中…（备份多时需要几秒）</div>';
     infoEl.textContent = '';
     csvBtn.disabled = true;
     let rep = null;
     try { rep = await window.topoConfigBackup.search(p); } catch (e) { rep = null; }
+    if (my !== runSeq) return; // 已有更新的检索：丢弃本次过期结果
     if (!rep || !rep.ok) {
       bodyEl.innerHTML = '<div class="bk-empty">检索失败：' + U.escHtml((rep && rep.error) || '未知错误') + '</div>';
       return;
@@ -530,6 +553,7 @@ function openConfigBackups(devicePreset) {
   let cur = { device: '', host: '' };
   let items = [];
   let sel = new Set();
+  let presetApplied = false; // 预设只应用一次：用户随后点其它主机不应被反复拉回预设设备
 
   const hostEl = ov.querySelector('#bkHosts');
   const filesEl = ov.querySelector('#bkFiles');
@@ -592,6 +616,13 @@ function openConfigBackups(devicePreset) {
           items2.push({ device: dev, host: it.host, count: 0, lastAt: 0, last: null, pending: true });
         }
       } catch (e) { /* 忽略：监控桥不可用时仅展示已有备份 */ }
+      // 预设定位在渲染前完成（原实现命中后递归调用 loadHosts 重绘选中态，会无限异步递归）
+      if (devicePreset && !presetApplied) {
+        presetApplied = true;
+        const want = presetDeviceKey(devicePreset);
+        const hit = items2.find(h => h.device === want) || items2.find(h => h.device === String(devicePreset));
+        if (hit) { cur.device = hit.device; cur.host = hit.host; }
+      }
       hostEl.innerHTML = items2.map(h => `<div class="bk-host${h.device === cur.device && h.host === cur.host ? ' sel' : ''}" data-d="${U.escHtml(h.device)}" data-h="${U.escHtml(h.host)}"><span class="nm">${U.escHtml(h.device)}</span><span class="sub">${U.escHtml(h.host)} · ${h.pending ? '监控中' : h.count + ' 份'} · ${h.pending ? '尚未产生备份' : '最近 ' + U.fmtDateTime(new Date(h.lastAt))}</span></div>`).join('') || '<div class="bk-empty">暂无配置备份（开启监控的「自动备份」后自动生成）</div>';
       hostEl.querySelectorAll('.bk-host').forEach(el => {
         el.onclick = () => {
@@ -602,15 +633,7 @@ function openConfigBackups(devicePreset) {
           loadFiles();
         };
       });
-      if (devicePreset) {
-        const hit = items2.find(h => h.device === String(devicePreset));
-        if (hit) {
-          cur.device = hit.device; cur.host = hit.host;
-          loadFiles();
-          loadHosts(); // 重绘选中态
-          return;
-        }
-      }
+      if (cur.device && cur.host) loadFiles(); // 预设命中的地址：直接载入其备份列表
     } catch (e) { hostEl.innerHTML = '<div class="bk-empty">加载失败</div>'; }
   };
   diffBtn.onclick = async () => {

@@ -113,6 +113,11 @@ const okSkip = (name, mods) => {
   skipped++;
   console.log('  ○ ' + name + '（跳过：缺 python 模块 ' + (Array.isArray(mods) ? mods.join('/') : mods) + '，CI 环境会安装后全量校验）');
 };
+/** 平台/环境不支持的跳过断言（与「通过」分开计数） */
+const skipCase = (name, why) => {
+  skipped++;
+  console.log('  ○ ' + name + '（跳过：' + why + '）');
+};
 
 /** 测试临时目录清理：慷慨重试后尽力而为。Windows（尤其 CI runner 的 Defender 实时扫描）
  *  会在写入后数秒内扣住文件句柄，unlink 报 EPERM/EBUSY/ENOTEMPTY——清理失败不代表测试
@@ -2099,8 +2104,8 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
     ok(serverData.some(b => b.includes(Buffer.from([255, 250, 31, 0, 100, 0, 30, 255, 240]))), 'Telnet 发送窗口尺寸 NAWS');
     const endedT = new Promise((res) => mgr.on('end', (id) => res(id)));
     mgr.close(r.id);
-    await endedT;
-    ok(true, 'Telnet 关闭会话触发 end');
+    const endedTId = await endedT;
+    ok(endedTId === r.id, 'Telnet 关闭会话触发 end（id 一致）');
     await new Promise((res) => server.close(res));
   }
 
@@ -2204,7 +2209,8 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
     ok(errsI.some(t => /先修改初始口令/.test(t)), '初始口令场景：无人值守如实报「设备要求先修改初始口令」（实际：' + JSON.stringify(errsI[0] || reasonI) + '）');
     ok(!errsI.some(t => /认证失败/.test(t)), '初始口令场景：不再误报为「用户名或密码被设备拒绝」（排障方向不被带偏）');
     ok(!/\[Y\/N\]/.test(String(gotPwd)) && gotPwd === 'Abcd!1234+', '初始口令场景：只回填口令，不代答 [Y/N]（不替用户改设备口令）');
-    ok(!initSocks.size || true, '初始口令场景：会话已断开（不挂死）');
+    await new Promise((res) => setTimeout(res, 200));
+    ok(initSocks.size === 0, '初始口令场景：会话已断开（不挂死）');
 
     // 交互式（Web Shell）不得被中止：人可以直接答 Y/N 完成改密，这里必须把提示留给用户，
     // 且**登录状态机必须停止接管**——否则会把 "Please enter old/new password:" 当成登录提示
@@ -2471,8 +2477,8 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
     }
     const endedS = new Promise((res) => mgr.on('end', (id) => res(id)));
     mgr.close(r.id);
-    await endedS;
-    ok(true, 'SSH 关闭会话触发 end');
+    const endedSId = await endedS;
+    ok(endedSId === r.id, 'SSH 关闭会话触发 end（id 一致）');
     await new Promise((res) => server.close(res));
   }
 
@@ -3780,6 +3786,13 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
         eq(mismatch, 0, '闸门：渲染层与主进程禁止清单口径一致（' + (DANGER_WRAP.length + LEGIT_KEEP.length + 3 + cs.length) + ' 条对照零分歧）');
       }
       eq(U.deploySegments('sudo vtysh -c "write erase" ; reload').join('|'), 'write erase|reload', '闸门：分段归一化（剥包装/引号/分隔符）');
+      // 多 -c 包装：第二个 -c 之后的危险命令同样要拆出来参与比对（旧实现只剥行首 -c，直接漏检）
+      for (const bad of ['vtysh -c "configure terminal" -c "reload"', 'nt-cli -c "conf t" -c "write erase"',
+        'sudo vtysh --command "configure terminal" --command "reboot"']) {
+        const gb = U.checkChangeSet([bad]);
+        ok(gb.ok === false && /禁止下发/.test(gb.error || ''), '闸门：多 -c 包装写法硬拒绝——' + bad);
+      }
+      ok(U.checkChangeSet(['vtysh -c "configure terminal" -c "interface eth0"']).ok === true, '闸门：多 -c 的正常配置行不被误伤');
     }
 
     console.log('== 回归：配置变更下发——dry-run 预判与回滚求逆（新功能） ==');
@@ -6946,7 +6959,7 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
         const rSpoof = await snmpGet('127.0.0.1', 'public', [OID_SYSDESCR], 700, aport);
         ok(rSpoof.ok === false, 'SNMP 来源校验：rid/community 合法但来源非目标 IP 的抢答包被拒收');
       } else {
-        ok(true, 'SNMP 来源校验：平台不支持绑定 127.0.0.2，负向用例跳过');
+        skipCase('SNMP 来源校验：rid/community 合法但来源非目标 IP 的抢答包被拒收', '平台不支持绑定 127.0.0.2');
       }
       agent.close();
       if (spoofSock) spoofSock.close();
@@ -7822,7 +7835,7 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       await cmd('PASS pw');
       ok((await cmd('TYPE i')).startsWith('200'), 'FTP TYPE：小写参数被接受（RFC 959 大小写不敏感）');
       if (process.platform === 'win32') {
-        ok(true, 'FTP PWD 引号转义（跳过：Windows 文件名禁止双引号，该路径仅 Linux 可达）');
+        skipCase('FTP PWD 引号转义（RFC 959）', 'Windows 文件名禁止双引号，该路径仅 Linux 可达');
       } else {
         ok((await cmd('MKD a"b')).startsWith('257'), 'FTP MKD：含引号目录创建成功');
         await cmd('CWD a"b');
@@ -9197,10 +9210,10 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       const arc2 = new EA.EventArchive(path.join(dir, 'none.json'));
       ok(arc2.saveNow() === false, '落盘：无变更不写盘');
       ok(!fs.existsSync(path.join(dir, 'none.json')), '落盘：未产生文件');
-      const arc3 = new EA.EventArchive('', { debounceMs: 5 });
-      arc3.touch();
-      arc3.dispose();
-      ok(true, '容错：空路径不落盘不抛异常');
+      let arc3Err = null;
+      const arc3 = new EA.EventArchive('');
+      try { const r3 = arc3.saveNow(); arc3.dispose(); if (r3 !== false) arc3Err = new Error('空路径不应返回已落盘'); } catch (e) { arc3Err = e; }
+      ok(arc3Err === null, '容错：空路径不落盘不抛异常');
       // 防抖定时器确实会触发落盘（touch 后等待 debounceMs+缓冲）
       const arc4 = new EA.EventArchive(file, { debounceMs: 10 });
       arc4.bind([{ ts: 9000, type: 'trap', detail: 'x' }]);
@@ -9645,6 +9658,8 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       eq(c1.cooldownSec, 3600, '外发：冷却上限钳制 3600');
       eq(c1.timeoutSec, 1, '外发：超时下限钳制 1 秒');
       eq(WHN.normalizeWebhookCfg({ enabled: true, url: 'ftp://x', format: 'bogus', minLevel: 'zzz' }).enabled, false, '外发：非 http(s) 地址不启用');
+      eq(WHN.normalizeWebhookCfg({ enabled: true, url: 'http://evil.example/hook' }).enabled, false, '外发：公网 http 明文地址不启用（签名/正文会明文外发）');
+      eq(WHN.normalizeWebhookCfg({ enabled: true, url: 'http://127.0.0.1:8080/hook' }).enabled, true, '外发：回环 http 地址放行（本地联调）');
       eq(WHN.normalizeWebhookCfg({ enabled: true, url: 'https://a', format: 'bogus' }).format, 'generic', '外发：未知格式回退通用');
       eq(WHN.normalizeWebhookCfg({ enabled: 1, url: 'https://a', secret: { bad: 1 } }).secret, '', '外发：非字符串密钥清空');
       // 消息构造：四种格式 payload 结构 + 钉钉/飞书加签字段
@@ -9703,14 +9718,15 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       eq(sender.shouldSend(sender.cfg(), 'emergency'), true, '调度：紧急 ≥ 最低等级（严重）外发');
       eq(sender.shouldSend(sender.cfg(), 'warning'), false, '调度：警告低于最低等级不外发');
       sender.notify('网络拓扑管理软件 · 设备离线', 'SW1 探测失败', 'critical'); // 触发发送（冷却窗口开启）
-      sender.notify('网络拓扑管理软件 · 接口错包告警', 'GE0/0/1 错包', 'emergency'); // 冷却期内 → 丢弃
+      sender.notify('网络拓扑管理软件 · 接口错包告警', 'GE0/0/1 错包', 'emergency'); // 冷却期内但等级更高 → 穿透
       await new Promise((r) => setTimeout(r, 300));
       const hookGot = () => got.filter(x => x.url === '/hook'); // /fail 是 5xx 探测用例，不计入外发
-      eq(hookGot().length, 2, '调度：冷却期内第二条不重复外发（首条 + 之前的 postJson 探测）');
+      eq(hookGot().length, 3, '调度：冷却期只压同等级/更低等级，紧急告警穿透外发（首条 + 探测 + 穿透）');
       eq(JSON.parse(hookGot()[1].body).title, '设备离线', '调度：外发正文剥离软件前缀');
+      eq(JSON.parse(hookGot()[2].body).level, 'emergency', '调度：穿透外发的是更高等级那条');
       sender.notify('x', 'y', 'info'); // 等级不足 → 不发
       await new Promise((r) => setTimeout(r, 150));
-      eq(hookGot().length, 2, '调度：低于最低等级的外发被过滤');
+      eq(hookGot().length, 3, '调度：低于最低等级的外发被过滤');
       const tr = await sender.test();
       eq(tr.ok, true, '测试：绕过冷却与等级直发成功');
       srv.close();
@@ -10035,6 +10051,8 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       ok(ev3.state === 'unknown' && ev3.unknown === 2, '结论：全无法判定 → unknown');
       const ev4 = L.evaluateSegments([{ index: 0, ok: null }, { index: 1, ok: false }]);
       ok(ev4.state === 'down', '结论：混合时以明确失败为准（不可判定段不掩盖真故障）');
+      const ev5 = L.evaluateSegments([{ index: 0, ok: true }, { index: 1, ok: null }, { index: 2, ok: null }]);
+      ok(ev5.state === 'unknown' && ev5.up === 1 && ev5.unknown === 2, '结论：部分通+部分不可判定 → unknown（不得假绿灯判 up）');
 
       // 基线：首个能判定的结论直接作为初始状态且不报警（防「本机天生不通」刷屏）
       const b1 = L.applyProbe(null, [{ index: 0, ok: false }], { failThreshold: 2, okThreshold: 1, ts: 1000 });

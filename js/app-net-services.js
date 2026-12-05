@@ -223,6 +223,7 @@ function openNetServices() {
   /* ---------- 服务状态与配置回填 ---------- */
   let st = null;   // netsvc status
   let ips = [];
+  let secretSet = {}; // 主进程回的「机密是否已设置」（已存口令不回显，留空=保持原值）
   const dotFor = (el, s) => {
     el.className = 'nsv-dot ' + (s.error ? 'err' : (s.running ? 'ok' : ''));
     el.title = s.error || '';
@@ -297,7 +298,12 @@ function openNetServices() {
     ov.querySelector('#nsvFtpOn').checked = !!cfg.ftp.enabled;
     ov.querySelector('#nsvFtpPort').value = cfg.ftp.port;
     ov.querySelector('#nsvFtpUser').value = cfg.ftp.username;
-    ov.querySelector('#nsvFtpPass').value = cfg.ftp.password;
+    // 已存口令不回显（主进程只回「是否已设置」）：留空保存 = 保持原值
+    const ss = (cfg && cfg._secretSet) || {};
+    secretSet = ss;
+    const fpEl = ov.querySelector('#nsvFtpPass');
+    fpEl.value = cfg.ftp.password || '';
+    fpEl.placeholder = ss.ftpPassword ? '已设置（留空保持不变）' : '设备侧 copy 口令';
     ov.querySelector('#nsvFtpPasv').value = cfg.ftp.pasvMax ? (cfg.ftp.pasvMin + '-' + cfg.ftp.pasvMax) : '';
     ov.querySelector('#nsvFtpOverwrite').checked = cfg.ftp.overwrite !== false;
     ov.querySelector('#nsvSysOn').checked = !!cfg.syslog.enabled;
@@ -314,9 +320,13 @@ function openNetServices() {
     const tv3 = (cfg.trap && cfg.trap.v3) || {};
     ov.querySelector('#nsvTrapV3User').value = tv3.user || '';
     ov.querySelector('#nsvTrapV3AP').value = U.V3_AUTH_PROTOS.indexOf(tv3.authProto) >= 0 ? tv3.authProto : 'sha';
-    ov.querySelector('#nsvTrapV3AK').value = tv3.authPass || '';
+    const akEl = ov.querySelector('#nsvTrapV3AK');
+    akEl.value = tv3.authPass || '';
+    akEl.placeholder = ss.v3AuthPass ? '已设置（留空保持不变）' : '认证口令';
     ov.querySelector('#nsvTrapV3PP').value = tv3.privProto === 'des' ? 'des' : 'aes';
-    ov.querySelector('#nsvTrapV3PK').value = tv3.privPass || '';
+    const pkEl = ov.querySelector('#nsvTrapV3PK');
+    pkEl.value = tv3.privPass || '';
+    pkEl.placeholder = ss.v3PrivPass ? '已设置（留空保持不变）' : '加密口令';
     const nf = cfg.netflow || {};
     ov.querySelector('#nsvNfOn').checked = !!nf.enabled;
     ov.querySelector('#nsvNfPort').value = nf.port || 9995;
@@ -441,15 +451,16 @@ function openNetServices() {
     btn.disabled = true;
     try {
       const form = readForm();
-      // 默认口令防线：FTP 面向全网段监听，开启服务仍用默认口令 nettopo（或空）时自动生成随机口令并回填表单
-      if (form.ftp.enabled && (!form.ftp.password || form.ftp.password === 'nettopo')) {
+      // 默认口令防线：FTP 面向全网段监听，开启服务仍用默认口令 nettopo（或空）时自动生成随机口令并回填表单。
+      // 已存口令（面板留空）不能当默认口令处理，否则每次保存都会换一个随机口令，设备侧 copy 随即失效
+      if (form.ftp.enabled && !secretSet.ftpPassword && (!form.ftp.password || form.ftp.password === 'nettopo')) {
         form.ftp.password = randomFtpPassword();
         ov.querySelector('#nsvFtpPass').value = form.ftp.password;
         toast('FTP 已自动生成随机口令，请在设备侧 copy 命令中使用新口令');
       }
       // SNMP v3 用户名必须与认证口令成对：只填用户名会被解析层静默降级为 noAuth，
       // 同网段任意主机即可伪造（含空用户名的）明文 Trap 进系统通知与事件时间线（主进程也会校验）
-      if (form.trap.v3.user && !form.trap.v3.authPass) {
+      if (form.trap.v3.user && !form.trap.v3.authPass && !secretSet.v3AuthPass) {
         toast('SNMP v3 已填用户名但未填认证口令：请补全认证口令，或清空用户名');
         btn.disabled = false;   // 提前返回必须自己复位按钮，否则「保存并应用」会永久置灰
         return;
@@ -459,9 +470,10 @@ function openNetServices() {
         st = r.status;
         renderStatus();
         // 服务端兜底可能把默认/空口令替换为随机口令（旧版本带弱口令运行、或前端未拦住的路径）：
-        // 回填表单并提示，避免面板显示与实际生效口令不一致
-        if (r.ftpPasswordChanged && r.cfg && r.cfg.ftp) {
-          ov.querySelector('#nsvFtpPass').value = r.cfg.ftp.password || '';
+        // 回填表单并提示，避免面板显示与实际生效口令不一致。已存口令不回显，只有新生成的随机口令
+        // 经 _generatedFtpPassword 一次性下发（设备侧 copy 命令必须用到）
+        if (r.ftpPasswordChanged && r.cfg && r.cfg._generatedFtpPassword) {
+          ov.querySelector('#nsvFtpPass').value = r.cfg._generatedFtpPassword;
           toast('FTP 默认口令已由服务端替换为随机口令，请更新设备侧的 copy 命令');
         }
         const parts = [];

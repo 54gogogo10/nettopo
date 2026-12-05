@@ -13,6 +13,8 @@ const { toast, confirmBox, openModal, refreshPanel, pushAlertTopology,
         allSheetNodes, bindCredPicker, credOptionsHtml, credPickerHtml, trustedFpOf,
         rememberTrustedFp, monitorCredOf, loadCreds, currentComplianceRules,
         openAiAnalysis, getCredCache } = TopoApp.late;
+// 跨模块共享的常量/集合：由 app-alerting.js 导出（该文件先于本文件加载），避免裸引用其它 IIFE 的私有符号
+const { linkViewRefreshers, LINK_MODE_CN } = TopoApp.features.alerting;
 
 /* ================= 告警自动取证（渲染层执行只读命令，主进程落盘） =================
  * 主进程在告警事件入账后发 monitor:evidence-request；这里按设备监控凭据执行只读命令集（U.EVIDENCE_PRESETS），
@@ -435,6 +437,15 @@ async function applyMonitor(id, cfg, enabled) {
       for (const r of hosts) perHost[r.host] = { state: 'connecting', text: '启动监控…', since: Date.now() };
       state.monitorStatus[id] = { state: 'connecting', text: aggregateMonitorText(perHost), perHost };
       refreshPanel();
+      // 先停掉本次配置里已删除/改名的旧任务：主进程按 key（deviceId@host）只拆同名任务，
+      // 不收敛的话旧地址会继续采集、写日志、弹通知，而渲染层状态已不包含它
+      try {
+        const want = new Set(hosts.map(r => monitorKey(id, r.host)));
+        const st0 = await bridge.status();
+        for (const it of ((st0 && st0.items) || [])) {
+          if (it.deviceId === id && !want.has(it.key)) { try { await bridge.stop(it.key); } catch (e) { /* ignore */ } }
+        }
+      } catch (e) { /* 状态查询失败不阻塞启动 */ }
       let allOk = true;
       for (const r of hosts) {
         // 复用 Web Shell 已信任的指纹（若此前通过 Web Shell 信任过该主机，则直接严格校验）
@@ -556,9 +567,14 @@ async function reconcileMonitors() {
       const expectFp = trustedFpOf(row.host, row.port);
       // 跳板同样带已信任指纹严格比对（无人值守路径无指纹弹窗，见上方 jumpPart 注释）
       const jumpRow = row.jump ? Object.assign({}, row.jump, { expectFp: trustedFpOf(row.jump.host, row.jump.port) }) : null;
+      // 与 applyMonitor 同口径：凭据库档案只交 credId（账号/口令由主进程补齐），否则交明文快照。
+      // 此前这里漏了 credId，启动/恢复工程后由统一凭据库驱动的监控会全部认证失败。
+      const credPart = row.credId
+        ? { credId: row.credId, jump: jumpRow }
+        : { protocol: row.protocol, port: row.port, username: row.username, password: row.password, privateKey: row.privateKey || '', keyPassphrase: row.keyPass || '', jump: jumpRow };
       const res = await bridge.start(Object.assign(
         { key: hk, deviceId: node.id, name: node.name, expectFp, host: row.host },
-        { protocol: row.protocol, port: row.port, username: row.username, password: row.password, privateKey: row.privateKey || '', keyPassphrase: row.keyPass || '', jump: jumpRow },
+        credPart,
         { commands: row.readOnly ? [] : (Array.isArray(row.commands) ? row.commands : []), readOnly: !!row.readOnly, onConnect: row.onConnect || [], intervalSec: cfg.intervalSec, cmdDelayMs: cfg.cmdDelayMs },
         { probe: { enabled: row.probeEnabled, type: row.probeType, intervalSec: row.probeIntervalSec, port: row.probePort || 0 } },
         { alerts: row.alerts },
@@ -2073,6 +2089,8 @@ function openMonitorCenter() {
 
 // 已抽出到 js/app-monitor-views.js（阶段 2）：监控日志 / 配置备份中心 / 跨设备对比 / 配置检索
 
-TopoApp.features.monitorCore = { secureBridge, encryptSecretValue, decryptSecretValue, transformHostSecrets, saveMonitorCfg, loadMonitorCfg, monitorBridge, monitorKey, normCmds, snmpModeLabel, monitorRow, normalizeMonitorHosts, openSnmpV3SecretDialog, monitorHostsForPrefill, monitorBadgeHtml, applyMonitor, stopMonitorForNode, muteAlertsFor, reconcileMonitors, syncMonitorStatus, openBatchMonitor, openMonitorConfig, autoEvidenceEnabled, setAutoEvidence, autoCollectEvidence, openMonitorCenter };
+TopoApp.features.monitorCore = { secureBridge, encryptSecretValue, decryptSecretValue, transformHostSecrets, saveMonitorCfg, loadMonitorCfg, monitorBridge, monitorKey, normCmds, snmpModeLabel, monitorRow, normalizeMonitorHosts, openSnmpV3SecretDialog, monitorHostsForPrefill, monitorBadgeHtml, applyMonitor, stopMonitorForNode, muteAlertsFor, reconcileMonitors, syncMonitorStatus, openBatchMonitor, openMonitorConfig, autoEvidenceEnabled, setAutoEvidence, autoCollectEvidence, openMonitorCenter,
+  // 跨模块共享的常量/集合（app-project.js、app-wire.js、app.js 会解构使用，勿在本地重复声明）
+  SECRET_PREFIX, MON_SECRET_FIELDS, MON_SECRET_STRICT_DROP, MON_VENDOR_SEEN };
 Object.assign(TopoApp.fns, TopoApp.features.monitorCore);
 })();

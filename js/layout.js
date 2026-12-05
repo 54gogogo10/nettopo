@@ -103,11 +103,11 @@ function simulate(nodes, links, opts) {
   // 斥力网格（大规模时把 O(n²) 精确对替换为「3×3 邻域精确对 + 2~3 格环质心聚合斥力」）：
   // 只保留邻域精确对会让远团失去互斥而整体塌缩（实测千节点最小间距压到 9px），
   // 邻域外用格质心近似远距斥力——防塌缩且仍 ~O(n×格数)。
-  // 格键用整数编码（(gx+2048)*4096+(gy+2048)）：每步数万次外环查询，字符串拼接键是隐藏大头
+  // 格键用「gx,gy」字符串：旧版整数编码 (gx+2048)*4096+(gy+2048) 在坐标超出 ±450560px
+  // 后键冲突且解码错位（工程可含 ±1e6 坐标），近邻/质心查询落到错误格子
   const GRID = 220;
-  const KEY_OX = 2048, KEY_SPAN = 4096;
-  const cellKey = (x, y) => (Math.floor(x / GRID) + KEY_OX) * KEY_SPAN + (Math.floor(y / GRID) + KEY_OX);
-  const gk = (gx, gy) => (gx + KEY_OX) * KEY_SPAN + (gy + KEY_OX);
+  const cellKey = (x, y) => Math.floor(x / GRID) + ',' + Math.floor(y / GRID);
+  const gk = (gx, gy) => gx + ',' + gy;
   const gridded = N > 220;
   const buildGrid = () => {
     const g = new Map();
@@ -160,8 +160,10 @@ function simulate(nodes, links, opts) {
         cellMass.set(k, { x: sx / arr.length, y: sy / arr.length, cnt: arr.length });
       }
       for (const [k, arr] of grid) {
-        const gx = Math.floor(k / KEY_SPAN) - KEY_OX;
-        const gy = (k % KEY_SPAN) - KEY_OX;
+        // 格键是「gx,gy」字符串（见 cellKey/gk），拆回整数坐标
+        const ci = k.indexOf(',');
+        const gx = Number(k.slice(0, ci));
+        const gy = Number(k.slice(ci + 1));
         for (let a = 0; a < arr.length; a++) {
           const i = arr[a];
           // 邻域 3×3：精确对（前向半空间去重，避免同对重复计力）
@@ -281,7 +283,11 @@ function runLayout(nodes, links, onFrame, opts) {
 function separateRects(pos, nodes, passes) {
   const N = nodes.length;
   const MAX_PASS = passes || 3;
-  const CELL = 220;
+  // 格宽必须 ≥ 最大节点尺寸：固定 220 时宽于 220 的节点（默认宽上限 320）中心相距 >220 的重叠对
+  // 会落在相邻 2 格外而漏检，大图下「最终零重叠」的承诺不成立
+  let cellMax = 220;
+  for (const n of nodes) cellMax = Math.max(cellMax, Number(n.w) || 0, Number(n.h) || 0);
+  const CELL = Math.min(2000, Math.ceil(cellMax));
   const push = (i, j) => {
     const a = nodes[i], b = nodes[j];
     const dx = pos[j].x - pos[i].x;
@@ -309,9 +315,8 @@ function separateRects(pos, nodes, passes) {
     return;
   }
   // 网格版：趟内用静态格快照（单趟推开位移远小于格宽，跨格漂移下趟自然校正）
-  // 格键用整数编码（与 simulate 的斥力网格同口径）：字符串拼接键在千节点下是隐藏大头
-  const GK_OX = 4096, GK_SPAN = 8192;
-  const gkey = (gx, gy) => (gx + GK_OX) * GK_SPAN + (gy + GK_OX);
+  // 格键用「gx,gy」字符串（与 simulate 的斥力网格同口径，超远坐标不冲突）
+  const gkey = (gx, gy) => gx + ',' + gy;
   for (let pass = 0; pass < MAX_PASS; pass++) {
     const grid = new Map();
     for (let i = 0; i < N; i++) {
@@ -321,7 +326,8 @@ function separateRects(pos, nodes, passes) {
     }
     let any = false;
     for (const [k, arr] of grid) {
-      const gx = Math.floor(k / GK_SPAN) - GK_OX, gy = k % GK_SPAN - GK_OX;
+      const parts = k.split(',');
+      const gx = Number(parts[0]), gy = Number(parts[1]);
       for (let a = 0; a < arr.length; a++) {
         const i = arr[a];
         for (let b = a + 1; b < arr.length; b++) if (push(i, arr[b])) any = true;

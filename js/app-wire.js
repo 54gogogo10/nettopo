@@ -4,7 +4,7 @@
  * ============================================================ */
 (function () {
 'use strict';
-const { U, $, $$, T, state, lsGet, lsSet } = TopoApp.core;
+const { U, M, $, $$, T, state, lsGet, lsSet } = TopoApp.core;
 const {
   abortNudgeMerge, addLinkBetween, addLinkTasksForAllLinks, addNodeAt, addRegionAt, addSheet,
   addTemplateDevice, addTextAt, aggregateMonitorState, aggregateMonitorText, aiBridge, alertAudioCtx,
@@ -59,6 +59,9 @@ const {
   trustedFpOf, undo, updateLegend, updateStats, updateUndoBtns, viewCenter,
   worstLinkState,
 } = TopoApp.late;
+// 跨模块共享的常量/集合：分别由 app-alerting.js / app-monitor-core.js 导出（二者先于本文件加载）
+const { LINK_OVERLAY_KEY, linkViewRefreshers } = TopoApp.features.alerting;
+const { MON_VENDOR_SEEN } = TopoApp.features.monitorCore;
 
 function wire() {
   const renderer = TopoApp.core.renderer;

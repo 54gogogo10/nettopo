@@ -13,7 +13,12 @@ const { toast, confirmBox, autoEvidenceEnabled, setAutoEvidence, focusNodeIds, m
  * 把监控在线探测的采样按区间汇总成可交付的可用率报表：可用率 / 中断次数 / 累计中断 / MTTR /
  * 最长单次中断。10 分钟明细桶保留 7 天（中断明细靠它切分），按天汇总保留 400 天（长期可用率口径），
  * 区间超出明细覆盖时如实降级并在界面上标注——验收材料里最忌讳看起来精确的假数字。 */
-function slaFmtPct(v) { return (v == null || !isFinite(v)) ? '—' : ((v >= 99.995 ? '100' : v.toFixed(v >= 99 ? 2 : 1)) + '%'); }
+function slaFmtPct(v, down) {
+  if (v == null || !isFinite(v)) return '—';
+  // 有中断样本时不显示 100%：99.996% 四舍五入成 100% 会让验收材料看不出曾中断（向下取整到 2 位）
+  if (v >= 99.995) return down > 0 ? (Math.floor(v * 100) / 100).toFixed(2) + '%' : '100%';
+  return v.toFixed(v >= 99 ? 2 : 1) + '%';
+}
 function slaFmtDur(ms) {
   if (ms == null || !isFinite(ms)) return '—';
   const s = Math.round(ms / 1000);
@@ -50,7 +55,7 @@ function buildSlaHtml(rep, meta) {
   const esc = U.escHtml;
   const body = rep.rows.map(r => `<tr${r.meetsSla === false ? ' class="bad"' : ''}>
     <td>${esc(r.name)}</td><td>${esc(r.host)}</td>
-    <td class="num"><b>${slaFmtPct(r.uptimePct)}</b></td>
+    <td class="num"><b>${slaFmtPct(r.uptimePct, r.down)}</b></td>
     <td class="num">${r.up}</td><td class="num">${r.down}</td>
     <td class="num">${r.outages == null ? '（无明细）' : (r.outagePartial ? r.outages + ' *' : r.outages)}</td>
     <td class="num">${r.downtimeMs == null ? '（无明细）' : slaFmtDur(r.downtimeMs)}</td>
@@ -73,7 +78,7 @@ function buildSlaHtml(rep, meta) {
 <div class="meta">统计区间：${esc(meta.rangeText)}（${esc(meta.fromText)} ~ ${esc(meta.toText)}）　目标线：${meta.minUptime}%　生成时间：${esc(meta.genText)}　工具：${esc(meta.appVersion)}</div>
 <table><thead><tr><th>设备</th><th>管理地址</th><th>可用率</th><th>在线采样</th><th>离线采样</th><th>中断次数</th><th>累计中断</th><th>平均恢复</th><th>最长中断</th><th>采样覆盖</th></tr></thead>
 <tbody>${body || '<tr><td colspan="10">区间内没有采样数据</td></tr>'}</tbody>
-<tfoot><tr><td>合计</td><td>${rep.summary.devices} 台（有采样 ${rep.summary.sampled} 台）</td><td class="num">${slaFmtPct(rep.summary.uptimePct)}</td><td class="num">${rep.summary.up}</td><td class="num">${rep.summary.down}</td><td class="num">${rep.summary.outages}</td><td class="num">${slaFmtDur(rep.summary.downtimeMs)}</td><td colspan="3"></td></tr></tfoot></table>
+<tfoot><tr><td>合计</td><td>${rep.summary.devices} 台（有采样 ${rep.summary.sampled} 台）</td><td class="num">${slaFmtPct(rep.summary.uptimePct, rep.summary.down)}</td><td class="num">${rep.summary.up}</td><td class="num">${rep.summary.down}</td><td class="num">${rep.summary.outages}</td><td class="num">${slaFmtDur(rep.summary.downtimeMs)}</td><td colspan="3"></td></tr></tfoot></table>
 <div class="note">口径说明：可用率 = 在线采样桶 ÷ 有效采样桶（按 10 分钟桶计数，非秒级探针统计）；中断时长 = 连续离线桶数 × 桶宽，最后一次中断按「至今」截断；同一桶内先失败后恢复只记该桶最后一次结果（桶内闪断不可见，这是探针采样粒度的固有限制）。${rep.summary.detailLimited ? '<br><b>注意：</b>本区间超出 10 分钟明细保留范围，可用率来自按天汇总。' : ''}${rep.summary.outageLimited ? '<br><b>注意：</b>标 * 的中断明细仅覆盖 10 分钟明细保留期内的部分（约近 ' + rep.detailKeepDays + ' 天），不等同于整段区间。' : ''}</div>
 </body></html>`;
 }
@@ -236,9 +241,12 @@ function openWorkbench() {
     return Math.round((ts - t0) / 86400000);
   };
 
+  let wbSeq = 0; // 竞态防护：定时刷新与手动刷新/确认后重载并发时，只采纳最新一次结果
   const collect = async () => {
+    const my = ++wbSeq;
     let ov2 = null;
     try { ov2 = await window.topoMonitor.overview(); } catch (e) { ov2 = null; }
+    if (my !== wbSeq) return; // 已有更新的采集：丢弃本次过期快照
     if (!ov2 || !ov2.ok) { bodyEl.innerHTML = '<div class="bk-empty">加载失败：' + U.escHtml((ov2 && ov2.error) || '主进程无响应') + '</div>'; return; }
     const jobs = Array.isArray(ov2.jobs) ? ov2.jobs : [];
     const links = Array.isArray(ov2.links) ? ov2.links : [];
@@ -626,7 +634,8 @@ async function openPortLedger() {
     devEl.innerHTML = '<option value="">全部设备</option>' + [...new Set(rows.map(r => r.device))].sort().map(d => '<option value="' + U.escHtml(d) + '">' + U.escHtml(d) + '</option>').join('');
     const up = rows.filter(r => r.oper === 'up').length;
     const down = rows.filter(r => r.oper === 'down').length;
-    const idle = rows.filter(r => r.oper === 'down' || (!r.peer && !r.ip && !r.desc)).length;
+    // 「闲置」与「离线」互斥：旧口径把全部 down 端口也算闲置，三项计数之和会超过端口总数
+    const idle = rows.filter(r => r.oper !== 'down' && !r.peer && !r.ip && !r.desc).length;
     infoEl.textContent = '设备 ' + nodes.length + ' 台（' + (nodes.length - skippedCfg) + ' 台有配置）+ 端口 ' + rows.length + ' 个；在线 ' + up + ' / 离线 ' + down + ' / 闲置 ' + idle + '；VLAN 问题 ' + issues.length + ' 条。'
       + (nodes.length >= 30 ? '（最多采集 30 台，其余请用设备过滤后重开）' : '') + (skippedCfg ? ' ' + skippedCfg + ' 台无配置备份，仅显示 SNMP/拓扑来源。' : '');
     csvBtn.disabled = !rows.length;
@@ -758,8 +767,15 @@ function openEvidenceCenter() {
     bodyEl.querySelectorAll('.ev-row').forEach(tr => { tr.onclick = () => view(lastItems[Number(tr.dataset.i)]); });
   };
 
-  const view = (it) => {
+  const view = async (it) => {
     if (!it) return;
+    // 列表只回摘要（不含命令原文）：打开详情时按需读取全文，避免一次把上百 MB 搬运到渲染层
+    try {
+      if (!Array.isArray(it.commands) || !it.commands.length || it.commands[0].text === undefined) {
+        const fr = await window.topoEvidence.read(it.id);
+        if (fr && fr.ok && fr.item) it = fr.item;
+      }
+    } catch (e) { /* 读取失败退回摘要（正文为空） */ }
     const v = document.createElement('div');
     v.className = 'overlay';
     v.innerHTML = '<div class="modal" role="dialog" style="width:980px;height:86vh;display:flex;flex-direction:column">' +
@@ -792,7 +808,7 @@ function openEvidenceCenter() {
     bodyEl.innerHTML = '<div class="bk-empty">正在汇总事件与取证…</div>';
     let ovw = null, ls = null;
     try { ovw = await window.topoMonitor.overview(); } catch (e) { ovw = null; }
-    try { ls = await window.topoEvidence.list({ from, to: 0, limit: 200 }); } catch (e) { ls = null; }
+    try { ls = await window.topoEvidence.list({ from, to: 0, limit: 200, text: true }); } catch (e) { ls = null; } // 复盘报告需要命令原文
     const events = (ovw && ovw.ok && Array.isArray(ovw.events) ? ovw.events : []).filter(e => e && e.ts >= from && e.ts <= to).slice().reverse();
     const jobs = (ovw && ovw.ok && Array.isArray(ovw.jobs)) ? ovw.jobs : [];
     const links = (ovw && ovw.ok && Array.isArray(ovw.links)) ? ovw.links : [];
@@ -996,13 +1012,16 @@ function openCapacityReport() {
       + 'P95 覆盖率低于 100% 的行（更早日期只有日 P95）按日 P95 加权估算，标 ≈。';
   };
 
+  let capSeq = 0; // 竞态防护：切换区间/连点统计时，只采纳最后一次查询的结果
   const load = async () => {
+    const my = ++capSeq;
     const rg = rangeOf();
     tableWrap.innerHTML = '<div class="bk-empty">统计中…</div>';
     detailEl.classList.add('hidden');
     csvBtn.disabled = true;
     let rep = null;
     try { rep = await window.topoCapacity.report({ from: rg.from, to: rg.to }); } catch (e) { rep = null; }
+    if (my !== capSeq) return; // 过期响应：界面上已是新区间
     if (!rep || !rep.ok) { tableWrap.innerHTML = '<div class="bk-empty">统计失败：' + U.escHtml((rep && rep.error) || '未知错误') + '</div>'; return; }
     last = rep;
     render();
@@ -1089,7 +1108,9 @@ async function openSlaReport() {
     }
   };
   const dayStart = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : NaN; };
+  let slaSeq = 0; // 竞态防护：切换区间/连点统计时，只采纳最后一次查询的结果
   const load = async () => {
+    const my = ++slaSeq;
     const p = { range: rangeEl.value, minUptime: Number(minEl.value) || 99.9 };
     if (rangeEl.value === 'custom') {
       const f = dayStart(ov.querySelector('#slaFrom').value), t = dayStart(ov.querySelector('#slaTo').value);
@@ -1100,6 +1121,7 @@ async function openSlaReport() {
     bodyEl.innerHTML = '<div class="bk-empty">统计中…</div>';
     let rep = null;
     try { rep = await window.topoMonitor.sla(p); } catch (e) { rep = null; }
+    if (my !== slaSeq) return; // 过期响应：界面上已是新区间
     if (!rep || !rep.ok) { bodyEl.innerHTML = '<div class="ipam-conflict">统计失败：' + U.escHtml((rep && rep.error) || '未知错误') + '</div>'; return; }
     last = rep;
     if (!rep.rows.length || !rep.summary.total) {
@@ -1110,7 +1132,7 @@ async function openSlaReport() {
     const fdate = (ts) => { const d = new Date(ts); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
     const rows = rep.rows.map(r => `<tr${r.meetsSla === false ? ' style="background:rgba(220,38,38,.08)"' : ''}>
       <td>${U.escHtml(r.name)}</td><td>${U.escHtml(r.host || '—')}</td>
-      <td><b${r.meetsSla === false ? ' style="color:var(--danger)"' : ''}>${slaFmtPct(r.uptimePct)}</b></td>
+      <td><b${r.meetsSla === false ? ' style="color:var(--danger)"' : ''}>${slaFmtPct(r.uptimePct, r.down)}</b></td>
       <td style="text-align:right">${r.up}</td><td style="text-align:right">${r.down}</td>
       <td style="text-align:right">${r.outages == null ? '<span style="opacity:.6">无明细</span>' : (r.outagePartial ? r.outages + ' <span style="opacity:.6" title="中断明细仅覆盖 10 分钟明细保留期内的部分">*</span>' : r.outages)}</td>
       <td style="text-align:right">${r.downtimeMs == null ? '<span style="opacity:.6">无明细</span>' : slaFmtDur(r.downtimeMs)}</td>
@@ -1118,7 +1140,7 @@ async function openSlaReport() {
       <td style="text-align:right">${r.longestMs == null ? '—' : slaFmtDur(r.longestMs)}</td>
       <td style="text-align:right">${(r.coveragePct || 0).toFixed(1)}%</td></tr>`).join('');
     bodyEl.innerHTML = `<table class="nb-table"><tr><th>设备</th><th>管理地址</th><th>可用率</th><th>在线采样</th><th>离线采样</th><th>中断次数</th><th>累计中断</th><th>平均恢复</th><th>最长中断</th><th>采样覆盖</th></tr>${rows}
-      <tr style="font-weight:600"><td>合计</td><td>${rep.summary.devices} 台（有采样 ${rep.summary.sampled} 台）</td><td>${slaFmtPct(rep.summary.uptimePct)}</td>
+      <tr style="font-weight:600"><td>合计</td><td>${rep.summary.devices} 台（有采样 ${rep.summary.sampled} 台）</td><td>${slaFmtPct(rep.summary.uptimePct, rep.summary.down)}</td>
       <td style="text-align:right">${rep.summary.up}</td><td style="text-align:right">${rep.summary.down}</td><td style="text-align:right">${rep.summary.outages}</td>
       <td style="text-align:right">${slaFmtDur(rep.summary.downtimeMs)}</td><td colspan="3"></td></tr></table>
       <div class="m-sub" style="margin-top:8px">区间 ${U.escHtml(fdate(rep.range.from))} ~ ${U.escHtml(fdate(rep.range.to))}；低于目标线 ${rep.summary.minUptime}% 的共 <b>${rep.summary.below}</b> 台。

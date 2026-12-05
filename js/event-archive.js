@@ -104,7 +104,11 @@ class EventArchive {
     const list = this.events.map(normalizeEvent).filter(Boolean).slice(-this.maxEvents);
     const tmp = this.file + '.tmp-' + process.pid;
     try {
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, events: list }), 'utf8');
+      const fd = fs.openSync(tmp, 'w');
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ v: 1, events: list }), 'utf8');
+        try { fs.fsyncSync(fd); } catch (e2) { /* 不支持时忽略 */ }
+      } finally { try { fs.closeSync(fd); } catch (e2) { /* ignore */ } }
       fs.renameSync(tmp, this.file);
       this._dirty = false;
       this._retryFails = 0;

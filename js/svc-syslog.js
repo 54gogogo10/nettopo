@@ -217,11 +217,12 @@ class SyslogServer extends EventEmitter {
     this.maxTotalBytes = Math.max(1024 * 1024, Math.floor(Number(opts.maxTotalBytes) || 1024 * 1024 * 1024));
     this._diskBytes = 0;  // 全库占用字节（启动扫描 + 写入增量维护，超限清理后重扫校准）
     this._quotaAt = 0;    // 上次超限触发「清理+重扫」的时间（节流，防高频消息拖垮事件循环）
-    this.stats = { rxMsgs: 0, dropped: 0, hosts: 0, alerts: 0, diskDropped: 0, dirsRecycled: 0, hostsOverCap: 0 };
+    this.stats = { rxMsgs: 0, dropped: 0, droppedByIp: 0, hosts: 0, alerts: 0, diskDropped: 0, dirsRecycled: 0, hostsOverCap: 0 };
     this.alertRules = normalizeAlertRules(null);
     this.alertLast = new Map();  // 告警冷却：'主机\x00规则键' -> 上次告警时间
     this._winStart = 0;
     this._winCount = 0;
+    this._rateByIp = new Map(); // 来源 IP -> { win, n }（每来源独立限速，防单源挤占全局配额）
     try { fs.mkdirSync(this.baseDir, { recursive: true }); } catch (e) { /* start 时再报 */ }
     this._cleanupOld();
     this._scanDiskBytes();
@@ -453,8 +454,17 @@ class SyslogServer extends EventEmitter {
   /** 限速 + 解析 + 落盘 + 环形缓冲 */
   _ingest(text, peer) {
     const now = Date.now();
+    // 按来源限速：全局窗口下，单台洪泛主机先占满整秒配额后，同网段真实设备的告警会被静默丢弃。
+    // 每来源各自 maxPerSec，另设全局兜底上限（多源合计仍受控）。
+    const src = String(peer || '').replace(/^::ffff:/, '') || '?';
+    let r = this._rateByIp.get(src);
+    if (!r || now - r.win >= 1000) { r = { win: now, n: 0 }; this._rateByIp.set(src, r); }
+    if (++r.n > this.maxPerSec) { this.stats.dropped++; this.stats.droppedByIp++; return; }
+    if (this._rateByIp.size > 2048) { // 伪造源撑表：按插入序淘汰最旧一半
+      for (const k of [...this._rateByIp.keys()].slice(0, 1024)) this._rateByIp.delete(k);
+    }
     if (now - this._winStart >= 1000) { this._winStart = now; this._winCount = 0; }
-    if (++this._winCount > this.maxPerSec) { this.stats.dropped++; return; }
+    if (++this._winCount > this.maxPerSec * 10) { this.stats.dropped++; return; }
     const ent = parseSyslogMsg(text, peer);
     ent.ts = ent.ts == null ? now : ent.ts;
     ent.seq = ++this.seq;
@@ -501,13 +511,18 @@ class SyslogServer extends EventEmitter {
         } catch (e) { /* ignore */ }
       }
       const known = this.hostDirs.has(hostDir);
+      // 新建目录限速对「名额未满」和「名额已满」两条路径都生效：满员分支此前完全绕过限速，
+      // 攻击者先用洪流打满 1024 个名额后，每条新 HOST 消息都会走 _reclaimHostDir 全表扫描
+      //（readdir+lstat），单源即可把主进程事件循环打满（UI/IPC/采集全部停摆）
+      if (!known) {
+        const nowMs = Date.now();
+        if (nowMs - this._newDirWinStart >= 60000) { this._newDirWinStart = nowMs; this._newDirWinCount = 0; }
+        if (++this._newDirWinCount > MAX_NEW_DIRS_PER_MIN) { this.stats.diskDropped++; return; }
+      }
       if (known || this.hostDirs.size < MAX_HOST_DIRS) {
         if (known) {
           this.hostDirs.delete(hostDir); this.hostDirs.add(hostDir); // 命中即移到队尾（LRU）
         } else {
-          const nowMs = Date.now();
-          if (nowMs - this._newDirWinStart >= 60000) { this._newDirWinStart = nowMs; this._newDirWinCount = 0; }
-          if (++this._newDirWinCount > MAX_NEW_DIRS_PER_MIN) { this.stats.diskDropped++; return; }
           this.hostDirs.add(hostDir);
         }
       } else {
@@ -554,7 +569,11 @@ class SyslogServer extends EventEmitter {
     if (!this.hostDirs) return null;
     const nowMs = Date.now();
     const cutoff = nowMs - this.keepDays * 86400000;
+    // 每次最多检查 64 个候选：满员洪流下不能让单条消息同步扫描上千个目录（O(n) 磁盘 I/O 可被
+    // 单源打满事件循环）；Set 按插入序（LRU 命中移到队尾）迭代，最久未写的来源优先被检查
+    let scanned = 0;
     for (const h of this.hostDirs) {
+      if (scanned++ >= 64) break;
       let active = false;
       for (const k of this.streams.keys()) { if (k.slice(0, k.indexOf('\x00')) === h) { active = true; break; } }
       if (active) continue;

@@ -119,7 +119,7 @@ function openDiagTools(prefillHost) {
     try {
       if (tool === 'ping') {
         const r = await window.topoDiag.ping({ host, count: parseInt(ov.querySelector('#dgCount').value, 10) || 4 });
-        append(r.output || '（无输出）' + (r.error ? '：' + r.error : ''));
+        append((r.output || '（无输出）') + (r.error ? '：' + r.error : ''));
         if (r.stats) {
           const s = r.stats;
           append('—— 统计：发送 ' + s.sent + '，接收 ' + s.received + '，丢包 ' + s.lostPct + '%' + (s.avg != null ? '，平均 ' + s.avg + 'ms' : ''));

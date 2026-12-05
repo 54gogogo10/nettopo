@@ -244,7 +244,8 @@ class AlertDeps {
       if (set && set.size) {
         const keys = [...set];
         const online = keys.filter(x => this.isOnline(x));
-        const stillDown = keys.filter(x => !this.isOnline(x));
+        // 只对「仍在监控」的下游补发：已停监控的键不该出现在恢复播报里
+        const stillDown = keys.filter(x => this.isMonitored(x) && !this.isOnline(x));
         out.aggregate = {
           rootKey: k, rootName: this.nameOf(k),
           keys, names: keys.map(x => this.nameOf(x)), count: keys.length,
@@ -265,6 +266,25 @@ class AlertDeps {
       out.push({ rootKey, rootName: this.nameOf(rootKey), keys: [...set], names: [...set].map(k => this.nameOf(k)) });
     }
     return out;
+  }
+
+  /** 设备停止监控/被移除：清掉它的归并登记与探测状态。
+   *  否则根因恢复时仍会把已停设备列进「仍未恢复」并补发离线通知（凭空告警）。 */
+  forget(key) {
+    const k = String(key == null ? '' : key);
+    if (!k) return;
+    this._dropSuppressed(k);
+    this.states.delete(k);
+    this.failAt.delete(k);
+    // 它作为根因时，下游归并一并解除（下游若仍在监控，会按自身探测重新判定）
+    const set = this.byRoot.get(k);
+    if (set) { for (const x of [...set]) this._dropSuppressed(x); this.byRoot.delete(k); }
+  }
+  forgetAll() {
+    this.suppressed.clear();
+    this.byRoot.clear();
+    this.states.clear();
+    this.failAt.clear();
   }
 
   /** 规模统计（界面/测试排查「邻接表到底推没推上来」） */

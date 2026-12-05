@@ -28,7 +28,9 @@ U.uid = (prefix) => {
   return prefix + counters[prefix];
 };
 
-/* 从已有图中恢复 ID 计数器（页面刷新后避免新 ID 与恢复节点冲突） */
+/* 从已有图中恢复 ID 计数器（页面刷新后避免新 ID 与恢复节点冲突）。
+ * 只升不降：漏传某类列表时不能把已有计数清零，否则新 id 会与现存对象撞号
+ * （例如打开工程时漏传 regions → 新建区域拿到 r1 与已有区域重复，删除时一并删掉）。 */
 U.seedCounters = (nodes, links, texts, regions) => {
   const scan = (prefix, lists) => {
     let max = 0;
@@ -41,7 +43,7 @@ U.seedCounters = (nodes, links, texts, regions) => {
         }
       }
     }
-    counters[prefix] = max;
+    counters[prefix] = Math.max(counters[prefix] || 0, max);
   };
   scan('n', [nodes, links]);
   scan('l', [nodes, links]);
@@ -105,14 +107,17 @@ U.fmtSize = (n) => {
   if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
   return (n / 1024 / 1024 / 1024).toFixed(1) + ' GB';
 };
+const fmtDateValid = (d) => d instanceof Date && Number.isFinite(d.getTime());
 U.fmtDateTime = (d) => {
-  d = d || new Date();
+  if (d == null) d = new Date();
+  else if (!fmtDateValid(d)) return '—'; // Invalid Date 会输出 NaN-NaN-NaN…（并进入文件名/界面）
   const p2 = (n) => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())
     + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
 };
 U.fmtDate = (d) => {
-  d = d || new Date();
+  if (d == null) d = new Date();
+  else if (!fmtDateValid(d)) return '—';
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
 };
@@ -217,9 +222,10 @@ U.zipFiles = (files) => {
     const ch = new Uint8Array(46);
     const cdv = new DataView(ch.buffer);
     cdv.setUint32(0, 0x02014b50, true);
-    cdv.setUint16(4, 20, true);
-    cdv.setUint16(6, 0x0800, true);
-    cdv.setUint16(8, 0, true);
+    cdv.setUint16(4, 20, true);     // version made by
+    cdv.setUint16(6, 20, true);     // version needed（旧实现误写成 0x0800）
+    cdv.setUint16(8, 0x0800, true); // UTF-8 文件名标志位（中央目录缺它，部分解压工具按 OEM 代码页读成乱码）
+    cdv.setUint16(10, 0, true);     // STORE
     cdv.setUint32(16, crc, true);
     cdv.setUint32(20, dataBuf.length, true);
     cdv.setUint32(24, dataBuf.length, true);
@@ -1643,7 +1649,7 @@ U.buildRackSvg = (rack, opts) => {
     const n = it.node || {};
     const yTop = padT + (H - (it.u + it.span - 1)) * uH;
     const hgt = it.span * uH;
-    const color = (U.getType(n.type) || {}).color || '#8fa0b8';
+    const color = (U.getType(n.type) || {}).c1 || '#8fa0b8'; // getType 返回 c1/c2/stroke，没有 color 字段
     const bad = (it.conflicts || []).length > 0;
     parts.push('<rect x="' + (left + 3) + '" y="' + (yTop + 2) + '" width="' + (bw - 6) + '" height="' + (hgt - 4) + '" rx="3" fill="' + esc(color) + '" fill-opacity="0.18" stroke="' + (bad ? '#dc2626' : esc(color)) + '" stroke-width="' + (bad ? 2 : 1) + '"/>');
     const label = String(n.name || '') + (n.model ? ' · ' + n.model : '');
@@ -1954,9 +1960,11 @@ U.cleanComplianceRules = (raw) => {
     const name = typeof r.name === 'string' ? r.name.trim().slice(0, 64) : '';
     const pattern = typeof r.pattern === 'string' ? r.pattern.trim().slice(0, 256) : '';
     if (!id || !name || !pattern) continue;
-    // 启发式拒绝嵌套量词（如 (a+)+ / (a?)+ / (a|aa)*）：逐行同步扫描，尽力避免灾难性回溯卡死界面
-    // （与主进程 compileComplianceRules / 告警关键字同口径，非完备防线）
+    // 启发式拒绝灾难性回溯：逐行同步扫描，尽力避免卡死界面（与主进程 compileComplianceRules 同口径，非完备防线）
+    // ① 嵌套量词（如 (a+)+ / (a?)+ / (a|aa)*）
     if (/\([^()]*[+*?{|][^()]*\)[+*{]/.test(pattern)) continue;
+    // ② 链式贪婪通配（.*.*.*x / .+.+.+x）：无括号也会指数回溯，实测 800 字符行可达 20s+
+    if ((pattern.match(/\.\s*[+*]/g) || []).length >= 3) continue;
     let re = null;
     try { re = new RegExp(pattern, 'i'); } catch (e) { continue; } // 非法正则整条丢弃
     seen.add(id);
@@ -3533,24 +3541,28 @@ U.deploySegments = (line) => {
   const src = String(line == null ? '' : line).trim();
   if (!src) return out;
   for (let seg of src.replace(/["']/g, ' ').split(/;|&&|\|\||\|/)) {
-    seg = String(seg).trim();
-    if (!seg) continue;
-    let prev = '', guard = 0;
-    while (prev !== seg && guard++ < 8) {
-      prev = seg;
-      seg = seg.replace(/^(?:sudo|do|vtysh|nt-cli)\b\s*/i, '')        // 包装命令（可能叠加）
-        .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')      // -c / --command
-        .replace(/^[^A-Za-z0-9/._-]+/, '')                          // $( ` ( { 等前缀
-        .replace(/[^A-Za-z0-9/._-]+$/, '')                          // ) ` } 等后缀
-        .trim();
-    }
-    if (!seg) continue;
-    out.push(seg);
-    // 纯路径（无空格）额外取末段：/sbin/reboot → reboot（含空格的说明文字不取，
-    // 否则 `description 见 /etc/format.cfg` 会被误判成 format）
-    if (!/\s/.test(seg) && /\//.test(seg)) {
-      const base = seg.replace(/^.*\//, '');
-      if (base && base !== seg) out.push(base);
+    // 一条包装行可带多个 -c：`vtysh -c "conf t" -c "reload"` 里每个 -c 之后的参数
+    // 都是独立命令，必须各自参与比对（旧实现只剥行首 -c，第二个 -c 之后的 reload 直接漏检）
+    for (const part of String(seg).split(/\s+(?:-c|--command)(?:\s+|=)/)) {
+      seg = String(part).trim();
+      if (!seg) continue;
+      let prev = '', guard = 0;
+      while (prev !== seg && guard++ < 8) {
+        prev = seg;
+        seg = seg.replace(/^(?:sudo|do|vtysh|nt-cli)\b\s*/i, '')        // 包装命令（可能叠加）
+          .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')      // -c / --command
+          .replace(/^[^A-Za-z0-9/._-]+/, '')                          // $( ` ( { 等前缀
+          .replace(/[^A-Za-z0-9/._-]+$/, '')                          // ) ` } 等后缀
+          .trim();
+      }
+      if (!seg) continue;
+      out.push(seg);
+      // 纯路径（无空格）额外取末段：/sbin/reboot → reboot（含空格的说明文字不取，
+      // 否则 `description 见 /etc/format.cfg` 会被误判成 format）
+      if (!/\s/.test(seg) && /\//.test(seg)) {
+        const base = seg.replace(/^.*\//, '');
+        if (base && base !== seg) out.push(base);
+      }
     }
   }
   return out;
