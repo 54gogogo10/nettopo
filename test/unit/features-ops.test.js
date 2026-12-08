@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：凭据/告警/SLA/二层/底图/导出
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -56,7 +57,7 @@ module.exports = async function run() {
     // 统一凭据库（CredentialStore）：CRUD / 机密落盘语义 / 名称与上限 / 损坏只读 / pick 选取规则
     console.log('== 回归：统一凭据库（CredentialStore）（新功能） ==');
     {
-      const { CredentialStore } = require('../../js/credential-store.js');
+      const { CredentialStore } = /** @type {any} */ (require('../../js/credential-store.js'));
       const tmpCS = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-cred-'));
       const credFile = path.join(tmpCS, 'credentials.json');
       // 假适配器：加密结果带可识别前缀，用于断言「落盘的是密文、不是明文」
@@ -173,7 +174,7 @@ module.exports = async function run() {
     // 告警依赖抑制（AlertDeps）：故障连通分量的根因裁决 / 归并与恢复 / 保守判据
     console.log('== 回归：告警依赖抑制（AlertDeps）（新功能） ==');
     {
-      const { AlertDeps } = require('../../js/alert-deps.js');
+      const { AlertDeps } = /** @type {any} */ (require('../../js/alert-deps.js'));
       let now = 1000000;
       const mk = (opts) => new AlertDeps(Object.assign({ now: () => now, graceMs: 60000, failTieMs: 5000, maxChain: 32, maxKeys: 16 }, opts || {}));
       // 拓扑：core(路由器) — dist(交换机) — access(交换机)；acc2 — dist2（dist2 未装探测）
@@ -313,7 +314,7 @@ module.exports = async function run() {
     // 配置变更漂移：易变行忽略规则（配置备份判定与摘要）（新功能）
     console.log('== 回归：配置变更忽略规则与漂移摘要（新功能） ==');
     {
-      const cb = require('../../js/config-backup.js');
+      const cb = /** @type {any} */ (require('../../js/config-backup.js'));
       const { normalizeIgnoreRules, applyIgnoreRules, sameAfterIgnore, ConfigBackupStore, DEFAULT_IGNORE_RULES } = cb;
       const bad = DEFAULT_IGNORE_RULES.filter(r => { try { new RegExp(r, 'i'); return false; } catch (e) { return true; } });
       ok(bad.length === 0, '内置默认规则全部可编译（' + DEFAULT_IGNORE_RULES.length + ' 条' + (bad.length ? '，坏：' + bad.join('|') : '') + '）');
@@ -384,7 +385,7 @@ module.exports = async function run() {
       ok(s3.length <= 80 && /另有 8 行变化/.test(s3), '漂移摘要：超量折叠并截断（' + s3 + '）');
 
       // 监控侧集成：忽略规则生效时不新增备份、真实变更时事件带摘要
-      const { MonitorManager } = require('../../js/monitor.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
       const tmpIG = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-ign-'));
       const storeIG = new ConfigBackupStore(path.join(tmpIG, 'cfg'));
       const stubIG = { on() {}, removeListener() {}, write() {}, close() {}, connect() { return { ok: true, id: 's1' }; }, trustFingerprint() { return true; } };
@@ -520,7 +521,7 @@ module.exports = async function run() {
     // 可用性（SLA）报表：区间统计 / 中断切分 / 明细不足时如实降级（新功能）
     console.log('== 回归：可用性（SLA）报表（新功能） ==');
     {
-      const S = require('../../js/sla-report.js');
+      const S = /** @type {any} */ (require('../../js/sla-report.js'));
       const B = 10 * 60 * 1000;
       const now = new Date(2026, 8, 17, 15, 30, 0).getTime();
       const from = S.startOfDay(now - 6 * 24 * 60 * 60 * 1000);
@@ -608,7 +609,7 @@ module.exports = async function run() {
       ok(od.outages === 2 && od.downtimeMs === 2 * B + 5 * 60 * 1000 && od.longestMs === 2 * B, '中断切分：两次中断分别计数，末次按 now 截断（' + od.downtimeMs + '）');
 
       // UptimeStore 日汇总：与明细同口径（同桶覆盖要修正当天计数）
-      const { UptimeStore } = require('../../js/monitor.js');
+      const { UptimeStore } = /** @type {any} */ (require('../../js/monitor.js'));
       const tmpUp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-sla-'));
       const upFile = path.join(tmpUp, 'uptime.json');
       const st = new UptimeStore(upFile);
@@ -645,7 +646,7 @@ module.exports = async function run() {
     // 二层拓扑推断（SNMP 转发表）：varbind 解析、独占交集判据、共享网段拒绝、桥地址证据（新功能）
     console.log('== 回归：二层拓扑推断（BRIDGE-MIB）（新功能） ==');
     {
-      const L = require('../../js/l2-topo.js');
+      const L = /** @type {any} */ (require('../../js/l2-topo.js'));
       const mk = (id, name, pairs, extra) => Object.assign({
         id, name, host: id + '.1',
         bridgeAddr: (extra && extra.addr) || '',

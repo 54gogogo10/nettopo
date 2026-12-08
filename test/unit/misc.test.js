@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：i18n、CLI、纳管预配与告警稳定性
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -19,7 +20,7 @@ module.exports = async function run() {
     console.log('== 界面语言 i18n ==');
     const mem = { _m: Object.create(null), getItem(k) { return Object.prototype.hasOwnProperty.call(this._m, k) ? this._m[k] : null; }, setItem(k, v) { this._m[k] = String(v); } };
     const savedLS = global.localStorage;
-    global.localStorage = mem;
+    global.localStorage = /** @type {any} */ (mem);
     try {
       const load = () => { delete require.cache[require.resolve('../../js/i18n.js')]; return require('../../js/i18n.js'); };
       const I18N = load();
@@ -67,7 +68,7 @@ module.exports = async function run() {
   {
     // CLI 无头模式（cli.js）：参数/CSV 解析、CSV 转义、基线选择与退出码映射
     console.log('== CLI 无头模式 ==');
-    const cli = require('../../cli.js');
+    const cli = /** @type {any} */ (require('../../cli.js'));
     const rows = cli.parseDevsCsv('host,username,password,protocol,port\r\n10.0.0.1,admin,"a""b",ssh,2222\r\n');
     eq(rows.length, 1, 'CLI：表头行跳过、余行解析');
     eq(rows[0].port, 2222, 'CLI：显式端口生效');
@@ -107,7 +108,7 @@ module.exports = async function run() {
   {
     // SNMP 失败诊断（monitor.snmpAdviceText）：分类与处置建议
     console.log('== SNMP 失败诊断 ==');
-    const { snmpAdviceText } = require('../../js/monitor.js');
+    const { snmpAdviceText } = /** @type {any} */ (require('../../js/monitor.js'));
     const a1 = snmpAdviceText({ error: 'SNMP v3 响应超时', v3: true, reachable: true });
     ok(/ICMP 可达/.test(a1) && /usm-user/.test(a1) && /sha2-256/.test(a1), 'SNMP 诊断：v3 超时 + ICMP 可达 → 服务侧原因清单');
     const a2 = snmpAdviceText({ error: 'SNMP v3 响应超时', v3: true, reachable: false });
@@ -121,8 +122,8 @@ module.exports = async function run() {
   {
     // 配置备份全文检索（js/config-search.js）：文件名时间、打码、查询归一化、扫描/排序/上下文/截断、工作线程
     console.log('== 配置备份全文检索 ==');
-    const os = require('os');
-    const CS = require('../../js/config-search.js');
+    const os = /** @type {any} */ (require('os'));
+    const CS = /** @type {any} */ (require('../../js/config-search.js'));
     eq(CS.parseBackupName('cfg_20261018_120000.cfg'), new Date(2026, 9, 18, 12, 0, 0).getTime(), '检索：备份文件名解析为本地时间');
     eq(CS.parseBackupName('cfg_20261018_120000_2.cfg'), new Date(2026, 9, 18, 12, 0, 0).getTime(), '检索：同秒重复备份带 _n 后缀仍可解析');
     eq(CS.parseBackupName('not-a-backup.txt'), null, '检索：非备份文件名忽略');
@@ -174,8 +175,8 @@ module.exports = async function run() {
   {
     // 容量趋势库（js/capacity-store.js）：日聚合、直方图 P95、跨重启、清理与损坏文件容错
     console.log('== 容量趋势与 95th ==');
-    const os2 = require('os');
-    const CAP = require('../../js/capacity-store.js');
+    const os2 = /** @type {any} */ (require('os'));
+    const CAP = /** @type {any} */ (require('../../js/capacity-store.js'));
     const day0 = new Date(2026, 9, 18, 12, 0, 0).getTime();
     eq(CAP.dayKey(day0), '2026-10-18', '容量：本地日期键');
     eq(CAP.dayStart('2026-10-18'), new Date(2026, 9, 18).getTime(), '容量：日期键解析为零点');
@@ -215,7 +216,7 @@ module.exports = async function run() {
       const row3 = rep2.rows.find(r => r.ifName === 'Gi0/1');
       ok(row3 && row3.inP95Approx === true && row3.p95Coverage < 100, '容量：直方图过期后按日 P95 估算并标注');
       // 损坏文件：不抛异常、计入 badFiles
-      const crypto2 = require('crypto');
+      const crypto2 = /** @type {any} */ (require('crypto'));
       const bad = 'k_' + crypto2.createHash('sha1').update('BAD@1.1.1.1').digest('hex').slice(0, 16) + '.json';
       fs.writeFileSync(path.join(dir, bad), '{not json');
       const stBad = new CAP.CapacityStore(dir);
@@ -233,8 +234,8 @@ module.exports = async function run() {
   {
     // 故障取证库（js/evidence-store.js）与复盘报告（U.buildIncidentReport）
     console.log('== 故障取证与复盘 ==');
-    const os3 = require('os');
-    const { EvidenceStore } = require('../../js/evidence-store.js');
+    const os3 = /** @type {any} */ (require('os'));
+    const { EvidenceStore } = /** @type {any} */ (require('../../js/evidence-store.js'));
     const edir = fs.mkdtempSync(path.join(os3.tmpdir(), 'nettopo-ev-'));
     try {
       const es = new EvidenceStore(edir, { maxFiles: 10 });
@@ -378,13 +379,13 @@ module.exports = async function run() {
     console.log('== 审查修复回归 ==');
 
     // ① Webhook 回环判定：/^127\./ 前缀会把 127.0.0.1.evil.example 当本机
-    const WHr = require('../../js/webhook-notify.js');
+    const WHr = /** @type {any} */ (require('../../js/webhook-notify.js'));
     ok(WHr.normalizeWebhookCfg({ enabled: true, url: 'http://127.0.0.1.evil.example/hook' }).enabled === false, 'Webhook：127.0.0.1.evil.example 不再视为回环');
     ok(WHr.normalizeWebhookCfg({ enabled: true, url: 'http://127.0.0.1:8080/hook' }).enabled === true, 'Webhook：真实回环 http 仍放行');
     ok(WHr.normalizeWebhookCfg({ enabled: true, url: 'https://127.0.0.1.evil.example/hook' }).enabled === true, 'Webhook：https 任意主机放行（不受回环规则影响）');
 
     // ② 忽略规则 ReDoS 静态拦截（主线程同步逐行执行，没有工作线程兜底）
-    const CBr = require('../../js/config-backup.js');
+    const CBr = /** @type {any} */ (require('../../js/config-backup.js'));
     ok(CBr.normalizeIgnoreRules(['^(a+)+$']).ok === false, '忽略规则：嵌套量词被拒绝');
     ok(CBr.normalizeIgnoreRules(['^.*.*.*x$']).ok === false, '忽略规则：链式 .* 被拒绝');
     ok(CBr.normalizeIgnoreRules(['^\\s*!\\s*Last configuration change']).ok === true, '忽略规则：线性规则通过');
@@ -393,7 +394,7 @@ module.exports = async function run() {
     ok(CBr.sameAfterIgnore('sysname A', 'sysname B', CBr.DEFAULT_IGNORE_RULES) === false, '配置漂移：实质变更仍判为有变化');
 
     // ③ 告警依赖因果时间窗：上游离线数小时后的独立故障不再被永久归并
-    const { AlertDeps: ADr } = require('../../js/alert-deps.js');
+    const { AlertDeps: ADr } = /** @type {any} */ (require('../../js/alert-deps.js'));
     const tAd = Date.now();
     const topo = { edges: [['A@h', 'B@h']], names: { 'A@h': 'A', 'B@h': 'B' }, ranks: {} };
     const adNear = new ADr({ causeWindowMs: 15 * 60 * 1000 });
@@ -409,7 +410,7 @@ module.exports = async function run() {
     ok(jFar.suppress === false && jFar.reason === 'cause-window-expired', '告警依赖：根因超窗后独立故障不归并');
 
     // ④ VLAN：trunk 默认全放行 + add/remove/except 语义
-    const PLr = require('../../js/port-ledger.js');
+    const PLr = /** @type {any} */ (require('../../js/port-ledger.js'));
     const trunkDefault = PLr.parseConfig('interface GigabitEthernet0/1\n switchport mode trunk\n!', 'cisco');
     ok(trunkDefault.interfaces[0].trunkAll === true, 'VLAN：trunk 未写 allowed 时按默认全放行');
     const trunkExplicit = PLr.parseConfig('interface GigabitEthernet0/1\n switchport mode trunk\n switchport trunk allowed vlan 10,20\n!', 'cisco');
@@ -423,21 +424,21 @@ module.exports = async function run() {
     ok(trunkExcepted.interfaces[0].trunkAll === true && trunkExcepted.interfaces[0].trunkExcept.indexOf(20) >= 0, 'VLAN：except 记为全集例外');
 
     // ⑤ 凭据打码：检索模块改与下发/审计同一条规则（此前 tacacs/radius/SNMPv3/IPsec 明文返回）
-    const CSr = require('../../js/config-search.js');
+    const CSr = /** @type {any} */ (require('../../js/config-search.js'));
     ok(CSr.maskSecrets('tacacs-server key 7 SECRET123').indexOf('SECRET123') < 0, '脱敏：tacacs key');
     ok(CSr.maskSecrets('radius-server key MySecret123').indexOf('MySecret123') < 0, '脱敏：radius key');
     ok(CSr.maskSecrets('snmp-server user admin grp v3 auth sha AuthPass123 priv aes 128 PrivPass456').indexOf('AuthPass123') < 0, '脱敏：SNMPv3 auth/priv');
     ok(CSr.maskSecrets('crypto isakmp key SuperSecret address 1.2.3.4').indexOf('SuperSecret') < 0, '脱敏：IPsec 预共享密钥');
 
     // ⑥ 升级脚本：只有新版真的起来了才删旧版备份（此前无条件删除，启动失败就无法回滚）
-    const UPr = require('../../js/updater.js');
+    const UPr = /** @type {any} */ (require('../../js/updater.js'));
     const rsr = UPr.buildRestartScript('C:\\app\\new.exe', 'C:\\app\\old.exe');
     ok(/\$started/.test(rsr) && /if \(\$started\)/.test(rsr), '升级：restart 脚本按启动结果决定是否删除旧版');
     const ssr = UPr.buildSwapScript('C:\\app\\app.exe', 'C:\\app\\app.new', 'C:\\app\\app.old');
     ok(/if \(\$started\)/.test(ssr) && ssr.indexOf('else { Write-Output') >= 0, '升级：swap 脚本启动失败保留旧版');
 
     // ⑦ CLI：CSV 公式注入防护（与渲染层导出同口径）
-    const cliR = require('../../cli.js');
+    const cliR = /** @type {any} */ (require('../../cli.js'));
     const csvFormula = cliR.formatInspectCsv([{ device: 'R1', host: '10.0.0.1', protocol: 'ssh', error: '', outputs: [{ cmd: 'display clock', ok: true, text: '=HYPERLINK("http://x","y")' }] }]);
     ok(csvFormula.indexOf("'=HYPERLINK") >= 0, 'CLI：公式注入值被前缀抑制');
   }
@@ -445,7 +446,7 @@ module.exports = async function run() {
   {
     // ===== 真机验证暴露的告警反复横跳回归 =====
     console.log('== 告警窗口稳定性 ==');
-    const { MonitorManager } = require('../../js/monitor.js');
+    const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
     const evs = [];
     const ctx = {
       _logLine() {}, _emit() {}, emit(t, info) { evs.push({ t, info }); },

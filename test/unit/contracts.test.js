@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 导出契约测试
  *
  * 只做静态检查（不启动浏览器）：确认 index.html 的脚本清单、TopoApp.features
  * 的注册名与引用一致，防止拆分/改名后出现静默漏注册或拼写错误。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const { fs, path, root, ok, eq } = H;
 
 /** index.html 中渲染层脚本的期望顺序（新增模块时同步维护） */

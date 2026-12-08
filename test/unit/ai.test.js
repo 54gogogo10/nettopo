@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：AI 与大模型调用
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -16,7 +17,7 @@ const {
 module.exports = async function run() {
     console.log('== AI LLM ==');
     {
-      const A = require('../../js/ai-llm.js');
+      const A = /** @type {any} */ (require('../../js/ai-llm.js'));
       // 地址校验：协议白名单 + 归一
       eq(A.validateBaseUrl('https://api.deepseek.com/v1//'), 'https://api.deepseek.com/v1', 'AI 地址：尾部斜杠归一');
       eq(A.validateBaseUrl(' http://127.0.0.1:11434/v1 '), 'http://127.0.0.1:11434/v1', 'AI 地址：空白修剪');
@@ -74,7 +75,7 @@ module.exports = async function run() {
       }
       // 破坏性命令降级判定（auto 模式）：命令替换/转义/分隔符写法曾绕过
       {
-        const SU = require('../../js/shell-ui.js');
+        const SU = /** @type {any} */ (require('../../js/shell-ui.js'));
         for (const bad of ['reload', 'do reload', '$(reboot)', '`reboot`', '\\reboot', 'x;reload', 'shutdown -h now', 'sudo rm -rf /tmp/x', 'mkfs.ext4 /dev/sda1', 'write erase', 'no interface Vlanif10']) {
           ok(SU.isDestructiveCmd(bad) === true, 'Shell AI：破坏性命令命中降级确认——' + bad);
         }
@@ -270,7 +271,7 @@ module.exports = async function run() {
       rmTmp(hDir);
 
       /* -- 本地回环假 OpenAI 服务：非流式 / 流式 / 鉴权失败 / 404 / 超时 / 取消 / 防重入 -- */
-      const http = require('http');
+      const http = /** @type {any} */ (require('http'));
       const srv = http.createServer((req, res) => {
         let body = '';
         req.on('data', (d) => { body += d; });

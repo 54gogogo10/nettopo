@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：Web Shell 会话
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -432,7 +433,7 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
 
   // SSH：本地模拟服务器（ssh2 自带测试主机密钥）
   {
-    const { Server } = require('ssh2');
+    const { Server } = /** @type {any} */ (require('ssh2'));
     const hostKey = fs.readFileSync(path.join(root, 'node_modules', 'ssh2', 'test', 'fixtures', 'ssh_host_rsa_key'));
     const got = [];
     const server = new Server({ hostKeys: [hostKey] }, (client) => {

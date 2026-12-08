@@ -1,3 +1,4 @@
+// @ts-check
 // 验证打包后的 NetTopo.exe：启动 → CDP 连接 → 功能测试
 'use strict';
 const puppeteer = require('puppeteer-core');

@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "CommonJS",
     "moduleResolution": "Node",
     "moduleDetection": "force",
@@ -57,6 +57,24 @@
     "js/svc-netflow.js",
     "js/net-services.js",
     "test/run-tests.js",
-    "test/unit/**/*.js"
+    "test/unit/**/*.js",
+    "test/e2e.js",
+    "test/gen-e2e.js",
+    "test/lab-lib.js",
+    "test/live.js",
+    "test/gui-live.js",
+    "test/gui-real.js",
+    "test/gui-real-menus.js",
+    "test/gui-real-devices.js",
+    "test/gui-real-lab-setup.js",
+    "test/gen-bigtopo.js",
+    "test/export_pdf_sample.js",
+    "test/debug_canvas.js",
+    "test/debug2.js",
+    "test/debug3.js",
+    "test/open_and_operate.js",
+    "test/real_chrome_test.js",
+    "test/test_exe.js",
+    "test/test_portable.js"
   ]
 }

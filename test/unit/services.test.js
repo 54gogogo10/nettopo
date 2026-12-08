@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：内置网络服务
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -15,13 +16,13 @@ const {
 
 module.exports = async function run() {
   {
-    const dgram = require('dgram');
-    const net = require('net');
-    const { TftpServer, sanitizeTftpName } = require('../../js/svc-tftp.js');
-    const { FtpServer } = require('../../js/svc-ftp.js');
-    const { SyslogServer, parseSyslogMsg } = require('../../js/svc-syslog.js');
-    const { NetServices, normalizeConfig } = require('../../js/net-services.js');
-    const { ConfigBackupStore } = require('../../js/config-backup.js');
+    const dgram = /** @type {any} */ (require('dgram'));
+    const net = /** @type {any} */ (require('net'));
+    const { TftpServer, sanitizeTftpName } = /** @type {any} */ (require('../../js/svc-tftp.js'));
+    const { FtpServer } = /** @type {any} */ (require('../../js/svc-ftp.js'));
+    const { SyslogServer, parseSyslogMsg } = /** @type {any} */ (require('../../js/svc-syslog.js'));
+    const { NetServices, normalizeConfig } = /** @type {any} */ (require('../../js/net-services.js'));
+    const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
     const waitMs = (ms) => new Promise(r => setTimeout(r, ms));
     const waitUntil = async (fn, ms = 3000, step = 80) => { const t0 = Date.now(); for (;;) { let v; try { v = await fn(); } catch (e) { v = false; } if (v) return true; if (Date.now() - t0 > ms) return false; await waitMs(step); } };
     const tmpSvc = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-netsvc-'));
@@ -34,7 +35,7 @@ module.exports = async function run() {
     ok(sanitizeTftpName('a/b.cfg') === null && sanitizeTftpName('a\\b.cfg') === null, 'TFTP 文件名白名单：拒绝分隔符');
     // 写入配额（TFTP 无认证：只有单文件上限挡不住「几万个 1KB 文件」写满盘 / 耗尽 inode）
     {
-      const { NetServices } = require('../../js/net-services.js');
+      const { NetServices } = /** @type {any} */ (require('../../js/net-services.js'));
       const qRoot = path.join(root, 'test', '_r3b', 'tftp-quota');
       rmTmp(qRoot);
       fs.mkdirSync(qRoot, { recursive: true });
@@ -111,11 +112,11 @@ module.exports = async function run() {
     ok(bindBad === 0, '配置归一化：监听地址列表清洗（' + bindCases.length + ' 例，含互斥/去重/兼容）');
     // 真实绑定：限定 127.0.0.1 后 UDP/TCP 套接字实际地址即回环（设备不可达）
     {
-      const { TftpServer: T2 } = require('../../js/svc-tftp.js');
-      const { SyslogServer: S2 } = require('../../js/svc-syslog.js');
-      const { TrapServer: T3 } = require('../../js/svc-trap.js');
-      const { NetflowServer: N2 } = require('../../js/svc-netflow.js');
-      const { FtpServer: F2 } = require('../../js/svc-ftp.js');
+      const { TftpServer: T2 } = /** @type {any} */ (require('../../js/svc-tftp.js'));
+      const { SyslogServer: S2 } = /** @type {any} */ (require('../../js/svc-syslog.js'));
+      const { TrapServer: T3 } = /** @type {any} */ (require('../../js/svc-trap.js'));
+      const { NetflowServer: N2 } = /** @type {any} */ (require('../../js/svc-netflow.js'));
+      const { FtpServer: F2 } = /** @type {any} */ (require('../../js/svc-ftp.js'));
       const addrOf = (s) => { try { return s.address().address; } catch (e) { return ''; } };
       const t2 = new T2({ rootDir: path.join(tmpSvc, 'bind-tftp') });
       ok((await t2.start(0, ['127.0.0.1'])).ok && t2.socks.length === 1 && addrOf(t2.socks[0]) === '127.0.0.1', '监听地址：TFTP 绑定回环生效'); await t2.stop();
@@ -245,13 +246,13 @@ module.exports = async function run() {
     ok(await tftpPut('opt.cfg', cfgText, [['blksize', 1024], ['tsize', Buffer.byteLength(cfgText)]]) === null, 'TFTP WRQ blksize+tsize 选项（OACK 协商）');
     ok(await tftpPut('empty.cfg', '', []) === null, 'TFTP WRQ 空文件（单个 0 字节块）');
     ok(fs.statSync(path.join(tftpRoot, '127.0.0.1', 'empty.cfg')).size === 0, 'TFTP 落盘：空文件 0 字节');
-    const got = await tftpGet('r1.cfg', []);
+    const got = /** @type {any} */ (await tftpGet('r1.cfg', []));
     ok(got && !got.error && got.toString() === cfgText, 'TFTP RRQ 无选项：读回内容一致');
-    const got2 = await tftpGet('aligned.bin', []);
+    const got2 = /** @type {any} */ (await tftpGet('aligned.bin', []));
     ok(got2 && !got.error && got2.toString() === cfg2, 'TFTP RRQ：整块对齐文件读回（结束空块）');
-    const got3 = await tftpGet('r1.cfg', [['blksize', 2048]]);
+    const got3 = /** @type {any} */ (await tftpGet('r1.cfg', [['blksize', 2048]]));
     ok(got3 && !got3.error && got3.toString() === cfgText, 'TFTP RRQ blksize 选项：OACK 后读回一致');
-    const gerr = await tftpGet('nope.cfg', []);
+    const gerr = /** @type {any} */ (await tftpGet('nope.cfg', []));
     ok(gerr && gerr.error === 1, 'TFTP RRQ 不存在文件：ERROR 1');
     // 对端重传：非结束块重复发送只触发重复 ACK，文件不损坏
     {
@@ -292,6 +293,8 @@ module.exports = async function run() {
         this.buf = '';
         this.group = [];
         this.queue = [];      // 已完成但未被消费的应答组（避免迟到应答与下一条命令串台）
+        /** @type {string} 220 就绪横幅（connect 后由调用方写入） */
+        this.greet = '';
         this.resolve = null;
         sock.on('data', (d) => {
           this.buf += d.toString('utf8');
@@ -522,7 +525,7 @@ module.exports = async function run() {
     /* ---------- Syslog 日志告警（关键字 / 级别阈值 / 冷却 / 热更新） ---------- */
     console.log('== 网络服务：Syslog 日志告警 ==');
     {
-      const { normalizeAlertRules, matchAlert } = require('../../js/svc-syslog.js');
+      const { normalizeAlertRules, matchAlert } = /** @type {any} */ (require('../../js/svc-syslog.js'));
       // 规则归一化：关键字清洗/去重/截断、级别钳制、冷却钳制、非法输入回退默认
       const nr = normalizeAlertRules({ enabled: true, severity: 99, keywords: ['Down', ' down ', '', 'DOWN', 'x'.repeat(100)], cooldownSec: 1 });
       ok(nr.enabled === true && nr.severity === 3, '告警规则归一化：级别越界回退 err');
@@ -583,7 +586,7 @@ module.exports = async function run() {
     /* ---------- SNMP Trap 接收器（v1 / v2c / inform / 限速 / 归档） ---------- */
     console.log('== 网络服务：SNMP Trap 接收器 ==');
     {
-      const { parseTrapPacket, trapNameOf, TrapServer } = require('../../js/svc-trap.js');
+      const { parseTrapPacket, trapNameOf, TrapServer } = /** @type {any} */ (require('../../js/svc-trap.js'));
       // 测试内联 BER 编码工具（与 svc-trap 解析器对偶）
       const berLen = (n) => n < 128 ? Buffer.from([n]) : Buffer.from([0x81, n]);
       const tlv = (tag, body) => Buffer.concat([Buffer.from([tag]), berLen(body.length), body]);
@@ -701,9 +704,9 @@ module.exports = async function run() {
     /* ---------- SNMP v3（USM）：密钥本地化 / 三档安全 / mock 代理全链路 / v3 Trap 接收 ---------- */
     console.log('== SNMP v3（USM） ==');
     {
-      const V3 = require('../../js/snmp-v3.js');
-      const { TrapServer } = require('../../js/svc-trap.js');
-      const { normalizeConfig } = require('../../js/net-services.js');
+      const V3 = /** @type {any} */ (require('../../js/snmp-v3.js'));
+      const { TrapServer } = /** @type {any} */ (require('../../js/svc-trap.js'));
+      const { normalizeConfig } = /** @type {any} */ (require('../../js/net-services.js'));
       // 密钥本地化（与 pysnmp 互操作参考实现逐字节对照）
       eq(Buffer.from(V3.passwordToKey('maplesn', '000000000000000000000002', 'md5')).toString('hex'), '2590dce8d939e9f2ce58ffcc1a8b9ebb', 'v3 密钥本地化：MD5（参考实现对照）');
       eq(Buffer.from(V3.passwordToKey('maplesn', '000000000000000000000002', 'sha')).toString('hex'), 'ab9339559d11dfdf679933677bd96be56a81b302', 'v3 密钥本地化：SHA-1（参考实现对照）');
@@ -836,7 +839,7 @@ module.exports = async function run() {
       });
       await new Promise((res) => mockSock.bind(0, '127.0.0.1', res));
       const mockPort = mockSock.address().port;
-      const { snmpGet, snmpWalk, snmpV3Reset } = require('../../js/monitor.js');
+      const { snmpGet, snmpWalk, snmpV3Reset } = /** @type {any} */ (require('../../js/monitor.js'));
       snmpV3Reset();
       const g3 = await snmpGet('127.0.0.1', USER, ['1.3.6.1.2.1.1.1.0'], 2000, mockPort);
       ok(g3.ok && g3.varbinds[0] && g3.varbinds[0].value === 'MockAgent v3', 'v3 全链路：引擎发现 + authPriv GET（' + (g3.error || JSON.stringify(g3.varbinds)) + '）');
@@ -964,7 +967,7 @@ module.exports = async function run() {
           return new Promise((res) => s.bind(0, '127.0.0.1', () => res({ sock: s, port: s.address().port })));
         };
         const m1 = await mkV3Mini({});
-        const { snmpGet: sg2, snmpV3Reset: rst2 } = require('../../js/monitor.js');
+        const { snmpGet: sg2, snmpV3Reset: rst2 } = /** @type {any} */ (require('../../js/monitor.js'));
         rst2();
         const r1 = await sg2('127.0.0.1', { user: 'ops', authProto: 'sha', authPass: 'AuthKey123', privProto: 'aes', privPass: 'PrivKey456' }, ['1.3.6.1.2.1.1.1.0'], 2000, m1.port);
         ok(r1.ok && r1.varbinds[0] && r1.varbinds[0].value === 'ok', 'v3 Report(PDU rid=0) 按 header msgID 绑定：notInTimeWindow 重同步后取数成功（' + (r1.error || JSON.stringify(r1.varbinds)) + '）');

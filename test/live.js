@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 真机集成测试（test/live.js）
  * ---------------------------------------------------------------------------
  * 与 test/run-tests.js（纯逻辑 + 协议级 mock）和 test/e2e.js（无头浏览器界面）互补：
@@ -157,6 +158,8 @@ const ourAddress = (conn, hosts) => lab.ourAddress(conn, hosts);
 // 同样是 lab-lib 的薄封装：shell 在 main 里创建后再注入
 let shell = null;
 let devH = null;
+/** 控制通道与测试机地址（在 main 里赋值；供 hostRun 与 B7/D 使用） */
+let connGlobal = null, ourIpGlobal = '';
 const devRun = (dev, cmd, waitMs) => devH.devRun(dev, cmd, waitMs);
 const devCli = (dev, cmd, waitMs) => devH.devCli(dev, cmd, waitMs);
 /** 在实验宿主机上执行命令（控制通道；返回形态与 runOneShot 一致，便于复用 joined） */
@@ -488,6 +491,7 @@ async function groupMonitor(devs, d1, d2, monitor) {
   // B8 链路流量叠加：用真实 ifTable 两轮采样算利用率
   {
     // 速率要两次采样差值：挑一个「已带速率」的样本（waitUntil 只回布尔，样本自己存下来）
+    /** @type {any} 最近一轮 ifTable 样本（含接口速率） */
     let rate = null;
     await waitUntil(() => {
       const arr = events.iftraffic.filter(x => (x.ifs || []).some(f => f.in != null || f.out != null));
@@ -734,6 +738,4 @@ async function groupDiag(devs, d1) {
   ok(tcp.some(r => r.port === devs[1].sshPort && r.open), '第二台设备管理面独立可达（多设备场景）');
 }
 
-// 供 B7/D 使用：控制通道与测试机地址（在 main 里赋值）
-let connGlobal = null, ourIpGlobal = '';
 

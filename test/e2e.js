@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo e2e：无头 Chrome 加载页面、自动载入示例、截图并收集控制台错误 */
 'use strict';
 const path = require('path');
@@ -38,7 +39,7 @@ function findChrome() {
 
   const errors = [];
   page.on('console', m => { if (m.type() === 'error') errors.push('[console] ' + m.text()); });
-  page.on('pageerror', e => errors.push('[pageerror] ' + e.message));
+  page.on('pageerror', e => errors.push('[pageerror] ' + /** @type {any} */ (e).message));
   page.on('requestfailed', r => errors.push('[reqfail] ' + r.url() + ' ' + (r.failure() || {}).errorText));
 
   const pageUrl = 'file:///' + path.join(__dirname, 'e2e.html').replace(/\\/g, '/');

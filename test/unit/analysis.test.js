@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：校验、路径、单点故障、网段与聚合
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -74,7 +75,7 @@ console.log('== 最短路径 ==');
   ok(p2 === null, '最短路径：不可达返回 null');
   const p3 = U.shortestPath(ns, ls, 'n2', 'n2');
   ok(p3 && p3.nodeIds.length === 1 && p3.linkIds.length === 0, '最短路径：同节点');
-  const p4 = U.shortestPath(ns, ls.concat([{ id: 'lx', a: 'n1', b: 'ghost' }]), 'n1', 'n3');
+  const p4 = U.shortestPath(ns, ls.concat([/** @type {any} */ ({ id: 'lx', a: 'n1', b: 'ghost' })]), 'n1', 'n3');
   ok(p4 && p4.nodeIds.length === 2, '最短路径：悬空链路引用不抛错');
 }
 

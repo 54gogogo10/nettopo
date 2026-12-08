@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 类型棘轮（ratchet）测试
  *
  * 已纳入 // @ts-check 的文件必须保持纳入，且不得用 @ts-nocheck / @ts-ignore
  * 把错误静默掉。新增纯 Node 模块时同步加入 PURE_NODE_REQUIRED。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const { fs, path, root, ok, eq } = H;
 
 /** 已纳入类型检查的文件（阶段 7 第一批：纯函数/主进程层；第二批：渲染层 UI） */
@@ -33,7 +34,27 @@ const TYPED_FILES = [
   'js/app-net-services.js', 'js/app-panel.js', 'js/app-persist.js',
   'js/app-project.js', 'js/app-proto.js', 'js/app-reports.js',
   'js/app-search.js', 'js/app-selection.js', 'js/app-theme.js',
-  'js/app-ui.js', 'js/app-wire.js'
+  'js/app-ui.js', 'js/app-wire.js',
+  // 第三批：单元测试与集成测试脚本
+  'test/run-tests.js',
+  'test/unit/_harness.js', 'test/unit/ai.test.js', 'test/unit/analysis.test.js',
+  'test/unit/architecture.test.js', 'test/unit/contracts.test.js',
+  'test/unit/core-model.test.js', 'test/unit/export-config.test.js',
+  'test/unit/features-ops.test.js', 'test/unit/features-review.test.js',
+  'test/unit/features-runtime.test.js', 'test/unit/layout.test.js',
+  'test/unit/misc.test.js', 'test/unit/monitor-core.test.js',
+  'test/unit/monitor-deploy.test.js', 'test/unit/monitor-regression.test.js',
+  'test/unit/monitor-snmp.test.js', 'test/unit/monitor-ssh-ops.test.js',
+  'test/unit/neighbor.test.js', 'test/unit/security.test.js',
+  'test/unit/services.test.js', 'test/unit/shell.test.js',
+  'test/unit/typing.test.js',
+  'test/e2e.js', 'test/gen-e2e.js', 'test/lab-lib.js', 'test/live.js',
+  'test/gui-live.js', 'test/gui-real.js', 'test/gui-real-menus.js',
+  'test/gui-real-devices.js', 'test/gui-real-lab-setup.js',
+  'test/gen-bigtopo.js', 'test/export_pdf_sample.js',
+  'test/debug_canvas.js', 'test/debug2.js', 'test/debug3.js',
+  'test/open_and_operate.js', 'test/real_chrome_test.js',
+  'test/test_exe.js', 'test/test_portable.js'
 ];
 
 /** 必须保持类型检查的纯 Node 模块（新增模块时同步维护） */
@@ -71,8 +92,8 @@ module.exports = async function run() {
   const untypedNode = PURE_NODE_REQUIRED.filter(f => !TYPED_FILES.includes(f));
   ok(untypedNode.length === 0, '纯 Node 模块全部纳入类型检查' + (untypedNode.length ? '（缺：' + untypedNode.join('、') + '）' : ''));
 
-  // 覆盖数只增不减：阶段 7 第一批基线 51 个文件，第二批扩到 78 个
-  ok(TYPED_FILES.length >= 78, '类型检查覆盖文件数不低于第二批基线（当前 ' + TYPED_FILES.length + '）');
+  // 覆盖数只增不减：第一批 51 → 第二批 78 → 第三批 119（测试脚本）
+  ok(TYPED_FILES.length >= 119, '类型检查覆盖文件数不低于第三批基线（当前 ' + TYPED_FILES.length + '）');
   eq(new Set(TYPED_FILES).size, TYPED_FILES.length, '清单无重复文件');
 
   // 所有纳入文件必须存在，避免改名后清单变成死条目
@@ -82,12 +103,13 @@ module.exports = async function run() {
   // 已纳入文件必须真的落在某个 tsconfig 的 include 内，否则 @ts-check 不会生效
   const includes = ['tsconfig.web.json', 'tsconfig.node.json']
     .flatMap(f => JSON.parse(read(f)).include || []);
-  const escapeRe = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-  const covered = (f) => includes.some(p => {
-    if (p === f) return true;
-    if (!p.includes('*')) return false;
-    return new RegExp('^' + p.split('*').map(escapeRe).join('.*') + '$').test(f);
-  });
+  // 简易 glob：**/ 允许零或多级目录，* 不跨目录
+  const globRe = (p) => new RegExp('^' + p
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\//g, '\u0000')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\u0000/g, '(?:.*/)?') + '$');
+  const covered = (f) => includes.some(p => (p === f ? true : (p.includes('*') ? globRe(p).test(f) : false)));
   const uncovered = TYPED_FILES.filter(f => !covered(f));
   ok(uncovered.length === 0, '已纳入文件都在 tsconfig include 范围内' + (uncovered.length ? '（' + uncovered.join('、') + '）' : ''));
 };

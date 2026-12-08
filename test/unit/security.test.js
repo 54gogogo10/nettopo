@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：安全审查修复与在线升级
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -16,15 +17,15 @@ const {
 module.exports = async function run() {
   console.log('== 安全修复回归 ==');
   {
-    const dgram = require('dgram');
-    const net = require('net');
-    const { RegexLab } = require('../../js/regex-lab.js');
-    const { ShellManager } = require('../../js/shell.js');
-    const { resolveWithin } = require('../../js/svc-ftp.js');
-    const { FtpServer } = require('../../js/svc-ftp.js');
-    const { SyslogServer, parseSyslogMsg } = require('../../js/svc-syslog.js');
-    const { TftpServer } = require('../../js/svc-tftp.js');
-    const { MonitorManager, compileComplianceRules, snmpGet, OID_SYSDESCR } = require('../../js/monitor.js');
+    const dgram = /** @type {any} */ (require('dgram'));
+    const net = /** @type {any} */ (require('net'));
+    const { RegexLab } = /** @type {any} */ (require('../../js/regex-lab.js'));
+    const { ShellManager } = /** @type {any} */ (require('../../js/shell.js'));
+    const { resolveWithin } = /** @type {any} */ (require('../../js/svc-ftp.js'));
+    const { FtpServer } = /** @type {any} */ (require('../../js/svc-ftp.js'));
+    const { SyslogServer, parseSyslogMsg } = /** @type {any} */ (require('../../js/svc-syslog.js'));
+    const { TftpServer } = /** @type {any} */ (require('../../js/svc-tftp.js'));
+    const { MonitorManager, compileComplianceRules, snmpGet, OID_SYSDESCR } = /** @type {any} */ (require('../../js/monitor.js'));
     const waitMs = (ms) => new Promise(r => setTimeout(r, ms));
     const waitUntil = async (fn, ms = 3000, step = 60) => { const t0 = Date.now(); for (;;) { let v; try { v = await fn(); } catch (e) { v = false; } if (v) return true; if (Date.now() - t0 > ms) return false; await waitMs(step); } };
     const tmpSec = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-sec-'));
@@ -83,7 +84,7 @@ module.exports = async function run() {
       ok(st3.diskBytes <= st3.diskQuota, 'syslog 配额：占用计数不超过上限（' + st3.diskBytes + '/' + st3.diskQuota + '）');
     }
     {
-      const { TrapServer } = require('../../js/svc-trap.js');
+      const { TrapServer } = /** @type {any} */ (require('../../js/svc-trap.js'));
       const tdir = tmpdir2('trap-quota');
       fs.mkdirSync(path.join(tdir, 'prehost'), { recursive: true });
       fs.writeFileSync(path.join(tdir, 'prehost', '2026-01-01.log'), Buffer.alloc(900 * 1024, 0x61));
@@ -105,7 +106,7 @@ module.exports = async function run() {
       const age = (p) => { try { fs.utimesSync(p, new Date(oldMs), new Date(oldMs)); } catch (e) { /* ignore */ } };
       // 监控日志：<设备>/<日期>/；近 1 小时有写入的不清（守卫），旧目录 mtime 需一并拨回
       {
-        const { MonitorManager: MM4 } = require('../../js/monitor.js');
+        const { MonitorManager: MM4 } = /** @type {any} */ (require('../../js/monitor.js'));
         const mdir = tmpdir2('mkeep');
         fs.mkdirSync(path.join(mdir, 'SW1', '2020-01-01'), { recursive: true });
         fs.writeFileSync(path.join(mdir, 'SW1', '2020-01-01', 'a.log'), 'old');
@@ -120,7 +121,7 @@ module.exports = async function run() {
       }
       // WebShell 审计日志：WebShell-<主机>/<日期>/
       {
-        const { ShellManager: SM4 } = require('../../js/shell.js');
+        const { ShellManager: SM4 } = /** @type {any} */ (require('../../js/shell.js'));
         const sdir = tmpdir2('wkeep');
         fs.mkdirSync(path.join(sdir, 'WebShell-r1', '2020-01-01'), { recursive: true });
         fs.writeFileSync(path.join(sdir, 'WebShell-r1', '2020-01-01', 'a.log'), 'x');
@@ -304,7 +305,7 @@ module.exports = async function run() {
 
     /* ---- 日志检索工作线程（主进程不再被大目录同步扫描阻塞） ---- */
     {
-      const { searchMonitorLogs, searchSyslogLogs } = require('../../js/log-search.js');
+      const { searchMonitorLogs, searchSyslogLogs } = /** @type {any} */ (require('../../js/log-search.js'));
       // monitor 布局：<base>/<设备>/<日期>/<设备_管理口>.log
       const monDir = tmpdir2('monsearch');
       const monFile = path.join(monDir, '核心SW1', '2026-09-03', '核心SW1_10.1.1.1.log');
@@ -355,7 +356,7 @@ module.exports = async function run() {
     /* ---- 在线升级：版本比对 / 资产挑选 / 校验 / 清洗 ---- */
     console.log('== 在线升级 ==');
     {
-      const U2 = require('../../js/updater.js');
+      const U2 = /** @type {any} */ (require('../../js/updater.js'));
       // 版本比对：日期优先、字母次之；semver 段一致性；格式无法解析返回 null
       const cv = U2.compareVersion;
       eq(cv('1.0.0-20260903e', 'v1.0.0-20260903e'), 0, '升级版本比对：v 前缀归一相等');

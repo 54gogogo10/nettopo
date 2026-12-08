@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 纯逻辑测试聚合入口
  *
  * 断言已按领域拆到 test/unit/*.test.js，本文件只负责按原执行顺序串联，

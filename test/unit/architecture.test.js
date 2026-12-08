@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 架构约束测试
  *
  * 静态检查拆分后仍必须守住的边界：主进程纯 Node 模块不依赖 Electron、
  * 渲染层不出现 require、CSP 无 unsafe-eval、跨模块只走 TopoApp 命名空间。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const { fs, path, root, ok, eq } = H;
 
 /** 头部注明「不依赖 Electron」的纯 Node 模块（新增时同步维护） */

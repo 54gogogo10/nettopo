@@ -28,6 +28,11 @@ interface Element {
   /** 动态挂载的内部缓存（如表格列宽、注入内容） */
   _h?: any;
   _prevFocus?: any;
+  /** 表单类元素的命名控件集合（e2e 直接读取） */
+  elements?: any;
+  /** SVG 路径元素的长度/取点方法（e2e 校验连线几何） */
+  getTotalLength?(): number;
+  getPointAtLength?(len: number): { x: number; y: number };
   click?(): void;
   focus?(): void;
   select?(): void;
@@ -76,6 +81,15 @@ interface Window {
   topoProto?: any;
   /** 协议邻居视图的临时缓存（app-proto.js） */
   __protoView?: any;
+  /** 自动化/调试钩子（app.js 注册，e2e 直接访问） */
+  __topo?: any;
+  /** e2e 注入的自动化开关与调用计数 */
+  __autoYes?: any;
+  __deployCalls?: any;
+  __discoCalls?: any;
+  __iaCalls?: any;
+  __pnCalls?: any;
+  __protoRec?: any;
 }
 
 declare var XLSX: any;

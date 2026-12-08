@@ -1,3 +1,4 @@
+// @ts-check
 // 调试：浏览器内 SVG → canvas 渲染
 'use strict';
 const puppeteer = require('puppeteer-core');
@@ -6,7 +7,7 @@ const fs = require('fs');
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    headless: 'new', args: ['--disable-gpu', '--no-sandbox']
+    headless: true, args: ['--disable-gpu', '--no-sandbox']
   });
   const page = await browser.newPage();
   await page.goto('file:///D:/pi/top/nettopo/test/e2e.html', { waitUntil: 'load' });

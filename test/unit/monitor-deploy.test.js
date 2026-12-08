@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：配置下发与拓扑发现
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -14,8 +15,8 @@ const {
 } = H;
 
 module.exports = async function run() {
-  const { MonitorManager, sanitizeFilename } = require('../../js/monitor.js');
-  const { EventEmitter } = require('events');
+  const { MonitorManager, sanitizeFilename } = /** @type {any} */ (require('../../js/monitor.js'));
+  const { EventEmitter } = /** @type {any} */ (require('events'));
 
     console.log('== 回归：配置变更下发——会话状态机 runDeploy（mock Telnet 设备） ==');
     {
@@ -61,7 +62,7 @@ module.exports = async function run() {
           close: async () => { for (const s of socks) s.destroy(); await new Promise((res) => { server.close(res); setTimeout(res, 300); }); }
         };
       };
-      const { ShellManager: SM } = require('../../js/shell.js');
+      const { ShellManager: SM } = /** @type {any} */ (require('../../js/shell.js'));
       const mgr = new SM();
       const baseO = { protocol: 'telnet', host: '127.0.0.1', username: 'admin', waitMs: 300, cmdTimeoutMs: 3000, readyTimeoutMs: 4000 };
       const listen = (m) => new Promise((res) => m.server.listen(0, '127.0.0.1', res));
@@ -90,7 +91,7 @@ module.exports = async function run() {
       ok(m.st.cmds.length === 0, 'runDeploy：确认缺失时同样不建立会话');
       // 渲染层与主进程告警口径一致（各持一份实现，逐条对齐防漂移）
       {
-        const { warnHit, selfLockHit } = require('../../js/shell.js');
+        const { warnHit, selfLockHit } = /** @type {any} */ (require('../../js/shell.js'));
         let mm = 0;
         for (const ln of ['undo shutdown', 'undo snmp-agent', 'no ip route-static 0 0 0.0', 'clear counters', 'shutdown', 'do undo snmp-agent', 'enable', 'interface Gi0/1', 'description undo all ports']) {
           const rend = U.checkChangeSet([ln]).warn.length > 0;
@@ -104,7 +105,7 @@ module.exports = async function run() {
       // AI 助手 auto 模式的专用确认类（aiConfirmHit）：账号/口令/SNMP 凭据/ACL/远程拷贝/外连——
       // 提示注入诱导 LLM 生成「非破坏性但开后门」的命令，auto 直执行前必须降级人工确认
       {
-        const { aiConfirmHit, forbiddenHit } = require('../../js/shell.js');
+        const { aiConfirmHit, forbiddenHit } = /** @type {any} */ (require('../../js/shell.js'));
         const need = ['username backdoor password Secret9', 'local-user admin password cipher X',
           'copy running-config tftp://1.2.3.4/', 'snmp-agent community read Public',
           'aaa authentication login default local', 'ip acl number 3000', 'ssh admin@10.1.1.1',
@@ -243,7 +244,7 @@ module.exports = async function run() {
       ok(m.st.cmds.indexOf('display current-configuration') < 0, '前置命令失败后不再下发后续命令');
       await m.close();
 
-      ok((function () { const { DEPLOY_VENDORS } = require('../../js/config-deploy.js'); return Object.keys(DEPLOY_VENDORS).join(',') === 'huawei,h3c,cisco,ruijie'; })(),
+      ok((function () { const { DEPLOY_VENDORS } = /** @type {any} */ (require('../../js/config-deploy.js')); return Object.keys(DEPLOY_VENDORS).join(',') === 'huawei,h3c,cisco,ruijie'; })(),
         '厂家口径表：主进程与渲染层同为 4 家网络设备口径（FRR 10 直连 daemon vty 已无配置模式，不建口径）');
       // FRR 真机错误行格式：`% [ZEBRA] Unknown command: …`（% 后带守护进程标签）必须被识别为设备报错
       {
@@ -281,12 +282,12 @@ module.exports = async function run() {
 
     console.log('== 回归：配置变更下发——审计记录库 DeployStore（新功能） ==');
     {
-      const { DeployStore, maskSecrets, deployVendor } = require('../../js/config-deploy.js');
+      const { DeployStore, maskSecrets, deployVendor } = /** @type {any} */ (require('../../js/config-deploy.js'));
       ok(maskSecrets('local-user admin password cipher %^%#abc').text === 'local-user admin password ****', '打码：password cipher 链式写法整段打码');
       ok(maskSecrets('snmp-server community public RO').text === 'snmp-server community ****', '打码：community 打码');
       ok(maskSecrets('set auth-key 123456').text === 'set auth-key ****', '打码：auth-key 打码');
       ok(maskSecrets('interface Vlanif30').masked === false && maskSecrets(' description -> password-port').masked === false, '打码：普通行与词内 password 不误伤');
-      const { maskExactSecrets, stripAnsiOsc } = require('../../js/config-deploy.js');
+      const { maskExactSecrets, stripAnsiOsc } = /** @type {any} */ (require('../../js/config-deploy.js'));
       eq(maskExactSecrets('hostname R1-Core-01 MAC aa:bb:cc', ['a']), 'hostname R1-Core-01 MAC aa:bb:cc', '精确打码：短口令（1 字符）不破坏正文');
       eq(maskExactSecrets('user Abcd!1234', ['Abcd!1234']), 'user ******', '精确打码：长口令仍替换');
       eq(stripAnsiOsc('\u001b]3008;start=x\u0007hostname R1'), 'hostname R1', 'OSC 3008 控制序列清洗');

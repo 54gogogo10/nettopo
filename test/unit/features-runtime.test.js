@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：事件/检索/容量/取证/台账
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -16,7 +17,7 @@ const {
 module.exports = async function run() {
     console.log('== 回归：事件时间线确认与备注（新功能） ==');
     {
-      const A = require('../../js/event-ack.js');
+      const A = /** @type {any} */ (require('../../js/event-ack.js'));
       const evs = [
         { ts: 1000, type: 'offline', detail: '探测失败' },
         { ts: 2000, type: 'recovery', detail: '探测恢复在线' },
@@ -46,9 +47,9 @@ module.exports = async function run() {
 
     /* ================= 事件时间线归档（js/event-archive.js）：重启不丢 ================= */
     {
-      const EA = require('../../js/event-archive.js');
-      const A = require('../../js/event-ack.js');
-      const os = require('os');
+      const EA = /** @type {any} */ (require('../../js/event-archive.js'));
+      const A = /** @type {any} */ (require('../../js/event-ack.js'));
+      const os = /** @type {any} */ (require('os'));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-evt-'));
       const file = path.join(dir, 'monitor-events.json');
       // 入账 → 确认留痕 → 落盘 → 重新加载：重启后事件与确认状态都在
@@ -107,9 +108,9 @@ module.exports = async function run() {
 
     /* ================= CLI 备份口径（cli.js）：易变行规则同源 + 无变化不新增 ================= */
     {
-      const cli = require('../../cli.js');
-      const cb = require('../../js/config-backup.js');
-      const os = require('os');
+      const cli = /** @type {any} */ (require('../../cli.js'));
+      const cb = /** @type {any} */ (require('../../js/config-backup.js'));
+      const os = /** @type {any} */ (require('os'));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-cli-'));
       // 规则来源：与 GUI 同一份 settings.json configIgnoreRules（字符串正则数组）；缺失/损坏/非数组一律回落内置默认
       fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ configIgnoreRules: ['^clock \\d{2}:\\d{2}'] }), 'utf8');
@@ -148,8 +149,8 @@ module.exports = async function run() {
 
     /* ================= 设备监控接统一凭据库（monitor.js credId 解析） ================= */
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const os = require('os');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const os = /** @type {any} */ (require('os'));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntmon-cred-'));
       const stubShell = { on() {}, connect() { return { ok: true, id: 's1' }; }, close() {}, trustFingerprint() { return true; } };
       const CRED = { username: 'netops', password: 'secret', protocol: 'ssh', port: 2222, privateKey: 'KEYPEM', keyPassphrase: 'kp' };
@@ -182,7 +183,7 @@ module.exports = async function run() {
 
     /* ================= 设备级告警通知聚合（js/notify-merge.js） ================= */
     {
-      const NM = require('../../js/notify-merge.js');
+      const NM = /** @type {any} */ (require('../../js/notify-merge.js'));
       eq(NM.kindOf('网络拓扑管理软件 · 接口离线'), '接口离线', '分类：从标题提取类型名');
       eq(NM.kindOf('无分隔符标题'), '无分隔符标题', '分类：无「·」时整题作类型');
       const agg = new NM.NotifyAggregator({ windowMs: 60000, maxPerDevice: 3 });
@@ -226,9 +227,9 @@ module.exports = async function run() {
 
     /* ================= 磁盘字节配额（js/disk-quota.js + 配置备份库全库配额） ================= */
     {
-      const DQ = require('../../js/disk-quota.js');
-      const cb = require('../../js/config-backup.js');
-      const os = require('os');
+      const DQ = /** @type {any} */ (require('../../js/disk-quota.js'));
+      const cb = /** @type {any} */ (require('../../js/config-backup.js'));
+      const os = /** @type {any} */ (require('os'));
       // 模块：记账 / 超限拒绝不记账 / 释放不减到负 / 下限回落（配额下限 1MB，测试值须 ≥ 下限）
       const q = new DQ.DiskQuota({ maxBytes: 1024 * 1024 });
       ok(q.check(600 * 1024) === true, '配额：配额内记账通过');
@@ -271,7 +272,7 @@ module.exports = async function run() {
 
     /* ================= 采集调度错峰与失败退避（monitor.js phaseOf / backoffFactor） ================= */
     {
-      const { phaseOf, backoffFactor } = require('../../js/monitor.js');
+      const { phaseOf, backoffFactor } = /** @type {any} */ (require('../../js/monitor.js'));
       // 相位：同 key 稳定、落在 [0, win)、不同 key 分散（批量启动不再同刻）
       eq(phaseOf('dev1@10.0.0.1', 8000), phaseOf('dev1@10.0.0.1', 8000), '错峰：同一任务每次启动相位一致');
       let inRange = true, distinct = new Set();
@@ -296,8 +297,8 @@ module.exports = async function run() {
 
     /* ================= 指标历史归档（monitor.js：性能页跨重启不清零） ================= */
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const os = require('os');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const os = /** @type {any} */ (require('os'));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntmon-hist-'));
       const stubShell = { on() {}, connect() { return { ok: true, id: 's1' }; }, close() {}, trustFingerprint() { return true; } };
       const fakeJob = () => ({
@@ -339,8 +340,8 @@ module.exports = async function run() {
 
     /* ================= NetFlow 小时快照（net-services.js：会话排行跨重启） ================= */
     {
-      const { NetServices } = require('../../js/net-services.js');
-      const os = require('os');
+      const { NetServices } = /** @type {any} */ (require('../../js/net-services.js'));
+      const os = /** @type {any} */ (require('os'));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntnf-hourly-'));
       const svc = new NetServices({ baseDir: dir });
       // 未启用 / 无会话：跳过不写空行
@@ -419,7 +420,7 @@ module.exports = async function run() {
 
     /* ================= 告警等级与分级提示音（js/alert-level.js） ================= */
     {
-      const A = require('../../js/alert-level.js');
+      const A = /** @type {any} */ (require('../../js/alert-level.js'));
       // 等级与排序：四级固定次序，非法值一律回退默认（脏设置只能影响自己那一项）
       eq(A.LEVELS.join(','), 'info,warning,critical,emergency', '等级：四级固定次序');
       ok(A.rankOf('info') < A.rankOf('warning') && A.rankOf('warning') < A.rankOf('critical') && A.rankOf('critical') < A.rankOf('emergency'), '排序：提示 < 警告 < 严重 < 紧急');
@@ -525,7 +526,7 @@ module.exports = async function run() {
 
     /* ================= 告警外发 Webhook（js/webhook-notify.js） ================= */
     {
-      const WHN = require('../../js/webhook-notify.js');
+      const WHN = /** @type {any} */ (require('../../js/webhook-notify.js'));
       // 配置归一化：URL 校验 / 格式白名单 / 钳制 / 脏数据逐字段回默认
       const c0 = WHN.normalizeWebhookCfg(null);
       eq(c0.enabled, false, '外发：默认未启用');
@@ -568,7 +569,7 @@ module.exports = async function run() {
       ok(WHN.dingtalkSign('SEC', 1000) !== WHN.dingtalkSign('SEC', 2000), '签名：钉钉随时间变化');
       ok(WHN.feishuSign('SEC', 1000) !== WHN.feishuSign('SEC', 2000), '签名：飞书随时间变化');
       // postJson：本地 HTTP 假接收端（收包断言 + 2xx/5xx/坏地址三分支）
-      const http = require('http');
+      const http = /** @type {any} */ (require('http'));
       const got = [];
       const srv = http.createServer((req, res) => {
         let n = 0; const chunks = [];
@@ -615,9 +616,9 @@ module.exports = async function run() {
 
     /* ================= NetFlow / IPFIX 收集器（js/svc-netflow.js + net-services 集成） ================= */
     {
-      const dgram = require('dgram');
-      const { NetflowServer, parseNetflowPacket } = require('../../js/svc-netflow.js');
-      const { normalizeConfig } = require('../../js/net-services.js');
+      const dgram = /** @type {any} */ (require('dgram'));
+      const { NetflowServer, parseNetflowPacket } = /** @type {any} */ (require('../../js/svc-netflow.js'));
+      const { normalizeConfig } = /** @type {any} */ (require('../../js/net-services.js'));
       // —— 包构造器 ——
       const ipBytes = (s) => s.split('.').map(Number);
       function v5Packet(flows) {
@@ -824,7 +825,7 @@ module.exports = async function run() {
 
     /* ================= 端到端链路连通性监测：路径与判定（js/link-path.js） ================= */
     {
-      const L = require('../../js/link-path.js');
+      const L = /** @type {any} */ (require('../../js/link-path.js'));
       const g = {
         nodes: [
           { id: 'a', name: 'SW1', mgmt: '10.0.0.1' },
@@ -959,7 +960,7 @@ module.exports = async function run() {
 
     /* ================= 端到端链路连通性监测：调度器（js/link-monitor.js） ================= */
     {
-      const { LinkMonitor, mapLimit, probeLocal } = require('../../js/link-monitor.js');
+      const { LinkMonitor, mapLimit, probeLocal } = /** @type {any} */ (require('../../js/link-monitor.js'));
       const mkTask = (over) => Object.assign({
         id: 'k1', name: '测试链路', kind: 'link', enabled: true, intervalSec: 60, timeoutMs: 1000,
         failThreshold: 1, okThreshold: 1, baselineFirst: true,

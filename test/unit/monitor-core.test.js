@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：设备监控核心
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -15,7 +16,7 @@ const {
 
 module.exports = async function run() {
   {
-    const { MonitorManager, sanitizeFilename } = require('../../js/monitor.js');
+    const { MonitorManager, sanitizeFilename } = /** @type {any} */ (require('../../js/monitor.js'));
     // 0b) verifyFingerprint 只读查询（fp 省略）：交互式首连静默放行判定，不写库
     {
       const fpSelf = { trusted: new Map(), _saveTrust: () => { fpSelf.saved = true; } };
@@ -77,12 +78,14 @@ module.exports = async function run() {
     mgr._onOutput('s1', 'x'.repeat(300 * 1024));
     ok(job.lineBuf.length <= 256 * 1024, '无换行超长输出被强制断行（lineBuf 不超限，实际 ' + job.lineBuf.length + '）');
     // 4) 首连指纹自动信任并发出 trust 事件（主进程据此弹系统通知）
+    /** @type {any} 信任事件载荷（由 mgr.on('trust') 回调异步写入） */
     let trustEvt = null;
     mgr.on('trust', (i) => { trustEvt = i; });
     mgr._handleFingerprint(job, { fp: 'SHA256:test' });
     ok(trustEvt && trustEvt.fp === 'SHA256:test' && trustEvt.host === '10.0.0.1', '首连信任触发 trust 事件');
     eq(mgr.trusted.get('10.0.0.1'), 'SHA256:test', '指纹已记录');
     // 5) 指纹变化拒绝连接且不篡改已信任记录
+    /** @type {any} 错误状态事件载荷（由 mgr.on('status') 回调异步写入） */
     let errEvt = null;
     mgr.on('status', (i) => { if (i.state === 'error') errEvt = i; });
     mgr._handleFingerprint(job, { fp: 'SHA256:other' });
@@ -136,7 +139,7 @@ module.exports = async function run() {
     }
     // 7) cleanBackupLines：系统视图提示符（[SW1]）/ Telnet 协商残渣粘连行（<SW1>\uFFFD..x(）必须剔除
     {
-      const { cleanBackupLines } = require('../../js/monitor.js');
+      const { cleanBackupLines } = /** @type {any} */ (require('../../js/monitor.js'));
       const cmds2 = ['screen-length 0 temporary', 'display current-configuration'];
       const got = cleanBackupLines([
         '[SW1]',                                       // 系统视图提示符（旧正则漏剔）
@@ -155,7 +158,7 @@ module.exports = async function run() {
     }
     // 8) cleanBackupLines：命令回显折行/分片残片（一条命令显示成很多行）剔除
     {
-      const { cleanBackupLines } = require('../../js/monitor.js');
+      const { cleanBackupLines } = /** @type {any} */ (require('../../js/monitor.js'));
       const cmds3 = ['screen-length 0 temporary', 'display current-configuration'];
       const got = cleanBackupLines([
         '<SW1>display current-configur',  // 折行首片（含提示符）
@@ -172,7 +175,7 @@ module.exports = async function run() {
     }
     // 9) cleanBackupLines：Telnet 回显残片粘连提示符（Cisco 形态 R1#…）/行尾协商误码残渣/短残片/More 分页行剔除
     {
-      const { cleanBackupLines } = require('../../js/monitor.js');
+      const { cleanBackupLines } = /** @type {any} */ (require('../../js/monitor.js'));
       const cmds9 = ['display current-configuration'];
       const got = cleanBackupLines([
         'R1#display cur',                        // Cisco 形态提示符+回显首片（无 <>/[] 包裹，旧规则漏剔）
@@ -198,8 +201,8 @@ module.exports = async function run() {
     }
     // 10) own 独立备份会话：分包回显按行组包（Telnet 回显被 TCP/协商字节切碎）+ 只采集命令下发后的输出
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const tmpO = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-ownbk-'));
       const storeO = new ConfigBackupStore(path.join(tmpO, 'cfg'));
       const outLns = [], writes = [];
@@ -242,8 +245,8 @@ module.exports = async function run() {
     }
     // 11) own 独立备份会话（SSH）：回显被 SSH 通道数据切碎/CRLF 跨块切断/MOTD 与提示符重印不落盘
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const tmpS = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-sshbk-'));
       const storeS = new ConfigBackupStore(path.join(tmpS, 'cfg'));
       const outS = [];
@@ -297,8 +300,8 @@ module.exports = async function run() {
     }
     // 12) shared 复用监控会话（SSH）：上一轮提示符残段 + 备份命令碎片回显不落盘
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const tmpH = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-shbk-'));
       const storeH = new ConfigBackupStore(path.join(tmpH, 'cfg'));
       const outH = [];
@@ -341,8 +344,8 @@ module.exports = async function run() {
     }
     // 13) shared 备份排空：上一条监控命令输出仍在流动（More/尾部行）不混入；排空后迟到的监控/连接时命令回显行被过滤名单剔除
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const tmpD = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-shdr-'));
       const storeD = new ConfigBackupStore(path.join(tmpD, 'cfg'));
       const outD = [];
@@ -389,8 +392,8 @@ module.exports = async function run() {
     // 14) 会话备份分页自动翻页（真机回归）：华为/H3C 未关分页时，More 提示（不带换行的半行）自动补空格翻页，
     //     备份不得截断在第一屏（云路由 running-config 首屏即断的实测缺陷），标记行本身不落备份
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const tmpP = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-shpg-'));
       const storeP = new ConfigBackupStore(path.join(tmpP, 'cfg'));
       const outP = [];

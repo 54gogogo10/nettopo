@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：配置生成、VSDX/PDF 与打包回归
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -359,8 +360,8 @@ console.log('== 打包配置 ==');
 
 console.log('== 备份管理（本地备份库） ==');
 {
-  const os = require('os');
-  const { BackupStore } = require('../../js/backup-store.js');
+  const os = /** @type {any} */ (require('os'));
+  const { BackupStore } = /** @type {any} */ (require('../../js/backup-store.js'));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-bk-'));
   const B = new BackupStore(tmp);
   const cleanup = () => { try { rmTmp(tmp); } catch (e) { /* ignore */ } };

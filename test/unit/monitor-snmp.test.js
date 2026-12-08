@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：SNMP 接口流量与资源采集
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -14,17 +15,17 @@ const {
 } = H;
 
 module.exports = async function run() {
-  const { MonitorManager, sanitizeFilename } = require('../../js/monitor.js');
-  const { EventEmitter } = require('events');
+  const { MonitorManager, sanitizeFilename } = /** @type {any} */ (require('../../js/monitor.js'));
+  const { EventEmitter } = /** @type {any} */ (require('events'));
 
     console.log('== 回归：SNMP ifTable 接口流量采集（新功能） ==');
     {
-      const os = require('os');
-      const dgram = require('dgram');
+      const os = /** @type {any} */ (require('os'));
+      const dgram = /** @type {any} */ (require('dgram'));
       const {
         MonitorManager, snmpWalk, rateBps, errRatePps, ifErrOver,
         OID_IF_DESCR, OID_IF_SPEED, OID_IF_OPER, OID_IF_HCIN, OID_IF_HCOUT, OID_IF_INERR, OID_IF_OUTERR
-      } = require('../../js/monitor.js');
+      } = /** @type {any} */ (require('../../js/monitor.js'));
       // 速率计算
       eq(rateBps(12500000, 10000000, 10), 2000000, '速率 = Δ计数×8/Δ秒');
       eq(rateBps(1000, 2000, 10), null, '计数器回绕（负差）返回 null');
@@ -147,7 +148,7 @@ module.exports = async function run() {
       eq(w.varbinds[2].value, 'GE0/0/3', 'OCTET STRING 值正确');
       // MonitorManager 端到端：任务级采集 + 速率 + 状态事件
       const tmpIf = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-if-'));
-      const { EventEmitter } = require('events');
+      const { EventEmitter } = /** @type {any} */ (require('events'));
       const stubShell = new EventEmitter();
       stubShell.connect = () => ({ ok: true, id: 'if1' });
       stubShell.write = () => {}; stubShell.close = () => {}; stubShell.trustFingerprint = () => true;
@@ -223,11 +224,11 @@ module.exports = async function run() {
 
     console.log('== 回归：SNMP 重启检测与 CPU/内存采集（新功能） ==');
     {
-      const os = require('os');
-      const dgram = require('dgram');
+      const os = /** @type {any} */ (require('os'));
+      const dgram = /** @type {any} */ (require('dgram'));
       const {
         MonitorManager, snmpGetValue, fmtUptimeTicks, OID_SYSUPTIME
-      } = require('../../js/monitor.js');
+      } = /** @type {any} */ (require('../../js/monitor.js'));
       // TimeTicks → 运行时长
       eq(fmtUptimeTicks(100 * 86400 * 12 + 100 * 3600 * 3 + 100 * 60 * 5), '12天3小时', 'TimeTicks → 天小时');
       eq(fmtUptimeTicks(100 * 3600 * 5 + 100 * 60 * 20), '5小时20分', 'TimeTicks → 小时分');
@@ -312,7 +313,7 @@ module.exports = async function run() {
       ok(!g3.ok, '子树外 OID 返回失败');
       // MonitorManager 端到端：性能采样 + 重启检测 + perfHistory
       const tmpPf = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-pf-'));
-      const { EventEmitter } = require('events');
+      const { EventEmitter } = /** @type {any} */ (require('events'));
       const stubShell2 = new EventEmitter();
       stubShell2.connect = () => ({ ok: true, id: 'pf1' });
       stubShell2.write = () => {}; stubShell2.close = () => {}; stubShell2.trustFingerprint = () => true;

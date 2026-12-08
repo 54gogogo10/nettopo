@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：监控/备份/协议功能回归
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -14,8 +15,8 @@ const {
 } = H;
 
 module.exports = async function run() {
-  const { MonitorManager, sanitizeFilename } = require('../../js/monitor.js');
-  const { EventEmitter } = require('events');
+  const { MonitorManager, sanitizeFilename } = /** @type {any} */ (require('../../js/monitor.js'));
+  const { EventEmitter } = /** @type {any} */ (require('events'));
 
     console.log('== 回归：isValidImg 收紧与节点图标口径统一（R4/F-2②③） ==');
     {
@@ -39,8 +40,8 @@ module.exports = async function run() {
 
     console.log('== 回归：删除错误如实上报（R4/L-8） ==');
     {
-      const os = require('os');
-      const { BackupStore } = require('../../js/backup-store.js');
+      const os = /** @type {any} */ (require('os'));
+      const { BackupStore } = /** @type {any} */ (require('../../js/backup-store.js'));
       const dir8 = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-rm8-'));
       const store8 = new BackupStore(dir8);
       store8.save('A', 'manual'); store8.save('B', 'manual');
@@ -54,10 +55,10 @@ module.exports = async function run() {
     {
       // 确定性失败模拟：合法备份名处放同位名目录 → unlink 必失败（Linux EISDIR / Windows EPERM），
       // 断言错误如实携带码值而非谎报「不存在」
-      const os = require('os');
+      const os = /** @type {any} */ (require('os'));
       const dir9 = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-bk9-'));
       fs.mkdirSync(path.join(dir9, '备份_20990101_000000.nettopo'));
-      const { BackupStore } = require('../../js/backup-store.js');
+      const { BackupStore } = /** @type {any} */ (require('../../js/backup-store.js'));
       const store9 = new BackupStore(dir9);
       const rr = store9.remove('备份_20990101_000000.nettopo');
       ok(rr.ok === false && !/不存在/.test(rr.error), '删除失败的错误如实上报而非「不存在」（' + rr.error + '）');
@@ -67,9 +68,9 @@ module.exports = async function run() {
     /* ================= 回归（R4 审查修复项） ================= */
     console.log('== 回归：config-backup 目录穿越（R4/F-1） ==');
     {
-      const os = require('os');
+      const os = /** @type {any} */ (require('os'));
       const cbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-cb-'));
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const store = new ConfigBackupStore(cbDir);
       const rs = store.save('..', '..', 'sysname SW1\nreturn');
       ok(rs.ok === true, '.. 作为 device/host 仍可正常保存（不被误拒）');
@@ -100,7 +101,7 @@ module.exports = async function run() {
       await new Promise((res) => server.close(res));
     }
     {
-      const { Server } = require('ssh2');
+      const { Server } = /** @type {any} */ (require('ssh2'));
       const hostKey = fs.readFileSync(path.join(root, 'node_modules', 'ssh2', 'test', 'fixtures', 'ssh_host_rsa_key'));
       const socks = [];
       const server = new Server({ hostKeys: [hostKey] }, (client) => {
@@ -166,10 +167,12 @@ module.exports = async function run() {
 
     // RFC 4256 数量契约（R4/L-3）：多提示服务器下应答数必须等于提示数、密码只进口令位
     {
-      const { Server } = require('ssh2');
+      const { Server } = /** @type {any} */ (require('ssh2'));
       const hostKey = fs.readFileSync(path.join(root, 'node_modules', 'ssh2', 'test', 'fixtures', 'ssh_host_rsa_key'));
       const socks = [];
+      /** @type {any} 服务端收到的 KI 应答（由认证回调写入） */
       let got = null;
+      /** @type {boolean} 是否完成认证（由 ready 回调写入） */
       let connected = false;
       const server = new Server({ hostKeys: [hostKey] }, (client) => {
         client.on('error', () => {});
@@ -193,7 +196,7 @@ module.exports = async function run() {
       await waitFor(() => statuses.some(s => s.state === 'fingerprint'), 4000);
       ok(mgr.trustFingerprint('127.0.0.1', true), 'KI 测试指纹确认放行');
       await waitFor(() => connected || ends.length, 6000);
-      ok(connected === true, '双提示 keyboard-interactive 认证成功（旧实现固定回 1 个应答必败）');
+      ok(connected, '双提示 keyboard-interactive 认证成功（旧实现固定回 1 个应答必败）');
       ok(got !== null && got.n === 2 && got.first === '' && got.second === 'secret',
         '应答数==提示数且密码只进 Password 位（' + JSON.stringify(got) + '）');
       mgr.close(r.id);
@@ -203,13 +206,13 @@ module.exports = async function run() {
 
     // SSH 公钥认证（R4 新功能）：PKCS#8 私钥完成认证（服务端仅放行 publickey）
     {
-      const { generateKeyPairSync } = require('crypto');
+      const { generateKeyPairSync } = /** @type {any} */ (require('crypto'));
       const { privateKey: privPem } = generateKeyPairSync('rsa', {
         modulusLength: 2048,
         publicKeyEncoding: { type: 'spki', format: 'pem' },
         privateKeyEncoding: { type: 'pkcs1', format: 'pem' } // PKCS#1（ssh2 1.17 对 Node 生成的 PKCS#8 解析不支持）
       });
-      const { Server } = require('ssh2');
+      const { Server } = /** @type {any} */ (require('ssh2'));
       const hostKey = fs.readFileSync(path.join(root, 'node_modules', 'ssh2', 'test', 'fixtures', 'ssh_host_rsa_key'));
       const socks = [];
       const server = new Server({ hostKeys: [hostKey] }, (client) => {
@@ -244,9 +247,9 @@ module.exports = async function run() {
 
     // 监控私钥链路：start 接受私钥参数且 status() 不泄露机密字段
     {
-      const os = require('os');
+      const os = /** @type {any} */ (require('os'));
       const tmpM = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-mon-'));
-      const { MonitorManager } = require('../../js/monitor.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
       const mm = new MonitorManager(new ShellManager(), tmpM, path.join(tmpM, 'trust.json'));
       const rs = mm.start({
         key: 'devA@10.255.255.1', deviceId: 'devA', name: 'devA',
@@ -323,8 +326,8 @@ module.exports = async function run() {
 
     console.log('== 回归：SNMP v2c 编解码（新功能） ==');
     {
-      const { snmpGet, extractVersion, OID_SYSDESCR } = require('../../js/monitor.js');
-      const dgram = require('dgram');
+      const { snmpGet, extractVersion, OID_SYSDESCR } = /** @type {any} */ (require('../../js/monitor.js'));
+      const dgram = /** @type {any} */ (require('dgram'));
       const agent = dgram.createSocket('udp4');
       agent.on('message', (msg, rinfo) => {
         const tlv = (tag, body) => Buffer.concat([Buffer.from([tag, body.length]), body]);
@@ -355,8 +358,8 @@ module.exports = async function run() {
 
     console.log('== 回归：SNMP v2c request-id 编码（正数高位补零） ==');
     {
-      const { snmpGet, OID_SYSDESCR } = require('../../js/monitor.js');
-      const dgram = require('dgram');
+      const { snmpGet, OID_SYSDESCR } = /** @type {any} */ (require('../../js/monitor.js'));
+      const dgram = /** @type {any} */ (require('dgram'));
       const captured = [];
       const agent = dgram.createSocket('udp4');
       agent.on('message', (msg) => captured.push(msg));
@@ -375,8 +378,8 @@ module.exports = async function run() {
 
     console.log('== 回归：SNMP 响应 rid/community 校验（防伪造抢答） ==');
     {
-      const { snmpGet, snmpResponseMeta, OID_SYSDESCR } = require('../../js/monitor.js');
-      const dgram = require('dgram');
+      const { snmpGet, snmpResponseMeta, OID_SYSDESCR } = /** @type {any} */ (require('../../js/monitor.js'));
+      const dgram = /** @type {any} */ (require('dgram'));
       const tlv = (tag, body) => Buffer.concat([Buffer.from([tag, body.length]), body]);
       const val = Buffer.from('fake-agent', 'utf8');
       const vb = tlv(0x30, Buffer.concat([tlv(0x06, Buffer.from([43, 6, 1, 2, 1, 1, 1, 0])), tlv(0x04, val)]));
@@ -416,15 +419,15 @@ module.exports = async function run() {
 
     console.log('== 回归：备份自动合规巡检与 sysinfo（新功能） ==');
     {
-      const os = require('os');
-      const { MonitorManager, compileComplianceRules, runCompliance } = require('../../js/monitor.js');
+      const os = /** @type {any} */ (require('os'));
+      const { MonitorManager, compileComplianceRules, runCompliance } = /** @type {any} */ (require('../../js/monitor.js'));
       const rules = compileComplianceRules([{ id: 'r1', name: '必须NTP', pattern: 'ntp', negate: false }, { id: 'r2', name: '禁Telnet', pattern: 'telnet server enable', negate: true }]);
       ok(rules.length === 2 && typeof rules[0].re.test === 'function', '主进程侧规则编译可用');
       ok(compileComplianceRules([{ id: 'bad', name: '灾难回溯', pattern: '(a+)+$' }, { id: 'r1', name: 'NTP', pattern: 'ntp' }]).length === 1, '主进程侧嵌套量词规则同样被启发式拒绝');
       const rep = runCompliance('ntp-service unicast-server 1.1.1.1\n#\ntelnet server enable', rules);
       ok(rep.failed === 1 && rep.results[1].pass === false, '主进程侧检查口径与渲染层一致');
       const tmpC = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-cmp-'));
-      const { EventEmitter } = require('events');
+      const { EventEmitter } = /** @type {any} */ (require('events'));
       const stubShell = new EventEmitter();
       stubShell.connect = (opts) => { stubShell.lastConnect = opts; return { ok: true, id: 'x9' }; };
       stubShell.write = () => {}; stubShell.close = () => {}; stubShell.trustFingerprint = () => true;
@@ -452,7 +455,7 @@ module.exports = async function run() {
       await new Promise((res) => setTimeout(res, 300));
       ok(sys.length === 0, '无 SNMP agent 时识别静默不广播（不抛错）');
       // 回归：识别 GET 必须采用任务的自定义 snmpPort（实测发现漏传端口导致识别永远打默认 161）
-      const dg = require('dgram');
+      const dg = /** @type {any} */ (require('dgram'));
       const sysAgent = dg.createSocket('udp4');
       const tlvS = (tag, body) => Buffer.concat([Buffer.from([tag, body.length]), body]);
       sysAgent.on('message', (msg, rinfo) => {
@@ -484,8 +487,8 @@ module.exports = async function run() {
     /* ---------- 回归：输出关键字告警的预算截断（实测发现：小输出场景告警永不触发） ---------- */
     console.log('== 回归：输出关键字告警预算截断 ==');
     {
-      const os = require('os');
-      const { EventEmitter } = require('events');
+      const os = /** @type {any} */ (require('os'));
+      const { EventEmitter } = /** @type {any} */ (require('events'));
       const stub2 = new EventEmitter();
       stub2.connect = () => ({ ok: true, id: 'x' }); stub2.write = () => {}; stub2.close = () => {}; stub2.trustFingerprint = () => true;
       const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-alert-'));
@@ -667,7 +670,7 @@ module.exports = async function run() {
     // Web Shell 会话审计日志（新功能）
     console.log('== 回归：Web Shell 会话审计日志（新功能） ==');
     {
-      const os = require('os');
+      const os = /** @type {any} */ (require('os'));
       const tmpL = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-shlog-'));
       const socksL = [];
       const srvL = net.createServer((s) => {
@@ -711,7 +714,7 @@ module.exports = async function run() {
     // 群发结果对比（纯函数）+ 合规报告行构建
     console.log('== 回归：群发结果对比与合规报告行（新功能） ==');
     {
-      const { diffSessionOutputs, parseRecording } = require('../../js/shell-ui.js');
+      const { diffSessionOutputs, parseRecording } = /** @type {any} */ (require('../../js/shell-ui.js'));
       // 会话录像解析：meta / 只保留 out / 坏行跳过 / 时间排序 / 时长 / in 条目剔除
       const recLines = [
         JSON.stringify({ t: 0, dir: 'meta', d: JSON.stringify({ startedAt: 123 }) }),
@@ -751,8 +754,8 @@ module.exports = async function run() {
     // 在线率采样库（UptimeStore）
     console.log('== 回归：在线率采样库（新功能） ==');
     {
-      const os = require('os');
-      const { UptimeStore } = require('../../js/monitor.js');
+      const os = /** @type {any} */ (require('os'));
+      const { UptimeStore } = /** @type {any} */ (require('../../js/monitor.js'));
       const fU = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-up-')), 'up.json');
       const us = new UptimeStore(fU, { bucketMs: 100, keepMs: 7 * 86400000, maxKeys: 3 });
       const base = Math.floor(Date.now() / 100) * 100; // 对齐 100ms 桶，避免被 7 天保留期清掉
@@ -887,7 +890,7 @@ module.exports = async function run() {
       }
       // 渲染层与主进程两层清单必须同口径（各持一份实现，逐条对齐防漂移）
       {
-        const { forbiddenHit } = require('../../js/shell.js');
+        const { forbiddenHit } = /** @type {any} */ (require('../../js/shell.js'));
         let mismatch = 0;
         for (const ln of DANGER_WRAP.concat(LEGIT_KEEP, ['reload', 'undo shutdown', 'delete flash:/x']).concat(cs.map(l => l.text))) {
           if (!!forbiddenHit(ln) !== (U.checkChangeSet([ln]).ok === false)) mismatch++;

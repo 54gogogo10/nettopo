@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 分域测试共享装置
  *
  * 把原 test/run-tests.js 顶部的沙箱加载、断言计数、临时端口/目录助手集中到这里，
@@ -72,7 +73,7 @@ const freeTcpPort = () => new Promise((resolve, reject) => {
   const srv = net.createServer();
   srv.once('error', reject);
   srv.listen(0, '0.0.0.0', () => {
-    const p = srv.address().port;
+    const p = /** @type {any} */ (srv.address()).port;
     srv.close(() => resolve(p));
   });
 });

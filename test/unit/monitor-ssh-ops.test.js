@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：SFTP、指标采集与终端选项
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -14,8 +15,8 @@ const {
 } = H;
 
 module.exports = async function run() {
-  const { MonitorManager, sanitizeFilename } = require('../../js/monitor.js');
-  const { EventEmitter } = require('events');
+  const { MonitorManager, sanitizeFilename } = /** @type {any} */ (require('../../js/monitor.js'));
+  const { EventEmitter } = /** @type {any} */ (require('events'));
 
     console.log('== 回归：设备自定义字段与机柜 U 位视图（新功能） ==');
     {
@@ -145,8 +146,8 @@ module.exports = async function run() {
     // SFTP：远程文件浏览/上传/下载（注入 mock SSH client，验证 ShellManager 侧逻辑与路径白名单）
     console.log('== 回归：SFTP 远程文件管理（新功能） ==');
     {
-      const os = require('os');
-      const { ShellManager, sftpRemoteJoin, fmtSftpSize, cleanSftpRemotePath } = require('../../js/shell.js');
+      const os = /** @type {any} */ (require('os'));
+      const { ShellManager, sftpRemoteJoin, fmtSftpSize, cleanSftpRemotePath } = /** @type {any} */ (require('../../js/shell.js'));
       const tmpD = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-sftp-'));
       const rmD = () => { try { fs.rmSync(tmpD, { recursive: true, force: true }); } catch (e) { /* ignore */ } };
       // mock SFTP 通道：内存目录树 + fastGet/fastPut 落盘实现（open/协议层由 ssh2 自测覆盖）
@@ -237,9 +238,9 @@ module.exports = async function run() {
     // 服务器指标采集（SSH df/free/loadavg 解析 + 阈值判定 + _validate）与 HTTP 探测/证书到期
     console.log('== 回归：服务器指标采集与 HTTP 探测（新功能） ==');
     {
-      const { EventEmitter } = require('events');
-      const http = require('http');
-      const { MonitorManager, parseLinuxDf, parseLinuxFree, parseLinuxLoadavg, metricLevels, httpCheck, certDaysLeft } = require('../../js/monitor.js');
+      const { EventEmitter } = /** @type {any} */ (require('events'));
+      const http = /** @type {any} */ (require('http'));
+      const { MonitorManager, parseLinuxDf, parseLinuxFree, parseLinuxLoadavg, metricLevels, httpCheck, certDaysLeft } = /** @type {any} */ (require('../../js/monitor.js'));
 
       const dfOut = [
         'Filesystem     1024-blocks      Used Available Capacity Mounted on',
@@ -283,7 +284,7 @@ module.exports = async function run() {
       ok(metricLevels(null, {}).disk === null && metricLevels({}, null).mem === null, '阈值判定：空样本安全');
 
       // 环境传感器（ENTITY-SENSOR-MIB / RFC 3433）：四列 walk → 温度/风扇/功率 + 阈值级别
-      const { parseEnvSensors, envLevels, OID_ENV_TYPE, OID_ENV_SCALE, OID_ENV_PREC, OID_ENV_VALUE } = require('../../js/monitor.js');
+      const { parseEnvSensors, envLevels, OID_ENV_TYPE, OID_ENV_SCALE, OID_ENV_PREC, OID_ENV_VALUE } = /** @type {any} */ (require('../../js/monitor.js'));
       const envCol = (root, rows) => ({ ok: true, varbinds: rows.map(r => ({ oid: root + '.' + r[0], value: r[1] })) });
       // idx1 温度 46.2℃（462, precision=1）/ idx2 风扇 5760rpm / idx3 功率 125W / idx4 电压（不在三类中，忽略）
       const envMixed = parseEnvSensors(
@@ -356,13 +357,13 @@ module.exports = async function run() {
     // 编码选择（GBK 解码）、连接书签纯函数、告警静默/维护窗口、诊断工具箱、巡检数据导出
     console.log('== 回归：编码/书签/静默/诊断/巡检导出（新功能） ==');
     {
-      const { EventEmitter } = require('events');
-      const http = require('http');
-      const os = require('os');
-      const { makeDecoder } = require('../../js/shell.js');
-      const { sanitizeBookmark, bookmarkKey, parseBookmarkList } = require('../../js/shell-ui.js');
-      const { Maintenance, inWindow, parseHHMM } = require('../../js/maintenance.js');
-      const { isValidDiagHost, parsePortList, parsePingStats, tcpProbe, scanPorts, dnsLookup, ping, trace, expandScanTargets, parseLocalArp, scanSubnet, localArpTable } = require('../../js/diag.js');
+      const { EventEmitter } = /** @type {any} */ (require('events'));
+      const http = /** @type {any} */ (require('http'));
+      const os = /** @type {any} */ (require('os'));
+      const { makeDecoder } = /** @type {any} */ (require('../../js/shell.js'));
+      const { sanitizeBookmark, bookmarkKey, parseBookmarkList } = /** @type {any} */ (require('../../js/shell-ui.js'));
+      const { Maintenance, inWindow, parseHHMM } = /** @type {any} */ (require('../../js/maintenance.js'));
+      const { isValidDiagHost, parsePortList, parsePingStats, tcpProbe, scanPorts, dnsLookup, ping, trace, expandScanTargets, parseLocalArp, scanSubnet, localArpTable } = /** @type {any} */ (require('../../js/diag.js'));
 
       /* ---- 功能5：编码 ---- */
       let gbkOk = true;
@@ -421,7 +422,7 @@ module.exports = async function run() {
       ok(parsePingStats('garbage') === null, 'Ping 统计：无法解析返回 null');
       // 存活必须有证据：真机高并发扫描中出现过「退出码 0 但输出为空」的条目，
       // 只看退出码会把它们当成存活（同网段两次扫描 250 vs 17 台，前者大量条目无 RTT 无 MAC）
-      const { pingEvidenceAlive } = require('../../js/diag.js');
+      const { pingEvidenceAlive } = /** @type {any} */ (require('../../js/diag.js'));
       ok(pingEvidenceAlive('', null) === false && pingEvidenceAlive('', { sent: 1, received: null }) === false,
         '存活判定：输出为空/无统计时不判存活（真机误判回归）');
       ok(pingEvidenceAlive('', { sent: 1, received: 0 }) === false, '存活判定：received=0 不判存活');
@@ -508,7 +509,7 @@ module.exports = async function run() {
     // 终端搜索（本地化 addon 完整性）+ AI 日报每日调度时间计算
     console.log('== 回归：终端搜索与日报定时（新功能） ==');
     {
-      const SA = require('../../lib/xterm-addon-search.js');
+      const SA = /** @type {any} */ (require('../../lib/xterm-addon-search.js'));
       ok(typeof SA.SearchAddon === 'function', '终端搜索：UMD addon 可在 Node 加载');
       const addon = new SA.SearchAddon({ highlightLimit: 100 });
       ok(typeof addon.findNext === 'function' && typeof addon.findPrevious === 'function'
@@ -518,7 +519,7 @@ module.exports = async function run() {
       ok(shHtml.includes('lib/xterm-addon-search.js') && shHtml.includes('shSearchInput') && shHtml.includes('shSearchCount'),
         '终端搜索：shell.html 引入 addon 且搜索条元素齐全');
 
-      const { nextDailyRun } = require('../../js/maintenance.js');
+      const { nextDailyRun } = /** @type {any} */ (require('../../js/maintenance.js'));
       const now7 = new Date(2026, 0, 1, 7, 0, 0, 0).getTime();
       const today = nextDailyRun('08:30', now7);
       ok(today === new Date(2026, 0, 1, 8, 30, 0, 0).getTime(), '日报调度：当前时刻早于设定时间取今天');
@@ -534,7 +535,7 @@ module.exports = async function run() {
     // 标签恢复条目合并 + 快速命令面板（模糊评分 / 命令历史）
     console.log('== 回归：标签恢复与命令面板（新功能） ==');
     {
-      const { fuzzyScore, mergeCmdHistory, upsertRestoreEntry, sanitizeBookmark } = require('../../js/shell-ui.js');
+      const { fuzzyScore, mergeCmdHistory, upsertRestoreEntry, sanitizeBookmark } = /** @type {any} */ (require('../../js/shell-ui.js'));
       /* ---- 功能6：模糊评分 ---- */
       ok(fuzzyScore('', '任何文本') === 0, '面板评分：空查询匹配一切');
       ok(fuzzyScore('show', 'show version') === 160, '面板评分：前缀最高分');
@@ -581,7 +582,7 @@ module.exports = async function run() {
     // SSH 跳板机端到端：jump forwardOut 通道上完成目标握手
     console.log('== 回归：SSH 跳板机端到端（新功能） ==');
     {
-      const { Server } = require('ssh2');
+      const { Server } = /** @type {any} */ (require('ssh2'));
       const hostKey = fs.readFileSync(path.join(root, 'node_modules', 'ssh2', 'test', 'fixtures', 'ssh_host_rsa_key'));
       const mkAuthSsh = (passwd, onReady) => new Server({ hostKeys: [hostKey] }, (client) => {
         client.on('error', () => {});
@@ -631,10 +632,10 @@ module.exports = async function run() {
     // 监控任务跳板参数透传 + 指纹按事件主机放行
     console.log('== 回归：监控跳板透传与指纹主机（新功能） ==');
     {
-      const os = require('os');
-      const { EventEmitter } = require('events');
+      const os = /** @type {any} */ (require('os'));
+      const { EventEmitter } = /** @type {any} */ (require('events'));
       const tmpJ = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-jmp-'));
-      const { MonitorManager } = require('../../js/monitor.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
       const stubShell = new EventEmitter();
       stubShell.connect = (opts) => { stubShell.lastConnect = opts; return { ok: true, id: 'x1' }; };
       stubShell.write = () => {};

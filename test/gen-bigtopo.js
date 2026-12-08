@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 大型模拟拓扑生成器 —— 生成全套用于「显示验证」的测试文件
  *
  * 产出（默认写入 test/fixtures/，目录不存在自动创建）：
@@ -206,6 +207,7 @@ csNames.forEach((cs) => addLink(planAgg, cs, { aIfPfx: 'XGE', bIfPfx: 'XGE', bw:
 const X = { cloud: 0, er: 620, fw: 1240, cs: 1900, agg: 2760, acc: 3480, leaf: 4260 };
 const leafSpan = 110, accSpan = 150;
 // 每接入子块高 = max(接入行距, 叶子数×叶子行距)
+/** @type {any[]} 接入子块（渲染时补充 accNodeX/cy 坐标） */
 const accBlocks = accAll.map((acc) => ({ acc, h: Math.max(accSpan, acc.leaves.length * leafSpan) }));
 const aggBand = aggs.map((g, i) => {
   const blocks = accBlocks.filter((b) => g.accs.includes(b.acc));
@@ -285,7 +287,7 @@ addText(X.er, -bandH / 2 - 260, '双运营商出口');
 /* ---- 6) 故障标记（验证红线/图例计数）：1 条接入上联、1 条服务器链路（确定性选取） ---- */
 const downIds = [];
 {
-  const target = byName.get(aggs[2].accs[0].name);
+  const target = byName.get(/** @type {any} */ (aggs[2].accs[0]).name);
   const up = links.filter((l) => /^上联/.test(l.note || '') && (l.a === target.id || l.b === target.id));
   if (up[1]) downIds.push(up[1].id);   // 「上联备」中断：主链路仍在，显示上呈现局部故障
   const srvLink = links.find((l) => l.note === 'Bond-A');

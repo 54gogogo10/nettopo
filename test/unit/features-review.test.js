@@ -1,10 +1,11 @@
+// @ts-check
 /* NetTopo 分域测试：第七轮全面审查修复
  *
  * 由 test/run-tests.js 原段落机械拆分而来，断言与执行顺序保持不变。
  * 共享沙箱、断言计数与临时端口/目录助手见 _harness.js。
  */
 'use strict';
-const H = require('./_harness');
+const H = /** @type {any} */ (require('./_harness'));
 const {
   fs, path, os, net, vmx, root, sandbox,
   execFileSync, execSync, spawn,
@@ -75,10 +76,10 @@ module.exports = async function run() {
     ok(nodesTT[1].y > nodesTT[0].y, '三层布局：自定义类型节点归入接入层（不再原地不动）');
 
     /* ---- 主进程模块回归 ---- */
-    const V3b = require('../../js/snmp-v3.js');
-    const netX = require('net');
-    const osX = require('os');
-    const dgramX = require('dgram');
+    const V3b = /** @type {any} */ (require('../../js/snmp-v3.js'));
+    const netX = /** @type {any} */ (require('net'));
+    const osX = /** @type {any} */ (require('os'));
+    const dgramX = /** @type {any} */ (require('dgram'));
     const waitMsR7 = (ms) => new Promise(r => setTimeout(r, ms));
     const tmpR7 = fs.mkdtempSync(path.join(osX.tmpdir(), 'nettopo-r7-'));
     const tmpR7d = (p) => path.join(tmpR7, p);
@@ -105,7 +106,7 @@ module.exports = async function run() {
 
     // v3 Trap：伪造 noAuth 包在配置要求认证时拒收（安全级别以本端配置为准）
     {
-      const { TrapServer } = require('../../js/svc-trap.js');
+      const { TrapServer } = /** @type {any} */ (require('../../js/svc-trap.js'));
       const tsrv5 = new TrapServer({ baseDir: tmpR7d('trap5'), v3Users: [{ user: 'ops', authProto: 'sha', authPass: 'Auth1', privProto: 'aes', privPass: 'Priv1' }] });
       await tsrv5.start(0);
       const got5 = [];
@@ -129,13 +130,13 @@ module.exports = async function run() {
 
     // 诊断主机白名单拒绝 '-' 开头
     {
-      const diag1 = require('../../js/diag.js');
+      const diag1 = /** @type {any} */ (require('../../js/diag.js'));
       ok(diag1.isValidDiagHost('-n') === false && diag1.isValidDiagHost('10.0.0.1') === true, '诊断主机白名单：拒绝 - 开头（防 ping/tracert 选项注入）');
     }
 
     // 指纹确认归属过滤：后台自动信任不绕过 UI 人工确认
     {
-      const { ShellManager } = require('../../js/shell.js');
+      const { ShellManager } = /** @type {any} */ (require('../../js/shell.js'));
       const shm = new ShellManager({});
       let uiVerified = false, monVerified = false;
       shm._pendingVerify.set('h1', [
@@ -150,7 +151,7 @@ module.exports = async function run() {
 
     // RegexLab 并发批次互不干扰（当前索引闭包局部化）
     {
-      const { RegexLab } = require('../../js/regex-lab.js');
+      const { RegexLab } = /** @type {any} */ (require('../../js/regex-lab.js'));
       const lab = new RegexLab({ timeoutMs: 1200 });
       const [ra, rb] = await Promise.all([
         lab.run([{ pattern: '(x+)+y', op: 'test', text: 'x'.repeat(30) + 'z' }, { pattern: 'foo', op: 'test', text: 'foobar' }]),
@@ -163,7 +164,7 @@ module.exports = async function run() {
 
     // AI listModels：网络失败路径正常落定（fail 闭包不再引用未声明的 idleTimer）
     {
-      const { AiClient } = require('../../js/ai-llm.js');
+      const { AiClient } = /** @type {any} */ (require('../../js/ai-llm.js'));
       const ai1 = new AiClient({ baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'k', model: 'm', protocol: 'openai', connectTimeoutMs: 900 });
       const r1 = await ai1.listModels();
       ok(r1.ok === false && /网络错误|超时|无法连接到目标服务|域名无法解析|网络不可达/.test(String(r1.error)), 'AI 拉取模型：连接失败快速落定且错误文案已归一（不回显内网地址细节）');
@@ -172,7 +173,7 @@ module.exports = async function run() {
     // monitor OID 清洗：段值 > 2^32-1 拒绝（防 32 位编码静默截断成错误 OID）
     {
       const stub7 = new (require('events').EventEmitter)();
-      const { MonitorManager } = require('../../js/monitor.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
       const mm7 = new MonitorManager(stub7, tmpR7d('mlog'), tmpR7d('mtrust.json'));
       const v7 = mm7._validate({ key: 'k7@h', deviceId: 'k7', name: 'k7', protocol: 'ssh', host: 'h', port: 22, username: 'u', password: 'p', commands: ['c'], alerts: [], sysinfo: { enabled: true, version: 'v2c', community: 'public', perf: { enabled: true, cpuOid: '1.3.6.1.4.1.9999999999.1', memUsedOid: '1.3.6.1.4.1.9.1' } } });
       ok(v7.ok && v7.cfg.sysinfo.perf.cpuOid === '' && v7.cfg.sysinfo.perf.memUsedOid === '1.3.6.1.4.1.9.1', 'OID 清洗：段值 > 2^32-1 拒绝（防编码静默截断）');
@@ -180,7 +181,7 @@ module.exports = async function run() {
 
     // backup-store 相对路径：read/remove 与 save 行为一致
     {
-      const { BackupStore } = require('../../js/backup-store.js');
+      const { BackupStore } = /** @type {any} */ (require('../../js/backup-store.js'));
       const cwdPrev = process.cwd();
       process.chdir(tmpR7);
       try {
@@ -196,7 +197,7 @@ module.exports = async function run() {
 
     // syslog TCP：连接关闭 flush 无尾换行的最后一条
     {
-      const { SyslogServer } = require('../../js/svc-syslog.js');
+      const { SyslogServer } = /** @type {any} */ (require('../../js/svc-syslog.js'));
       // 必须校验启动结果并重试：start 失败时 srv6.port 仍是 0，直接 net.connect(0) 会抛未捕获
       // 'error'（EADDRNOTAVAIL）终结整个测试进程（历史上表现为「随机 1/3 概率整套挂掉」）
       let srv6 = null, st6 = null;
@@ -224,7 +225,7 @@ module.exports = async function run() {
 
     // FTP：TYPE 小写 / PWD 引号转义 / STOR 中途断开不入库 / fails 表封顶
     {
-      const { FtpServer } = require('../../js/svc-ftp.js');
+      const { FtpServer } = /** @type {any} */ (require('../../js/svc-ftp.js'));
       const frootX = tmpR7d('ftpX');
       const fsrvX = new FtpServer({ rootDir: frootX, username: 'op', password: 'pw' });
       await fsrvX.start(0);
@@ -278,8 +279,8 @@ module.exports = async function run() {
 
     // net-services：并发 applyConfig 串行化（无泄漏监听）+ listFiles .part 口径
     {
-      const { NetServices } = require('../../js/net-services.js');
-      const { ConfigBackupStore } = require('../../js/config-backup.js');
+      const { NetServices } = /** @type {any} */ (require('../../js/net-services.js'));
+      const { ConfigBackupStore } = /** @type {any} */ (require('../../js/config-backup.js'));
       const freeTcpR7 = () => new Promise((res) => { const s = netX.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
       const freeUdpR7 = () => new Promise((res) => { const s = dgramX.createSocket('udp4'); s.bind(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
       const mgrN = new NetServices({ baseDir: tmpR7d('nsv7'), configBackup: new ConfigBackupStore(tmpR7d('nsv7cb')) });
@@ -304,13 +305,13 @@ module.exports = async function run() {
   }
     // ========== 第二轮安全修复回归（重建：文件被误截断后按原断言名逐条恢复） ==========
     {
-      const V3 = require('../../js/snmp-v3.js');
-      const { TrapServer, parseTrapPacket } = require('../../js/svc-trap.js');
-      const { SyslogServer, parseSyslogMsg } = require('../../js/svc-syslog.js');
-      const { FtpServer } = require('../../js/svc-ftp.js');
-      const { isValidDiagHost } = require('../../js/diag.js');
-      const { normalizeConfig: normalizeNetSvc2 } = require('../../js/net-services.js');
-      const A2 = require('../../js/ai-llm.js');
+      const V3 = /** @type {any} */ (require('../../js/snmp-v3.js'));
+      const { TrapServer, parseTrapPacket } = /** @type {any} */ (require('../../js/svc-trap.js'));
+      const { SyslogServer, parseSyslogMsg } = /** @type {any} */ (require('../../js/svc-syslog.js'));
+      const { FtpServer } = /** @type {any} */ (require('../../js/svc-ftp.js'));
+      const { isValidDiagHost } = /** @type {any} */ (require('../../js/diag.js'));
+      const { normalizeConfig: normalizeNetSvc2 } = /** @type {any} */ (require('../../js/net-services.js'));
+      const A2 = /** @type {any} */ (require('../../js/ai-llm.js'));
       const r2d = path.join(root, 'test', '_r2_reg');
       rmTmp(r2d);
       fs.mkdirSync(r2d, { recursive: true });
@@ -395,7 +396,7 @@ module.exports = async function run() {
       ok(A2.validateBaseUrl('http://10.0.0.5:8000/v1') === 'http://10.0.0.5:8000/v1', 'M3：http 端点判定');
       ok(A2.validateBaseUrl('ftp://x/y') === '' && A2.validateBaseUrl('file:///etc/passwd') === '', 'M3：非 http(s) 端点判定');
       {
-        const p = require('path');
+        const p = /** @type {any} */ (require('path'));
         const allow = new Set(['index.html', 'shell.html', 'webview.html'].map(f => p.resolve('D:/app', f).toLowerCase()));
         const isAllowed = (raw) => {
           let u; try { u = new URL(String(raw)); } catch (e) { return false; }
@@ -471,8 +472,8 @@ module.exports = async function run() {
     }
     // ================= 第三轮审计修复回归（H1 / M9 / L17） ================= 
     {
-      const { SyslogServer } = require('../../js/svc-syslog.js');
-      const { TrapServer } = require('../../js/svc-trap.js');
+      const { SyslogServer } = /** @type {any} */ (require('../../js/svc-syslog.js'));
+      const { TrapServer } = /** @type {any} */ (require('../../js/svc-trap.js'));
       const capBase = path.join(root, 'test', '_r3_cap');
       rmTmp(capBase);
       // H1：主机目录封顶必须能回收名额——旧实现「满员即永久丢弃」会让一次伪造 HOST 冲刷之后
@@ -534,7 +535,7 @@ module.exports = async function run() {
       await sRate.stop();
       // 占用一个 UDP 端口后启动必然失败：必须如实返回 ok:false 且 port 仍为 0（调用方据此重试/报错），
       // 绝不能返回一个「成功」却带着 port=0 的假状态（旧用例的崩溃正是照 port=0 连接引发的）
-      const dgramM = require('dgram');
+      const dgramM = /** @type {any} */ (require('dgram'));
       const occupy = dgramM.createSocket('udp4');
       // 占用 127.0.0.1（服务缺省回环绑定地址）：占用 0.0.0.0 时 Windows 允许再绑 127.0.0.1 同端口
       await new Promise((res) => occupy.bind(0, '127.0.0.1', res));
@@ -604,16 +605,16 @@ module.exports = async function run() {
     }
     // ================= 第三轮审计修复回归（第二轮：L2/VSDX/L10/L14/M1/M2/M3） ================= 
     {
-      const { MonitorManager } = require('../../js/monitor.js');
-      const V3 = require('../../js/snmp-v3.js');
-      const { RegexLab } = require('../../js/regex-lab.js');
+      const { MonitorManager } = /** @type {any} */ (require('../../js/monitor.js'));
+      const V3 = /** @type {any} */ (require('../../js/snmp-v3.js'));
+      const { RegexLab } = /** @type {any} */ (require('../../js/regex-lab.js'));
       const r3dir = path.join(root, 'test', '_r3b');
       rmTmp(r3dir);
       fs.mkdirSync(r3dir, { recursive: true });
 
       // ---- L11 残留：Release 同挂新旧便携版时不得挑中旧包（旧实现取「第一个 -portable.exe」） ----
       {
-        const { pickAssets } = require('../../js/updater.js');
+        const { pickAssets } = /** @type {any} */ (require('../../js/updater.js'));
         const mkA = (n) => ({ name: n, size: 1234, browser_download_url: 'https://example/' + n });
         const relMix = { tag_name: 'v1.0.0-20260910a', assets: [
           mkA('网络拓扑管理软件-1.0.0-20260908b-portable.exe'),
@@ -650,7 +651,7 @@ module.exports = async function run() {
       ok(revoked.removed === true && mon2.trustList().items.length === 0, 'L5：按 host 撤销时连同该主机的各端口记录一并撤销');
 
       // ---- M3 KDF：与原 1MB 扩展算法逐字节一致（互操作），且随机 engineID 不再触发 1MB 开销 ----
-      const cryptoX = require('crypto');
+      const cryptoX = /** @type {any} */ (require('crypto'));
       const refKul = (pwd, eidHex, algo) => {
         const hn = algo === 'sha' ? 'sha1' : 'md5';
         const p = Buffer.from(pwd, 'utf8'); const e = Buffer.from(eidHex, 'hex');
@@ -702,7 +703,7 @@ module.exports = async function run() {
     }
     // ================= 厂商 SNMP 参数预设 + 换算语义（本轮新增） ================= 
     {
-      const { cpuPctOf, memPctOf, MEM_MODES } = require('../../js/monitor.js');
+      const { cpuPctOf, memPctOf, MEM_MODES } = /** @type {any} */ (require('../../js/monitor.js'));
       const vs = U.SNMP_VENDORS;
       ok(Array.isArray(vs) && vs.length >= 12, '厂商预设：覆盖厂家数 ≥12（当前 ' + vs.length + ' 家）');
       const keys = vs.map(v => v.key), ents = vs.map(v => v.enterprise);
