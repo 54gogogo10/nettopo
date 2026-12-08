@@ -11,7 +11,7 @@
 | @xterm/xterm | 6.0.0 | MIT | Web Shell 终端 | `lib/LICENSE.xterm.txt` |
 | @xterm/addon-fit | 0.11.0 | MIT | 终端自适应尺寸 | `lib/LICENSE.xterm.txt` |
 | @xterm/addon-search | 手工内置 | MIT | 终端搜索 | `lib/LICENSE.addon-search.txt` |
-| Electron | 43.3.0 | MIT | 桌面运行时 | 产物内 `LICENSE.electron.txt` |
+| Electron | 43.9.1 | MIT | 桌面运行时 | 产物内 `LICENSE.electron.txt` |
 | Chromium 及其捆绑组件 | 随 Electron | BSD-3/Apache-2.0/MPL 等宽松许可 | 渲染引擎 | 产物内 `LICENSES.chromium.html` |
 | ssh2 | 1.17.0 | MIT | SSH/Telnet（Telnet 为本模块自实现） | `node_modules/ssh2/package.json`（licenses 字段） |
 | asn1（ssh2 依赖） | 0.2.x | MIT | SSH ASN.1 解析 | 随源分发 |
@@ -24,7 +24,7 @@
 
 | 组件 | 版本 | 许可证 | 用途 |
 |---|---|---|---|
-| electron-builder | 26.15.3 | MIT | 便携版打包（其捆绑的 NSIS/7-Zip/app-builder 等工具均为 zlib、MIT、Unlicense 类宽松许可） |
+| electron-builder | 26.18.0 | MIT | 便携版打包（其捆绑的 NSIS/7-Zip/app-builder 等工具均为 zlib、MIT、Unlicense 类宽松许可） |
 | @electron/fuses | 2.1.3 | MIT | Electron 运行时特性开关 |
 | @xterm/xterm / @xterm/addon-fit（npm 源） | 6.0.0 / 0.11.0 | MIT | `lib/` 内置副本的升级来源 |
 
