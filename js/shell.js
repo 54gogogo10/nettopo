@@ -8,7 +8,7 @@ const path = require('path');
 const net = require('net');
 const { StringDecoder } = require('string_decoder');
 const { Client } = require('ssh2');
-const { maskSecrets: maskSecretLine } = require('./config-deploy.js');
+const { maskSecrets: maskSecretLine, maskExactSecrets, stripAnsiOsc } = require('./config-deploy.js');
 
 const IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240;
 const OPT_ECHO = 1, OPT_SGA = 3, OPT_NAWS = 31;
@@ -210,7 +210,8 @@ class ShellManager extends EventEmitter {
     this.logDir = (typeof opts.logDir === 'string' && opts.logDir.trim()) ? opts.logDir.trim() : '';
     // 审计日志保留清理：构造时一次 + 每日一次（unref，不阻塞退出）。只删超期日期目录，
     // 活跃会话的写流始终落在当天目录（滚动也按当天），不会命中 cutoff
-    this._cleanupOldLogs();
+    if (opts.deferHousekeeping) setImmediate(() => { try { this._cleanupOldLogs(); } catch (e) { /* ignore */ } });
+    else this._cleanupOldLogs();
     this._logKeepTimer = setInterval(() => { try { this._cleanupOldLogs(); } catch (e) { /* ignore */ } }, 24 * 3600 * 1000);
     if (this._logKeepTimer.unref) this._logKeepTimer.unref();
   }
@@ -404,11 +405,10 @@ class ShellManager extends EventEmitter {
         rec.stream.end();
         rec.stream = this._makeLogStream(rec, dateDir, fname);
       }
-      let out = data;
+      let out = stripAnsiOsc(data);
       if (typeof out === 'string') {
-        if (rec.masks && rec.masks.length) {
-          for (const p of rec.masks) { if (out.indexOf(p) >= 0) out = out.split(p).join('******'); }
-        }
+        // 短口令（<4 字符）不做精确串替换：会毁掉 hostname/MAC/普通单词（实验环境 a/a 已实测）
+        out = maskExactSecrets(out, rec.masks);
         // 关键字打码（与 DeployStore 同源口径）：精确串匹配只覆盖连接口令本身，
         // `enable <密码>`、`snmp-agent community XyZ` 这类**配置行内**的凭据仍会随回显落盘——
         // 审计日志保留 90 天且可能随备份/同步盘外流，必须与「凭据绝不进审计文件」口径一致
@@ -659,7 +659,7 @@ class ShellManager extends EventEmitter {
       };
       const onOutput = (sid2, data) => {
         if (sid2 !== sid) return;
-        let text = String(data || '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '');
+        let text = stripAnsiOsc(data).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '');
         text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         lineBuf += text;
         const parts = lineBuf.split('\n');
@@ -668,7 +668,7 @@ class ShellManager extends EventEmitter {
           let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
           if (!t) continue;
           if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
-          if (pwMasks.length) { for (const p of pwMasks) { if (t.indexOf(p) >= 0) t = t.split(p).join('******'); } }
+          t = maskExactSecrets(t, pwMasks);
           if (curCap) {
             if (curCap.chars + t.length + 1 <= 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
             else curCap.truncated = true; // 超上限：如实标记，调用方（巡检/采集）能看出输出不完整
@@ -943,7 +943,7 @@ class ShellManager extends EventEmitter {
       };
       const onOutput = (sid2, data) => {
         if (sid2 !== sid) return;
-        let text = String(data || '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '');
+        let text = stripAnsiOsc(data).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '');
         text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         lineBuf += text;
         const parts = lineBuf.split('\n');
@@ -952,7 +952,7 @@ class ShellManager extends EventEmitter {
           let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
           if (!t) continue;
           if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
-          if (pwMasks.length) { for (const p of pwMasks) { if (t.indexOf(p) >= 0) t = t.split(p).join('******'); } }
+          t = maskExactSecrets(t, pwMasks);
           if (curCap) {
             if (curCap.chars + t.length + 1 <= 4 * 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
             else curCap.truncated = true; // 超 4MB：标记输出被截断（备份基线不完整，不得当成功）

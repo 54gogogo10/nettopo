@@ -155,6 +155,14 @@ function monitorBridge(silent) {
 /** 侧栏监控状态标记 HTML（无状态返回空串） */
 /** 监控任务 key：nodeId@host（同一设备多个管理口各一个任务） */
 function monitorKey(nodeId, host) { return String(nodeId) + '@' + String(host); }
+/** 监控任务配置指纹（FNV-1a）：配置改动后 reconcile 必须重启任务，
+ *  否则修改命令/告警/周期只在下次手动停止或重连后才生效。 */
+function monitorConfigSig(row, cfg) {
+  const s = JSON.stringify([row, cfg.intervalSec, cfg.cmdDelayMs, cfg.readOnly]);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16) + '-' + s.length;
+}
 
 // 已抽出到 js/app-alerting.js（阶段 2）：告警依赖抑制
 
@@ -543,7 +551,7 @@ async function reconcileMonitors() {
   for (const n of allSheetNodes()) {
     const cfg = state.monitorCfg[n.id];
     if (!cfg || !cfg.enabled) continue;
-    for (const r of normalizeMonitorHosts(cfg)) desired.set(monitorKey(n.id, r.host), { cfg, row: r, node: n });
+    for (const r of normalizeMonitorHosts(cfg)) desired.set(monitorKey(n.id, r.host), { cfg, row: r, node: n, sig: monitorConfigSig(r, cfg) });
   }
   // 当前主进程任务
   let current = [];
@@ -555,11 +563,14 @@ async function reconcileMonitors() {
   }
   // 启动缺失任务，并构造每设备聚合状态（每个地址用各自连接方式）
   const perDev = {};
-  for (const [hk, { cfg, row, node }] of desired) {
+  for (const [hk, { cfg, row, node, sig }] of desired) {
     if (!perDev[node.id]) perDev[node.id] = {};
     const cur = currentByKey.get(hk);
-    if (cur && (cur.state === 'monitoring' || cur.state === 'connecting' || cur.state === 'reconnecting')) {
-      perDev[node.id][row.host] = { state: cur.state, text: cur.text, since: cur.since };
+    // 配置变化（命令/告警/周期/凭据）→ 先停旧任务再按新配置启动；未变化才沿用现有任务
+    if (cur && cur.cfgSig !== sig) { try { await bridge.stop(hk); } catch (e) {} currentByKey.delete(hk); }
+    const curLive = currentByKey.get(hk);
+    if (curLive && (curLive.state === 'monitoring' || curLive.state === 'connecting' || curLive.state === 'reconnecting')) {
+      perDev[node.id][row.host] = { state: curLive.state, text: curLive.text, since: curLive.since };
       continue;
     }
     perDev[node.id][row.host] = { state: 'connecting', text: '启动监控…', since: Date.now() };
@@ -573,7 +584,7 @@ async function reconcileMonitors() {
         ? { credId: row.credId, jump: jumpRow }
         : { protocol: row.protocol, port: row.port, username: row.username, password: row.password, privateKey: row.privateKey || '', keyPassphrase: row.keyPass || '', jump: jumpRow };
       const res = await bridge.start(Object.assign(
-        { key: hk, deviceId: node.id, name: node.name, expectFp, host: row.host },
+        { key: hk, deviceId: node.id, name: node.name, expectFp, host: row.host, cfgSig: sig },
         credPart,
         { commands: row.readOnly ? [] : (Array.isArray(row.commands) ? row.commands : []), readOnly: !!row.readOnly, onConnect: row.onConnect || [], intervalSec: cfg.intervalSec, cmdDelayMs: cfg.cmdDelayMs },
         { probe: { enabled: row.probeEnabled, type: row.probeType, intervalSec: row.probeIntervalSec, port: row.probePort || 0 } },

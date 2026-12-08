@@ -12,6 +12,18 @@ const { sheetStash, toast, refreshSheets, applyUnderlay, updateUndoBtns, refresh
 
 const GRAPH_KEY = 'nettopo.graph';
 const VIEW_KEY = 'nettopo.view';
+/* 本次会话是否「恢复了损坏的本地图」：恢复失败后画布是空的，若照常自动落盘，
+ * 第一次编辑/关窗 flush 就会用空图覆盖掉那份虽然解析失败、但可能仍可人工抢救的原始数据。
+ * 置位后：空图状态下 saveGraph.flush 直接跳过，直到用户真正画了东西（state 非空）才恢复落盘。 */
+let restoreFailed = false;
+/** 把无法解析的原始数据另存一份（配额不足时静默失败——原键在覆盖被拦住的情况下仍在） */
+function quarantineRaw(raw) {
+  try {
+    const key = GRAPH_KEY + '.corrupt.' + Date.now();
+    localStorage.setItem(key, raw);
+    return key;
+  } catch (e) { return ''; }
+}
 
 /** 视图（pan/zoom）单独轻量持久化：平移/缩放高频发生，若随 saveGraph 落盘，
  *  每次手势结束都要把整图（大规模时 MB 级）重新序列化——独立键只写几十字节。
@@ -34,6 +46,8 @@ function saveGraph() {
 saveGraph.flush = () => {
   const renderer = TopoApp.core.renderer;
   if (saveGraph._dt) { clearTimeout(saveGraph._dt); saveGraph._dt = null; }
+  // 恢复失败后的空画布不得覆盖原始数据（见 restoreFailed 注释）
+  if (restoreFailed && !state.nodes.length && !(state.sheets || []).length) return;
   try {
     sheetStash(); // 多页数据保持最新
     localStorage.setItem(GRAPH_KEY, JSON.stringify({
@@ -64,6 +78,7 @@ saveGraph.flush = () => {
       ts: Date.now()
     }));
     saveGraph._quotaWarned = false;   // 成功后复位，下次再超限还能提醒
+    restoreFailed = false;            // 已经用真实数据成功落盘：损坏保护的使命结束（用户明确编辑后才会有这一步）
   } catch (e) {
     // 配额超限（QuotaExceededError）：底图/自定义类型图片很容易把 localStorage 撑爆。
     // 此前静默忽略，后果是**整个自动保存（含节点编辑）永久失效且用户毫无察觉**——
@@ -97,7 +112,17 @@ function restoreGraph() {
   try {
     const raw = localStorage.getItem(GRAPH_KEY);
     if (!raw) return false;
-    const d = JSON.parse(raw);
+    let d;
+    try { d = JSON.parse(raw); }
+    catch (e) {
+      // 解析失败（旧版本结构/外部改坏/写入被截断）：绝不能让后续自动保存用空图覆盖原数据
+      restoreFailed = true;
+      const key = quarantineRaw(raw);
+      try {
+        toast('本地缓存的拓扑数据已损坏，已暂停自动保存以免覆盖' + (key ? '（原始数据另存为 ' + key + '）' : '（原始数据仍在本地存储中）') + '；请用「保存工程」导出文件备份');
+      } catch (e2) { /* 提示失败不影响保护逻辑 */ }
+      return false;
+    }
     // 视图合并：nettopo.view 是平移/缩放的轻量独立键（saveView），比图数据新则以它为准
     try {
       const v = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null');
@@ -191,10 +216,15 @@ function restoreGraph() {
       protoWatchStart();   // 自启动三层邻居持续监控（配置持久化在 localStorage，凭据按 credId 现解析）
     }).catch(() => { syncMonitorStatus(); reconcileMonitors(); reconcileLinkMon(); protoWatchStart(); });
     return true;
-  } catch (e) { return false; }
+  } catch (e) {
+    // 清洗/恢复中途异常：同样按「恢复失败」处理，避免空图覆盖（数据可能只是部分不可用）
+    restoreFailed = true;
+    try { toast('恢复本地拓扑时出错，已暂停自动保存以免覆盖原始数据：' + String((e && e.message) || e)); } catch (e2) { /* ignore */ }
+    return false;
+  }
 }
 
-TopoApp.features.persist = { saveView, saveGraph, normView, restoreGraph };
+TopoApp.features.persist = { saveView, saveGraph, normView, restoreGraph, isRestoreFailed: () => restoreFailed };
 // 同时登记到晚绑定公共表：供其他已抽出模块（app-history / app-selection 等）调用
 Object.assign(TopoApp.fns, { saveView, saveGraph, normView, restoreGraph });
 })();

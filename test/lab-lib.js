@@ -59,7 +59,10 @@ async function provision(conn, opts) {
   const tmpScript = path.join(os.tmpdir(), 'nettopo-live-lab-' + process.pid + '.sh');
   fs.copyFileSync(script, tmpScript);
   await upload(conn, tmpScript, '/tmp/nettopo-live-lab.sh');
-  const r = await exec(conn, `LAB_PUBLIC_IP=${o.host} bash /tmp/nettopo-live-lab.sh up`, { sudo: true, rootPass: o.rootPass });
+  // CLIENT_NET 决定宿主 FORWARD 放行的测试机网段：测试机与宿主同网段时必须覆盖（默认 192.168.50.0/24）
+  const clientNet = o.clientNet || process.env.NETTOPO_LAB_CLIENT_NET || '';
+  const envPrefix = `LAB_PUBLIC_IP=${o.host}` + (clientNet ? ` CLIENT_NET=${clientNet}` : '');
+  const r = await exec(conn, `${envPrefix} bash /tmp/nettopo-live-lab.sh up`, { sudo: true, rootPass: o.rootPass });
   const lines = r.out.split('\n');
   if (o.onLine) for (const l of lines) if (/^\[live-lab\]/.test(l)) o.onLine(l);
   const m = r.out.match(/^NETTOPO_LAB_INVENTORY=(.+)$/m);

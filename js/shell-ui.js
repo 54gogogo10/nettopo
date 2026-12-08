@@ -375,6 +375,10 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
       cursorBlink: true, fontSize,
       fontFamily: 'Consolas, "Cascadia Mono", "Microsoft YaHei", monospace',
       theme: { background: '#0b1220', foreground: '#e2e8f0' },
+      // SearchAddon 的匹配高亮走 xterm 的 decorations（registerDecoration），
+      // 该 API 被标记为 proposed：不开这个开关时 findNext 直接抛
+      // 「You must set the allowProposedApi option to true」，搜索框恒显示「搜索失败」。
+      allowProposedApi: true,
       scrollback: 3000
     });
     const fit = new FitAddon.FitAddon();
@@ -1154,7 +1158,9 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     // 设备类型下拉：注入提示词生成对应 CLI 语法的命令；记忆上次选择（非法值回落自动识别）
     let dev = 'auto';
     try { dev = localStorage.getItem(AI_DEV_KEY) || 'auto'; } catch (e) { /* ignore */ }
-    if (!aiDevEl.querySelector('option[value="' + dev + '"]')) dev = 'auto';
+    // 不能把持久化值直接拼进选择器：值含引号/\] 会抛 DOMException，而这里位于 IIFE 顶层，
+    // 异常会中断其后全部初始化（书签/SFTP/命令面板/快捷键）。改按 option 值白名单比对。
+    if (!Array.prototype.some.call(aiDevEl.options, (o) => o.value === dev)) dev = 'auto';
     aiDevEl.value = dev;
   }
   if (aiKindEl) {

@@ -29,7 +29,10 @@ class BackupStore {
     this.maxBytes = opts.maxBytes || MAX_CONTENT_BYTES; // 单份内容上限（测试可调小）
     // 全库字节配额（与 config-backup 同款三件套）：启动实扫校准，此后 save/remove/trim 增量记账
     this.quota = new DiskQuota({ maxBytes: opts.maxTotalBytes > 0 ? opts.maxTotalBytes : DEFAULT_QUOTA_BYTES });
-    this.quota.scan(this.dir);
+    // 启动实扫校准可能遍历上万文件（主进程同步 IO 会挡住窗口首帧与全部 IPC）；
+    // 生产入口传 deferScan=true 推迟到下一个事件循环，测试/CLI 保持构造即校准的确定性语义。
+    if (opts.deferScan) setImmediate(() => { try { this.quota.scan(this.dir); } catch (e) { /* ignore */ } });
+    else this.quota.scan(this.dir);
   }
 
   /** 文件名白名单校验：格式合法、不含路径成分、非 Windows 保留设备名 */

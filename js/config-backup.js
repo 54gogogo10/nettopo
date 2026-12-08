@@ -57,6 +57,11 @@ function normalizeIgnoreRules(list) {
     if (!raw.trim()) continue;
     if (raw.length > MAX_IGNORE_RULE_LEN) return { ok: false, error: '第 ' + (i + 1) + ' 条规则超过 ' + MAX_IGNORE_RULE_LEN + ' 字符' };
     if (/[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, error: '第 ' + (i + 1) + ' 条规则含控制字符' };
+    // 灾难性回溯静态过滤（与 monitor.compileComplianceRules / util.cleanComplianceRules 同口径）：
+    // 忽略规则由 applyIgnoreRules 在主进程**同步逐行**执行，没有任何工作线程/超时兜底——
+    // 一条 (a+)+$ 就能在配置备份时挂死主进程（UI/IPC/监控全部停摆）。宁可整批拒绝并指明第几条。
+    if (/\([^()]*[+*?{|][^()]*\)[+*{]/.test(raw)) return { ok: false, error: '第 ' + (i + 1) + ' 条规则疑似灾难性回溯（嵌套量词），请改写为线性模式' };
+    if ((raw.match(/\.\s*[+*]/g) || []).length >= 3) return { ok: false, error: '第 ' + (i + 1) + ' 条规则疑似灾难性回溯（链式 .* / .+），请改写为线性模式' };
     try { new RegExp(raw, 'i'); } catch (e) { return { ok: false, error: '第 ' + (i + 1) + ' 条正则无法编译：' + ((e && e.message) || e) }; }
     if (seen.has(raw)) continue;   // 重复规则无意义，静默去重（不算错误）
     seen.add(raw);
@@ -70,12 +75,18 @@ function applyIgnoreRules(text, rules) {
   const src = String(text == null ? '' : text).replace(/\r\n/g, '\n');
   const list = (Array.isArray(rules) ? rules : []).map(r => (r instanceof RegExp ? r : new RegExp(String(r), 'i')));
   if (!list.length) return src;
-  return src.split('\n').filter(line => !list.some(re => { try { return re.test(line); } catch (e) { return false; } })).join('\n');
+  // 单行限长：设备 banner/压缩异常可能产生超长行，逐行同步正则的代价随行长非线性上升；
+  // 判定只用截断后的行，返回仍是原文（过滤只决定取舍，不改变内容）。
+  const cap = (line) => (line.length > 10000 ? line.slice(0, 10000) : line);
+  return src.split('\n').filter(line => { const t = cap(line); return !list.some(re => { try { return re.test(t); } catch (e) { return false; } }); }).join('\n');
 }
 
-/** 过滤后两份配置是否等价（「无变化不新增备份」必须用过滤后的口径，否则时钟行一变就多一份文件） */
+/** 过滤后两份配置是否等价（「无变化不新增备份」必须用过滤后的口径，否则时钟行一变就多一份文件）。
+ *  末尾空白需归一：设备把易变注释追加在**最后一行**时，该行被过滤后会留下一个尾部换行，
+ *  与上一份（没有该注释）逐字节比较就成了「有变化」→ 每次备份都多存一份，滚动窗被挤掉。 */
 function sameAfterIgnore(aText, bText, rules) {
-  return applyIgnoreRules(aText, rules) === applyIgnoreRules(bText, rules);
+  const norm = (t) => applyIgnoreRules(t, rules).replace(/[\s\uFEFF]+$/, '');
+  return norm(aText) === norm(bText);
 }
 
 /** 文件名/目录名安全化（与 monitor.js 一致）：白名单外的字符替换外，剔除穿越成分与首尾点号 */
@@ -106,7 +117,10 @@ class ConfigBackupStore {
     this.baseDir = baseDir;
     opts = opts || {};
     this.quota = new DiskQuota({ maxBytes: opts.maxTotalBytes > 0 ? opts.maxTotalBytes : DEFAULT_QUOTA_BYTES });
-    this.quota.scan(baseDir); // 启动实扫校准；此后 save/remove/trim 增量记账
+    // 启动实扫校准；此后 save/remove/trim 增量记账。生产入口推迟到下一个事件循环（deferScan），
+    // 避免上千份配置的同步遍历卡住窗口首帧；未校准期间记账从 0 起，写满前每个 save 会按需再扫一次。
+    if (opts.deferScan) setImmediate(() => { try { this.quota.scan(this.baseDir); } catch (e) { /* ignore */ } });
+    else this.quota.scan(baseDir);
   }
 
   _hostDir(device, host) {

@@ -5,7 +5,7 @@
 (function () {
 'use strict';
 const { U, $, state } = TopoApp.core;
-const { toast } = TopoApp.late;
+const { toast, confirmBox } = TopoApp.late;
 
 /* ================= 统一凭据库（监控 ▾ 服务与凭据 ▸ 凭据库…） =================
  * 设备访问凭据集中在一处维护，各采集/下发面板改为「优先选档案、必要时手填」。
@@ -150,7 +150,7 @@ async function openCredManager() {
     bodyEl.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
       const id = b.getAttribute('data-del');
       const it = items.find(x => x.id === id);
-      if (!confirm('删除凭据「' + ((it && it.name) || id) + '」？使用该档案的面板会回落到手填账号。')) return;
+      if (!(await confirmBox('删除凭据「' + ((it && it.name) || id) + '」？使用该档案的面板会回落到手填账号。'))) return;
       const r = await window.topoCred.remove(id);
       if (!r || !r.ok) { toast('删除失败：' + ((r && r.error) || '未知错误')); return; }
       await loadCreds(true); renderList();

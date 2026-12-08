@@ -20,7 +20,7 @@ const LP = require('./js/link-path.js');
 const { applyAck, clearAck, unackedCount } = require('./js/event-ack.js');
 const { EventArchive, loadEvents } = require('./js/event-archive.js');
 const { buildReport: buildSlaReport, rangeOf: slaRangeOf, fmtPct: slaFmtPct } = require('./js/sla-report.js');
-const { DeployStore, deployVendor } = require('./js/config-deploy.js');
+const { DeployStore, deployVendor, maskSecrets: maskSecretLine } = require('./js/config-deploy.js');
 const { NetServices } = require('./js/net-services.js');
 const { SEV_NAMES: SYSLOG_SEV_NAMES } = require('./js/svc-syslog.js');
 const { Maintenance, nextDailyRun } = require('./js/maintenance.js');
@@ -103,13 +103,14 @@ let shellReady = false;            // Shell 窗口渲染层是否已就绪（did
 const pendingTabs = [];            // 等待新窗口加载完成的 newtab 消息
 const shellQueue = [];             // 窗口就绪前到达的会话事件（避免首屏输出丢失）
 // 会话审计日志与监控日志同库（monitor-logs），日志浏览器/全局搜索天然覆盖 Web Shell 会话
-const shell = new ShellManager({ logDir: path.join(app.getPath('userData'), 'monitor-logs') });
+// deferHousekeeping：审计日志清理推迟到下一个事件循环，避免启动时同步遍历日志库拖慢首帧
+const shell = new ShellManager({ logDir: path.join(app.getPath('userData'), 'monitor-logs'), deferHousekeeping: true });
 
 /* ---- 设备后台静默监控（复用 Web Shell 底层连接，独立监视任务） ---- */
-const configBackup = new ConfigBackupStore(path.join(app.getPath('userData'), 'config-backups'));
+const configBackup = new ConfigBackupStore(path.join(app.getPath('userData'), 'config-backups'), { deferScan: true });
 /* ---- 配置变更下发记录库（变更单/逐行结果/回滚留痕；口令打码后落盘） ---- */
 const deployStore = new DeployStore(path.join(app.getPath('userData'), 'deploy-records'));
-const monitor = new MonitorManager(shell, path.join(app.getPath('userData'), 'monitor-logs'), path.join(app.getPath('userData'), 'monitor-trust.json'), { backupStore: configBackup, ignoreRules: () => configIgnoreRules(), resolveCredential: (id) => credPatchOf({ credId: id }) });
+const monitor = new MonitorManager(shell, path.join(app.getPath('userData'), 'monitor-logs'), path.join(app.getPath('userData'), 'monitor-trust.json'), { backupStore: configBackup, ignoreRules: () => configIgnoreRules(), resolveCredential: (id) => credPatchOf({ credId: id }), deferHousekeeping: true });
 // 指纹信任裁决统一收口到 monitor 的权威信任库：无人值守采集（runOneShot）也必须遵守
 // 「首连 TOFU、变化即拒」，否则已钉扎主机的指纹变化会被静默接受并反写渲染层长期钉扎
 shell.setTrustGate((host, port, fp) => monitor.verifyFingerprint(host, port, fp));
@@ -248,8 +249,16 @@ function saveAppSettings() {
     // 等全部设置一次性丢失
     const tmp = getSettingsFile() + '.tmp-' + process.pid;
     fs.writeFileSync(tmp, JSON.stringify(appSettings || {}, null, 2), 'utf8');
+    // fsync 后再 rename：Windows 上目标被杀软/同步盘占用时 rename 会 EPERM，磁盘满则 write 失败——
+    // 这些都必须如实上报（返回 false），否则界面显示「已保存」而重启后设置凭空消失。
+    try { const fd = fs.openSync(tmp, 'r+'); fs.fsyncSync(fd); fs.closeSync(fd); } catch (e2) { /* fsync 失败不阻断 rename */ }
     fs.renameSync(tmp, getSettingsFile());
-  } catch (e) { /* 失败不阻断 */ }
+    return true;
+  } catch (e) {
+    logCrash('settings-save', e);
+    try { const fs = require('fs'); fs.unlinkSync(getSettingsFile() + '.tmp-' + process.pid); } catch (e2) { /* ignore */ }
+    return false;
+  }
 }
 function defaultBackupDir() {
   return path.join(app.getPath('userData'), 'backups');
@@ -263,7 +272,7 @@ function effectiveBackupDir() {
 /* ---- 工程备份库（用户数据目录 backups/ 或用户自定义目录） ---- */
 let backupStore = null;
 function getBackupStore() {
-  if (!backupStore) backupStore = new BackupStore(effectiveBackupDir());
+  if (!backupStore) backupStore = new BackupStore(effectiveBackupDir(), { deferScan: true });
   return backupStore;
 }
 function resetBackupStore() { backupStore = null; }
@@ -400,7 +409,8 @@ function createShellWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
-      preload: path.join(__dirname, 'preload.js')
+      // 最小暴露面：本窗口只需 Shell 会话/机密加解密/命令助手三类能力
+      preload: path.join(__dirname, 'preload-shell.js')
     }
   });
   shellWin.loadFile('shell.html');
@@ -468,11 +478,21 @@ monitor.on('status', (info) => {
 // 归档落盘 monitor-events.json：重启不丢——同链路的在线率(SLA)/容量趋势/取证库都持久化，
 // 事件时间线与「未确认」留痕不能独独清零；坏文件如实回落空表从零开始（不覆盖原文件）
 const eventArchive = new EventArchive(path.join(app.getPath('userData'), 'monitor-events.json'));
+/* 事件时间戳：单调递增且进程内唯一。确认/取消确认（event-ack）按 ts 定位事件，同一毫秒内
+ * 连续入账的孪生事件（批量接口状态翻转、链路批量变化）此前会撞同一个 ts，点确认会把备注写到
+ * 另一条上。这里保证每次入账严格递增 1ms（跨重启从已加载事件的最大 ts 继续）。 */
+let lastEventTs = 0;
+function nextEventTs() {
+  const now = Date.now();
+  lastEventTs = now > lastEventTs ? now : lastEventTs + 1;
+  return lastEventTs;
+}
 const monitorEvents = (() => {
   const ld = loadEvents(eventArchive.file);
   if (ld.error) console.error('事件时间线归档读取失败（从空开始）：', ld.error);
   return ld.events;
 })();
+for (const ev of monitorEvents) { const t = Number(ev && ev.ts); if (Number.isFinite(t) && t > lastEventTs) lastEventTs = t; }
 eventArchive.bind(monitorEvents);
 /** 事件时间线入账：level 省略时按事件类型取默认等级（告警等级见 js/alert-level.js） */
 function recordMonitorEvent(info, type, detail, level) {
@@ -484,7 +504,7 @@ function recordMonitorEvent(info, type, detail, level) {
       if (it && it.name) name = it.name;
     } catch (e) { /* ignore */ }
   }
-  const ev = { ts: Date.now(), type: type, level: AL.normalizeLevel(level || levelOf(type)), key: info.key, deviceId: info.deviceId, host: info.host, name: name, detail: detail || '' };
+  const ev = { ts: nextEventTs(), type: type, level: AL.normalizeLevel(level || levelOf(type)), key: info.key, deviceId: info.deviceId, host: info.host, name: name, detail: detail || '' };
   monitorEvents.push(ev);
   if (monitorEvents.length > 500) monitorEvents.splice(0, monitorEvents.length - 500);
   try { eventArchive.touch(); } catch (e) { logCrash('event-archive', e); } // 防抖落盘（退出 saveNow 兜底）
@@ -597,18 +617,33 @@ function mutedNow(deviceId) {
 /* 停止监控任务时联动清理按 key 记账的状态：否则残留的归并窗口定时器仍会为已停止的
  * 设备弹「设备离线」通知，Map 残留也会跨任务串状态（stopAll 全清，stop 清单键） */
 function forgetMonitorState(key) {
-  const pend = pendingOffline.get(key);
-  if (pend) clearTimeout(pend);
-  pendingOffline.delete(key);
-  mutedOfflineNotified.delete(key);
-  lastProbeOk.delete(key);
-  lastAlertOn.delete(key);
-  lastAlertPatterns.delete(key);
-  lastBackupErrAt.delete(key);
-  lastBackupChangeAt.delete(key);
-  lastHttpOk.delete(key);
-  // 归并登记同清：否则根因恢复时会给已停设备补发「仍不可达」的离线通知
-  try { alertDeps.forget(key); } catch (e) { /* ignore */ }
+  // key 既可能是完整任务键 deviceId@host，也可能只是 deviceId（渲染层「停止该设备」传的是后者）。
+  // 后者必须连带清理该设备所有管理口的状态：只删精确键会留下 deviceId@host 的归并定时器与
+  // lastProbeOk/lastAlertPatterns 等，造成「已停止仍补弹离线」「重新启用后漏报」。
+  const k = String(key == null ? '' : key);
+  const keys = [k];
+  if (k && k.indexOf('@') < 0) {
+    // 前缀清理必须扫全部状态表：某管理口可能已恢复（pendingOffline 里没有），但 lastProbeOk/
+    // lastAlertPatterns 等仍残留该键，只扫 pendingOffline 会漏。
+    const seen = new Set(keys);
+    for (const map of [pendingOffline, lastProbeOk, lastAlertOn, lastAlertPatterns, lastBackupErrAt, lastBackupChangeAt, lastHttpOk]) {
+      for (const kk of map.keys()) { if (kk.startsWith(k + '@') && !seen.has(kk)) { seen.add(kk); keys.push(kk); } }
+    }
+  }
+  for (const kk of keys) {
+    const pend = pendingOffline.get(kk);
+    if (pend) clearTimeout(pend);
+    pendingOffline.delete(kk);
+    mutedOfflineNotified.delete(kk);
+    lastProbeOk.delete(kk);
+    lastAlertOn.delete(kk);
+    lastAlertPatterns.delete(kk);
+    lastBackupErrAt.delete(kk);
+    lastBackupChangeAt.delete(kk);
+    lastHttpOk.delete(kk);
+    // 归并登记同清：否则根因恢复时会给已停设备补发「仍不可达」的离线通知
+    try { alertDeps.forget(kk); } catch (e) { /* ignore */ }
+  }
 }
 function forgetMonitorStateAll() {
   for (const t of pendingOffline.values()) clearTimeout(t);
@@ -815,12 +850,14 @@ monitor.on('backup', (info) => {
   sendMonitor('monitor:backup', info);
   // 开启了「无变化不新增」且本次内容与上次一致（skipped）：不新增文件，时间线不刷“与上次一致”事件
   if (info.skipped) return;
-  if (!notifyEnabled()) return;
+  // 事件时间线/归档是无条件记录，通知开关只控制弹窗与声音（与 alert/compliance/ifstatus 等处理器同口径）。
+  // 此前这里先 `if (!notifyEnabled()) return`，关掉通知后配置变更/备份失败也不会进时间线，
+  // 审计、AI 巡检日报与自动取证全部缺证据。
   if (info.ok) {
     if (info.first) recordMonitorEvent(info, 'backup', '首次备份：' + (info.fileName || ''));
     else if (info.changed) recordMonitorEvent(info, 'backup-change', '配置有变化（+' + (info.added || 0) + '/-' + (info.removed || 0) + ' 行）' + (info.summary ? '：' + info.summary : '') + '　' + (info.fileName || ''));
     else recordMonitorEvent(info, 'backup', '与上次一致：' + (info.fileName || ''));
-    if (info.changed) {
+    if (info.changed && notifyEnabled()) {
       const now = Date.now();
       const last = lastBackupChangeAt.get(info.key) || 0;
       if (now - last > 30 * 60 * 1000) {
@@ -831,11 +868,13 @@ monitor.on('backup', (info) => {
     }
   } else {
     recordMonitorEvent(info, 'backup-error', (info.error || '备份失败'));
-    const now = Date.now();
-    const prevErr = lastBackupErrAt.get(info.key) || 0;
-    if (now - prevErr > 10 * 60 * 1000) {
-      lastBackupErrAt.set(info.key, now);
-      notifyForDevice(info.deviceId, '网络拓扑管理软件 · 配置备份失败', info.name + '（' + info.host + '）：' + (info.error || '未知错误'), levelOf('backup-error'));
+    if (notifyEnabled()) {
+      const now = Date.now();
+      const prevErr = lastBackupErrAt.get(info.key) || 0;
+      if (now - prevErr > 10 * 60 * 1000) {
+        lastBackupErrAt.set(info.key, now);
+        notifyForDevice(info.deviceId, '网络拓扑管理软件 · 配置备份失败', info.name + '（' + info.host + '）：' + (info.error || '未知错误'), levelOf('backup-error'));
+      }
     }
   }
 });
@@ -941,16 +980,32 @@ ipcMain.handle('shell:record-append', (e, p) => {
   if (shellRecOwner && e.sender !== shellRecOwner) return { ok: false, error: 'forbidden' };
   const lines = String((p && p.lines) || '');
   if (!lines || lines.length > 1024 * 1024) return { ok: false, error: '录制数据为空或过大' };
-  // 凭据打码（与 shell 审计日志同口径）：录像只录输出方向，但设备未关回显/恶意回显时明文口令
-  // 仍会出现——落盘前按当前活跃会话的凭据集合打码。lines 是渲染层序列化好的 JSONL：口令含
-  // 会被 JSON 转义的字符（" \ 等）时序列化形态与原文不同，两种形态一并替换（替换串为纯 ASCII，
-  // 不会破坏 JSON 结构）。凭据恰好跨追加批次边界时无法命中，属尽力而为（审计日志同此限制）
-  let safe = lines;
-  for (const pw of shell.activeSecretMasks()) {
-    safe = safe.split(pw).join('******');
-    let esc = null; try { esc = JSON.stringify(pw); } catch (e2) { esc = null; }
-    if (esc && esc.length >= 4) { const inner = esc.slice(1, -1); if (inner !== pw) safe = safe.split(inner).join('******'); }
-  }
+  // 凭据打码（与 shell 审计日志同口径，双重覆盖）：
+  // ① 精确串：当前活跃会话的明文口令（录像只录输出方向，但设备未关回显/恶意回显时明文口令仍会出现；
+  //    口令含 JSON 转义字符时两种形态一并替换，替换串为纯 ASCII 不破坏结构）；
+  // ② 关键字：`enable password X`、`snmp-agent community Y`、`snmp-server user … auth sha Z priv aes W`
+  //    这类**配置行内**凭据不会等于会话口令，必须逐行过 maskSecretLine——审计日志（shell.js 的 _logSessionChunk）
+  //    正是这么做的，录像此前只做 ①，导致口令明文落进可回放/可导出的 JSONL。
+  // 逐行 JSON 解析后只对 d 字段打码再序列化，避免把正则替换直接作用在 JSON 文本上而破坏转义结构。
+  const masks = shell.activeSecretMasks();
+  const maskOne = (s) => {
+    let out = String(s);
+    for (const pw of masks) {
+      if (!pw) continue;
+      out = out.split(pw).join('******');
+      let esc = null; try { esc = JSON.stringify(pw); } catch (e2) { esc = null; }
+      if (esc && esc.length >= 4) { const inner = esc.slice(1, -1); if (inner !== pw) out = out.split(inner).join('******'); }
+    }
+    return out.split('\n').map((l) => maskSecretLine(l).text).join('\n');
+  };
+  const safe = lines.split('\n').map((ln) => {
+    if (!ln) return ln;
+    let rec;
+    try { rec = JSON.parse(ln); } catch (e) { return ''; } // 非法 JSONL 行直接丢弃（渲染层只会写合法 JSON）
+    if (rec && typeof rec === 'object' && typeof rec.d === 'string') rec.d = maskOne(rec.d);
+    return JSON.stringify(rec);
+  }).filter((ln) => ln).join('\n');
+  if (!safe) return { ok: true, dropped: true };
   try { fs.appendFileSync(shellRecFile, safe.endsWith('\n') ? safe : safe + '\n', 'utf8'); return { ok: true }; }
   catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
 });
@@ -1049,7 +1104,8 @@ function createWebWindow() {
       sandbox: true,
       spellcheck: false,
       webviewTag: true, // 标签页内嵌浏览器视图
-      preload: path.join(__dirname, 'preload.js')
+      // 最小暴露面：该窗口只承载设备页消息桥（topoWeb），不挂 Shell/监控/备份等主进程能力
+      preload: path.join(__dirname, 'preload-webview.js')
     }
   });
   webWin.loadFile('webview.html');
@@ -1184,6 +1240,52 @@ function credPatchOf(p) {
   return { ok: true, patch };
 }
 
+/* ---- 凭据库跨主机闸门 ----
+ * credId 解析出的是明文口令/私钥。渲染层一旦被注入，就可能拿它连任意 host 把口令送给对方，
+ * 而无人值守路径（监控/一次性采集/下发）对未知主机还会自动信任指纹，等于「凭据 → 任意主机」
+ * 一条直通链路。这里加一道**主进程原生对话框**确认：内容由主进程拼装（主机/档案名不受渲染层控制），
+ * 同一 host:port 本会话批准一次即记名；批量发现/巡检可一次批准本会话全部，避免逐台弹窗。
+ * 已钉扎主机（Web Shell 首连确认过）与手填口令路径不弹窗，行为不变。 */
+const credHostApproved = new Set();
+let credHostApproveAll = false;
+function credHostKey(host, port) {
+  const p = parseInt(port, 10);
+  return String(host || '').trim().toLowerCase() + ':' + ((p > 0 && p <= 65535) ? p : 22);
+}
+async function ensureCredHost(p, purpose) {
+  const credId = String((p && p.credId) || '').trim();
+  if (!credId) return { ok: true };
+  const host = String((p && p.host) || '').trim();
+  if (!host) return { ok: false, error: '缺少管理地址' };
+  let port = parseInt(p && p.port, 10) || 0;
+  if (!port) {
+    // 凭据库可能指定了协议端口：确认框与批准记名要用同一个 host:port，否则会按默认 22 记名而实际连 2222
+    try { const rr = credStore.resolve(credId); if (rr && rr.ok && parseInt(rr.cred && rr.cred.port, 10) > 0) port = parseInt(rr.cred.port, 10); } catch (err) { /* ignore */ }
+  }
+  if (monitor.isTrustedHost(host, port)) return { ok: true };
+  if (credHostApproveAll || credHostApproved.has(credHostKey(host, port))) return { ok: true };
+  if (!mainWin || mainWin.isDestroyed()) return { ok: false, error: '未信任主机且无窗口可确认，已拒绝使用凭据库' };
+  let name = '';
+  try { const l = credStore.list(); const it = ((l && l.items) || []).find(x => x && x.id === credId); name = it ? String(it.name || '') : ''; } catch (err) { /* 取不到名字不影响确认 */ }
+  const shown = host + (port ? ':' + port : '');
+  let resp = { response: 0 };
+  try {
+    resp = await dialog.showMessageBox(mainWin, {
+      type: 'warning',
+      noLink: true,
+      buttons: ['取消', '仅本次允许', '本会话允许全部'],
+      defaultId: 0,
+      cancelId: 0,
+      title: '使用凭据库连接未信任主机',
+      message: '即将用凭据库档案' + (name ? '「' + name + '」' : '') + '连接 ' + shown + '（' + purpose + '）。',
+      detail: '该主机尚未确认过 SSH 指纹。若不是你正在管的设备请点「取消」——口令可能被发往未知主机。\n确认后本次连接会记住该主机指纹（后续指纹变化即拒连）。'
+    });
+  } catch (err) { return { ok: false, error: '确认对话框打开失败，已拒绝使用凭据库' }; }
+  if (resp && resp.response === 2) { credHostApproveAll = true; return { ok: true }; }
+  if (resp && resp.response === 1) { credHostApproved.add(credHostKey(host, port)); return { ok: true }; }
+  return { ok: false, error: '已取消：未信任主机 ' + shown + ' 不允许使用凭据库档案' };
+}
+
 /* ---- Web Shell IPC ---- */
 /** 渲染层提交的 expectFp 只接受「该 host:port 已钉扎的指纹」。
  *  expectFp 的语义是"复用已信任指纹做严格比对"，不是"自行指定要信任哪把钥匙"——
@@ -1256,6 +1358,9 @@ ipcMain.handle('ui:get-zoom', (e) => {
 ipcMain.handle('shell:connect', (e, opts) => {
   if (!shellSender(e)) return { ok: false, error: 'forbidden' };
   opts = sanitizeExpectFp(Object.assign({}, opts || {}));
+  // 会话归属只能由主进程内部决定：渲染层自封 owner='monitor' 可绕开 MAX_UI_SESSIONS 上限，
+  // 且这些会话 shell:close 关不掉、Shell 窗口关闭也不回收（socket 与口令副本滞留）。
+  opts.owner = 'ui';
   const r = shell.connect(opts);
   if (r.ok) {
     const host = String(opts.host || '').trim();
@@ -1446,7 +1551,7 @@ ipcMain.handle('backup:choose-dir', async (e) => {
     if (r.canceled || !r.filePaths || !r.filePaths.length) return { ok: false, canceled: true };
     const dir = r.filePaths[0];
     loadAppSettings().backupDir = dir;
-    saveAppSettings();
+    if (!saveAppSettings()) return { ok: false, error: '备份目录写入设置失败（磁盘只读或文件被占用），请检查后重试' };
     resetBackupStore();
     return { ok: true, dir: effectiveBackupDir(), custom: true };
   } catch (err) {
@@ -1456,7 +1561,7 @@ ipcMain.handle('backup:choose-dir', async (e) => {
 ipcMain.handle('backup:reset-dir', (e) => {
   if (!backupGuard(e)) return { ok: false, error: 'forbidden' };
   delete loadAppSettings().backupDir;
-  saveAppSettings();
+  if (!saveAppSettings()) return { ok: false, error: '恢复默认备份目录写入设置失败，请检查磁盘/占用后重试' };
   resetBackupStore();
   return { ok: true, dir: effectiveBackupDir(), custom: false };
 });
@@ -1465,8 +1570,11 @@ ipcMain.handle('backup:reset-dir', (e) => {
 function monitorGuard(e) {
   return !!(mainWin && !mainWin.isDestroyed() && e && e.sender === mainWin.webContents);
 }
-ipcMain.handle('monitor:start', (e, opts) => {
+ipcMain.handle('monitor:start', async (e, opts) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
+  // 凭据库档案 + 未钉扎主机：先经主进程原生对话框向用户确认（防被注入的渲染层把口令送往任意主机）
+  const gate = await ensureCredHost(opts, '设备监控');
+  if (!gate.ok) return { ok: false, error: gate.error };
   // expectFp 只接受已钉扎值：被注入的渲染层不能自造指纹让主进程用已存口令连任意主机
   sanitizeExpectFp(opts);
   return monitor.start(opts || {});
@@ -1475,7 +1583,9 @@ ipcMain.handle('monitor:stop', (e, p) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
   const key = String((p && p.key) || '');
   const r = monitor.stop(key);
+  // 以实际停掉的任务键为准逐个清理（stop 可能一次停掉同一设备的多个管理口）
   if (key) forgetMonitorState(key);
+  if (r && Array.isArray(r.stoppedKeys)) for (const k of r.stoppedKeys) forgetMonitorState(k);
   return r;
 });
 ipcMain.handle('monitor:stopAll', (e) => {
@@ -1598,7 +1708,7 @@ ipcMain.handle('monitor:set-settings', (e, p) => {
     s.webhookNotify = next;
     dirty = true;
   }
-  if (dirty) saveAppSettings();
+  if (dirty && !saveAppSettings()) return { ok: false, error: '设置写入失败（磁盘只读或文件被占用），本次修改未保存' };
   return monitorSettingsView();
 });
 /* 告警外发测试：按当前已保存配置（或入参覆盖，便于保存前先试）发一条测试消息 */
@@ -1741,7 +1851,7 @@ ipcMain.handle('monitor:tray', (e, p) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
   if (p && typeof p.enabled === 'boolean') {
     loadAppSettings().trayEnabled = p.enabled;
-    saveAppSettings();
+    if (!saveAppSettings()) return { ok: false, error: '托盘设置写入失败，本次修改未保存' };
     applyTray();
   }
   return { ok: true, enabled: trayEnabled() };
@@ -1861,10 +1971,12 @@ ipcMain.handle('diag:snmp-walk', async (e, p) => {
 });
 /* 一次性命令执行（采集邻居表 / MAC·ARP 定位）：独立会话在 shell.js 内完成，凭据不落盘不进日志明文。
  * 面板可只给 credId（统一凭据库），账号/口令/前置命令由主进程补齐，明文不经过渲染层 */
-ipcMain.handle('shell:oneshot', (e, p) => {
-  if (!monitorGuard(e)) return Promise.resolve({ ok: false, outputs: [], fingerprint: null, error: 'forbidden', errors: [] });
+ipcMain.handle('shell:oneshot', async (e, p) => {
+  if (!monitorGuard(e)) return { ok: false, outputs: [], fingerprint: null, error: 'forbidden', errors: [] };
+  const gate = await ensureCredHost(p, '一次性采集');
+  if (!gate.ok) return { ok: false, outputs: [], fingerprint: null, error: gate.error, errors: [] };
   const cp = credPatchOf(p);
-  if (!cp.ok) return Promise.resolve({ ok: false, outputs: [], fingerprint: null, error: cp.error, errors: [] });
+  if (!cp.ok) return { ok: false, outputs: [], fingerprint: null, error: cp.error, errors: [] };
   const opts = Object.assign({}, p || {}, cp.patch);
   delete opts.credId;
   sanitizeExpectFp(opts); // expectFp 只接受已钉扎值，防自造指纹短路 TOFU
@@ -1887,6 +1999,8 @@ function deployTargetOf(p) {
 }
 ipcMain.handle('deploy:run', async (e, p) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
+  const gate = await ensureCredHost(p, '配置变更下发');
+  if (!gate.ok) return { ok: false, error: gate.error };
   // 凭据可以是「统一凭据库」里的一条（credId）：账号/口令/私钥/前置命令在主进程内补齐后统一走同一条管道
   const cpD = credPatchOf(p);
   if (!cpD.ok) return { ok: false, error: cpD.error };
@@ -2047,37 +2161,39 @@ function safeLogComponent(name, allowDate) {
   if (allowDate && !LOG_DIR_RE.test(name)) return null;
   return name;
 }
-ipcMain.handle('monitor:logs-tree', (e) => {
+ipcMain.handle('monitor:logs-tree', async (e) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
-  const fs = require('fs');
+  // 异步 IO：设备×日期目录可能上千个，逐个 lstatSync/readdirSync 会把主进程事件循环占满
+  // （监控采集、托盘、全部 IPC 一起排队）。改用 fs.promises，语义与返回结构保持不变。
+  const fsp = require('fs').promises;
   const base = monitor.logBaseDir;
+  const LOG_FILE_RE = /^(?:[\u4e00-\u9fa5A-Za-z0-9_.-]+)_(?:[\u4e00-\u9fa5A-Za-z0-9_.-]+)(?:_\d{8}_\d{6}(?:_\d+)?)?\.log$/;
   const devices = [];
   let names = [];
-  try { names = fs.readdirSync(base); } catch (err) { names = []; }
+  try { names = await fsp.readdir(base); } catch (err) { names = []; }
   for (const dev of names) {
     const devDir = path.join(base, dev);
     let st;
-    try { st = fs.lstatSync(devDir); } catch (err) { continue; }
+    try { st = await fsp.lstat(devDir); } catch (err) { continue; }
     if (!st.isDirectory() || st.isSymbolicLink()) continue;
     const dates = [];
     let ds = [];
-    try { ds = fs.readdirSync(devDir); } catch (err) { ds = []; }
+    try { ds = await fsp.readdir(devDir); } catch (err) { ds = []; }
     for (const d of ds) {
       if (!LOG_DIR_RE.test(d)) continue;
       const dDir = path.join(devDir, d);
-      try { st = fs.lstatSync(dDir); } catch (err) { continue; }
+      try { st = await fsp.lstat(dDir); } catch (err) { continue; }
       if (!st.isDirectory() || st.isSymbolicLink()) continue;
       const files = [];
       let fnames = [];
-      try { fnames = fs.readdirSync(dDir); } catch (err) { fnames = []; }
-      // 先按文件名白名单过滤再取量：readdirSync 是目录序（NTFS 近字母序/ext4 哈希序），
+      try { fnames = await fsp.readdir(dDir); } catch (err) { fnames = []; }
+      // 先按文件名白名单过滤再取量：readdir 是目录序（NTFS 近字母序/ext4 哈希序），
       // 直接触发 slice(-300) 会无差别丢弃白名单内的日志（列表查不到实际存在的文件）
-      const LOG_FILE_RE = /^(?:[\u4e00-\u9fa5A-Za-z0-9_.-]+)_(?:[\u4e00-\u9fa5A-Za-z0-9_.-]+)(?:_\d{8}_\d{6}(?:_\d+)?)?\.log$/;
       fnames = fnames.filter(f => LOG_FILE_RE.test(f));
       if (fnames.length > 1000) fnames = fnames.slice(-1000); // 病态目录兜底，正常每日滚动远达不到
       for (const f of fnames) {
         const full = path.join(dDir, f);
-        try { st = fs.lstatSync(full); } catch (err) { continue; }
+        try { st = await fsp.lstat(full); } catch (err) { continue; }
         if (!st.isFile() || st.isSymbolicLink()) continue;
         files.push({ name: f, time: st.mtimeMs, size: st.size });
       }
@@ -2207,14 +2323,14 @@ ipcMain.handle('backupcfg:ignore-set', (e, p) => {
   const norm = normalizeIgnoreRules(list);
   if (!norm.ok) return { ok: false, error: norm.error };
   loadAppSettings().configIgnoreRules = norm.rules;
-  saveAppSettings();
+  if (!saveAppSettings()) return { ok: false, error: '忽略规则写入设置失败，本次修改未保存' };
   monitor.setIgnoreRules(() => configIgnoreRules());   // 立即生效，不必重启监控任务
   return { ok: true, rules: norm.rules };
 });
 ipcMain.handle('backupcfg:ignore-reset', (e) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
   delete loadAppSettings().configIgnoreRules;
-  saveAppSettings();
+  if (!saveAppSettings()) return { ok: false, error: '恢复默认忽略规则写入设置失败' };
   monitor.setIgnoreRules(() => configIgnoreRules());
   return { ok: true, rules: DEFAULT_IGNORE_RULES.slice() };
 });
@@ -2297,8 +2413,8 @@ ipcMain.handle('netsvc:set', async (e, p) => {
       }
     }
     loadAppSettings().netSvc = stored;
-    saveAppSettings();
-  } catch (err) { /* 落盘失败不影响运行态 */ }
+    if (!saveAppSettings()) return { ok: false, error: '网络服务设置写入失败（FTP 口令等未落盘，重启后会丢失）' };
+  } catch (err) { /* 运行态已生效；落盘失败在下方返回值里如实提示 */ }
   return { ok: true, cfg: netSvcPublicCfg(effective, ftpPasswordChanged ? effective.ftp.password : ''), status, ftpPasswordChanged };
 });
 ipcMain.handle('netsvc:files', (e) => monitorGuard(e) ? netSvc.listFiles() : { ok: false, error: 'forbidden' });
@@ -2449,11 +2565,17 @@ ipcMain.handle('ai:set-config', (e, p) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
   const s = loadAppSettings();
   if (!s.ai || typeof s.ai !== 'object') s.ai = {};
+  let keyClearedByEndpoint = false;
   if (p && 'protocol' in p) s.ai.protocol = validateProtocol(p.protocol);
   if (p && 'baseUrl' in p) {
     const base = validateBaseUrl(p.baseUrl); // 空值合法（表示未配置）；非法格式直接拒绝并提示
     if (!base && String(p.baseUrl || '').trim()) return { ok: false, error: 'API 地址无效：需以 http:// 或 https:// 开头' };
-    if (aiHostOf(base) !== aiHostOf(s.ai.baseUrl)) logAiEndpointChange(s.ai.baseUrl, base); // 端点变更留痕
+    if (aiHostOf(base) !== aiHostOf(s.ai.baseUrl)) {
+      logAiEndpointChange(s.ai.baseUrl, base); // 端点变更留痕
+      // 端点换了主机：已存 Key 立即作废，必须重新填写。否则「先改端点、再触发 ai:test/list-models」
+      // 这条组合拳就能把旧 Key 作为 Authorization 发往新主机（无 ai_host 的旧配置尤其明显）。
+      if (s.ai.apiKeyEnc) { delete s.ai.apiKeyEnc; delete s.ai.ai_host; keyClearedByEndpoint = true; }
+    }
     s.ai.baseUrl = base;
   }
   if (p && 'model' in p) s.ai.model = String(p.model || '').trim().slice(0, 200);
@@ -2469,9 +2591,9 @@ ipcMain.handle('ai:set-config', (e, p) => {
     s.ai.apiKeyEnc = encryptSecretValue(p.apiKey.slice(0, 4096));
     s.ai.ai_host = aiHostOf(s.ai.baseUrl);
   }
-  saveAppSettings();
+  if (!saveAppSettings()) return { ok: false, error: 'AI 配置写入失败（磁盘只读或文件被占用），本次修改未保存' };
   const c = aiCfgFromSettings();
-  return { ok: true, baseUrl: c.baseUrl, model: c.model, maxInputKB: c.maxInputKB, protocol: c.protocol, apiKeySet: !!c.apiKeyStored, apiKeyMasked: maskKey(c.apiKeyStored), apiKeyHttpBlocked: !!c.apiKeyStored && !c.apiKey, apiKeyHostMismatch: !!c.apiKeyHostMismatch };
+  return { ok: true, baseUrl: c.baseUrl, model: c.model, maxInputKB: c.maxInputKB, protocol: c.protocol, apiKeySet: !!c.apiKeyStored, apiKeyMasked: maskKey(c.apiKeyStored), apiKeyHttpBlocked: !!c.apiKeyStored && !c.apiKey, apiKeyHostMismatch: !!c.apiKeyHostMismatch, apiKeyCleared: keyClearedByEndpoint };
 });
 ipcMain.handle('ai:test', async (e) => {
   if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
@@ -2709,7 +2831,7 @@ ipcMain.handle('ai:daily-set', (e, p) => {
   const time = String((p && p.time) || '').trim();
   if (enabled && !nextDailyRun(time, Date.now())) return { ok: false, error: '时间格式无效（需 HH:MM）' };
   loadAppSettings().aiDaily = { enabled, time: time || '08:00' };
-  saveAppSettings();
+  if (!saveAppSettings()) return { ok: false, error: '巡检日报计划写入失败，本次修改未保存' };
   scheduleAiDailyReport();
   const s = loadAppSettings().aiDaily;
   return { ok: true, enabled: !!s.enabled, time: s.time, nextRun: aiDailyNextRun || null };
@@ -2845,7 +2967,11 @@ app.whenReady().then(() => {
       if (restored.trap && typeof restored.trap === 'object' && restored.trap.v3 && typeof restored.trap.v3 === 'object') {
         for (const f of ['authPass', 'privPass']) {
           if (typeof restored.trap.v3[f] === 'string' && restored.trap.v3[f].indexOf(ENC_PREFIX) === 0) {
-            restored.trap.v3[f] = decryptSecretValue(restored.trap.v3[f]);
+            const plain = decryptSecretValue(restored.trap.v3[f]);
+            // 解密失败（DPAPI/密钥环随换机/重装失效）时如实记录：net-services 会因口令为空而禁用 v3 接收，
+            // 绝不带着空口令启动成 noAuth——那等于把认证过的 Trap 接收静默降级为可伪造。
+            if (!plain) logCrash('snmpv3-restore', new Error('SNMPv3 ' + f + ' 解密失败，已禁用该 v3 用户'));
+            restored.trap.v3[f] = plain;
           }
         }
       }
@@ -2905,7 +3031,30 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => { trayQuitting = true; });
+/* 退出收口：日志写流 end() 与内置服务 stopAll() 都是异步的，同步的 will-quit 内无法完成——
+ * 之前的「正常退出」会丢掉审计日志尾行、FTP/TFTP 连接与 Syslog 写流尾部。
+ * 现在 before-quit 先阻止一次退出，异步收尾（最多等 2.5s，防服务卡死拖住退出）后再真正 quit；
+ * will-quit 里保留同步兜底（幂等：各 flush 重复调用无害），确保异常路径也能落盘。 */
+let quitFlushStarted = false;
+async function flushBeforeQuit() {
+  try { monitor.stopAll(); } catch (e) { /* ignore */ }
+  try { linkMon.stopAll(); } catch (e) { /* ignore */ }
+  try { shell.closeAll(); } catch (e) { /* ignore */ }
+  try { uptimeStore.flush(); } catch (e) { /* ignore */ }
+  try { capacity.flush(); } catch (e) { /* ignore */ }
+  try { monitor.saveHistories(histFile); } catch (e) { /* ignore */ }
+  try { eventArchive.saveNow(); } catch (e) { /* ignore */ }
+  try { await Promise.race([Promise.resolve(netSvc.stopAll()), new Promise((r) => setTimeout(r, 2500))]); } catch (e) { /* ignore */ }
+  // 日志/录像写流 end() 后的刷新是异步的：留出短暂窗口再退出
+  try { await new Promise((r) => setTimeout(r, 300)); } catch (e) { /* ignore */ }
+}
+app.on('before-quit', (e) => {
+  trayQuitting = true;
+  if (quitFlushStarted) return;
+  quitFlushStarted = true;
+  try { e.preventDefault(); } catch (err) { /* ignore */ }
+  flushBeforeQuit().finally(() => { try { app.quit(); } catch (err) { /* ignore */ } });
+});
 app.on('will-quit', () => {
   monitor.stopAll();
   linkMon.stopAll();
@@ -2914,7 +3063,7 @@ app.on('will-quit', () => {
   try { capacity.flush(); } catch (e) { /* ignore */ }
   try { monitor.saveHistories(histFile); } catch (e) { /* ignore */ }
   try { eventArchive.saveNow(); } catch (e) { /* ignore */ }
-  netSvc.stopAll();
+  try { const p = netSvc.stopAll(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) { /* ignore */ }
   if (tray) { try { tray.destroy(); } catch (e) { /* ignore */ } tray = null; }
 });
 

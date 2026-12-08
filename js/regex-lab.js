@@ -53,7 +53,16 @@ class RegexLab {
     // 超时会逐个淘汰元凶；最多淘汰 remaining.length 轮
     for (let guard = 0; guard <= remaining.length && remaining.length; guard++) {
       const res = await this._runOnce(remaining.map(i => list[i]), budget);
-      if (!res) break; // 线程异常启动等致命错误：剩余项按失败处理
+      if (!res) {
+        // 线程启动失败/异常退出：剩余项必须标记为「无法评估」（blocked），不能留成默认的
+        // {ok:false, blocked:false, hit:false}——那与「跑了但没命中」不可区分，监控会把
+        // 线程故障当成「告警解除」发出假恢复通知。
+        for (const outIdx of remaining) {
+          out[outIdx] = { ok: false, blocked: true, hit: false, line: null, hits: [], error: '正则执行线程不可用（资源不足或异常退出）' };
+        }
+        remaining = [];
+        break;
+      }
       const nextRemaining = [];
       for (let k = 0; k < remaining.length; k++) {
         const outIdx = remaining[k];
@@ -112,6 +121,9 @@ class RegexLab {
         }
       });
       worker.on('error', () => finish(null));
+      // 线程异常退出（OOM/内部崩溃）不保证触发 error 事件：不处理就会等到超时才收尾，
+      // 调用方在此期间一直悬挂。正常完成/被 terminate 时 settled 已置位，这里不会误报。
+      worker.on('exit', () => { if (!settled) finish(null); });
       worker.on('exit', () => { /* terminate/正常退出都经由 finish 收尾 */ });
       id++;
       worker.postMessage({ id, items });

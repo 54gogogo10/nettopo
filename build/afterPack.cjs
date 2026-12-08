@@ -11,9 +11,21 @@ const path = require('path');
 const { flipFuses, FuseV1Options, FuseVersion } = require('@electron/fuses');
 
 exports.default = async function afterPack(context) {
-  const name = context.packager.appInfo.productFilename;
-  const exeName = context.electronPlatformName === 'win32' ? name + '.exe' : name;
+  // 可执行文件名按平台不同：Windows 用 productFilename（中文产品名 + .exe）；
+  // Linux 的 LinuxPackager 实际命名为 appInfo.sanitizedName.toLowerCase()（即 package.json 的 name「nettopo」），
+  // 用 productFilename 拼路径会指向不存在的文件，flipFuses 直接 ENOENT，Linux 包根本产不出来。
+  // 优先用 packager 自报的 executableName（跨平台语义由 builder 维护），缺失再按平台规则回落。
+  let exeName;
+  if (context.electronPlatformName === 'win32') {
+    exeName = context.packager.appInfo.productFilename + '.exe';
+  } else {
+    const pkg = context.packager;
+    exeName = pkg.executableName || (pkg.appInfo && pkg.appInfo.sanitizedName ? String(pkg.appInfo.sanitizedName).toLowerCase() : context.packager.appInfo.productFilename);
+  }
   const exePath = path.join(context.appOutDir, exeName);
+  if (!require('fs').existsSync(exePath)) {
+    throw new Error('[afterPack] 未找到打包产物可执行文件：' + exePath);
+  }
   console.log('  • afterPack: 烧录 Electron fuses →', exeName);
   await flipFuses(exePath, {
     version: FuseVersion.V1,

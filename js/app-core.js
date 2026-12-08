@@ -37,7 +37,9 @@ const state = {
   orthoLinks: lsGet('nettopo.orthoLinks', '0') === '1',   // 直角（正交）布线开关
   subnetNames: {},  // 子网 -> 自定义名称（子网分组命名）
   downLinks: new Set(),  // 故障链路 id 集合（模拟断链，路径分析绕行）
-  autoBackup: { on: lsGet('nettopo.autoBackup', '0') === '1', minutes: Number(lsGet('nettopo.autoBackupMin', '10') || 10), keep: Math.min(200, Math.max(1, Number(lsGet('nettopo.autoBackupKeep', '30') || 30) || 30)) },
+  // minutes 必须与保存路径同样夹取：该键被手改/迁移成 "0" 或 "abc" 时，Number() 得到 0/NaN，
+  // setInterval 会按 0ms 连续触发，每个 tick 对全图做 JSON.stringify——大工程持续卡顿。
+  autoBackup: { on: lsGet('nettopo.autoBackup', '0') === '1', minutes: Math.min(120, Math.max(1, Number(lsGet('nettopo.autoBackupMin', '10')) || 10)), keep: Math.min(200, Math.max(1, Number(lsGet('nettopo.autoBackupKeep', '30') || 30) || 30)) },
   texts: [],  // 画布文本框（自定义字体样式）
   regions: [], // 区域分组容器（几何包含，双击编辑/拖动整体移动；随图纸保存）
   underlay: null, // 机房平面图底图（每张图纸一张；图片以 dataURL 存进工程文件，体积有硬上限）

@@ -336,6 +336,9 @@ function setupAutoBackup() {
   if (setupAutoBackup._timer) { clearInterval(setupAutoBackup._timer); setupAutoBackup._timer = null; }
   if (!state.autoBackup.on) return;
   setupAutoBackup._last = '';
+  // 兜底归一：localStorage 被手改/迁移成 0/NaN 时 setInterval(fn, 0) 会连续触发（每个 tick 全图序列化）
+  const mins0 = Number(state.autoBackup.minutes);
+  const mins = Number.isFinite(mins0) && mins0 > 0 ? Math.min(120, mins0) : 10;
   setupAutoBackup._timer = setInterval(async () => {
     if (!state.nodes.length) return;
     // 变化检测须覆盖区域与其他图纸页：只改区域/他页内容时同样要产生自动备份。
@@ -356,7 +359,7 @@ function setupAutoBackup() {
       U.download(`自动备份_${U.fmtDate()}.nettopo`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }));
       toast('已自动备份工程（' + U.fmtDate() + '）');
     }
-  }, state.autoBackup.minutes * 60000);
+  }, mins * 60000);
 }
 
 /* ================= 多图纸（多页拓扑） ================= */

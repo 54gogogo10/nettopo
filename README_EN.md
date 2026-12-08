@@ -367,7 +367,7 @@ Three steps to a diagram:
 
 ### Linux (Kylin / servers)
 
-Build artifact: `dist/linux/nettopo-<version>-linux-x64.tar.gz` (cross-packed locally via `build/electron-builder-linux.yml`, `npmRebuild=false`, artifacts not committed).
+Build artifact: `dist/linux/网络拓扑管理软件-<version>.AppImage` plus `dist/linux/linux-unpacked/` (cross-packed locally via `build/electron-builder-linux.yml`, `npmRebuild=false`, artifacts not committed; no tar.gz is produced).
 
 - **root / sudo**: built-in fallback — the main process appends `--no-sandbox` automatically on Linux when `getuid()===0`; no manual flag needed.
 - **SUID sandbox error for normal users** (`chrome-sandbox is not configured correctly`): after unpacking run
@@ -515,7 +515,9 @@ nettopo/
 ├── shell.html         # Web Shell window (multi-tab terminal)
 ├── webview.html       # Device web-page window (multi-tab embedded browser)
 ├── electron-main.js   # Electron main process: windows, IPC bridges, event queue, tray
-├── preload.js         # Renderer↔main secure bridge (contextBridge)
+├── preload.js         # Main window secure bridge (contextBridge, full API)
+├── preload-shell.js   # Web Shell window bridge (shell session / secret crypto / AI helper only)
+├── preload-webview.js # Device page host window bridge (topoWeb only)
 ├── bump-version.js    # Unified version replacement (U.APP_VERSION → three HTMLs / package.json)
 ├── css/
 │   ├── style.css      # Main UI styles (light/dark)

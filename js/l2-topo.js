@@ -167,6 +167,13 @@ function inferLinks(devices, opts) {
   const usable = list.filter(d => views.has(d.id));
 
   const links = [], ambiguous = [];
+  // 工作量预算：端口对比较是 O(D²·P²·M)，50 台×48 口×100 MAC 可达数亿次 Set.has，
+  // 二层推断又跑在渲染层主线程——不设上限就是整窗口卡死。超预算即停止比较并如实标记
+  // （结果不完整 ≠ 没有链路），由界面提示缩小范围/提高采集上限后重试。
+  const MAX_WORK = 30e6;
+  let work = 0;
+  let budgetHit = false;
+  pairLoop:
   for (let i = 0; i < usable.length; i++) {
     for (let j = i + 1; j < usable.length; j++) {
       const A = views.get(usable[i].id), B = views.get(usable[j].id);
@@ -177,6 +184,7 @@ function inferLinks(devices, opts) {
         for (const [pB, setB] of B.portMacs) {
           let shared = 0, unique = 0;
           for (const mac of setA) {
+            if (++work > MAX_WORK) { budgetHit = true; break pairLoop; }
             if (!setB.has(mac)) continue;
             shared++;
             if (A.macPorts.get(mac).size === 1 && B.macPorts.get(mac).size === 1) unique++;
@@ -235,7 +243,14 @@ function inferLinks(devices, opts) {
   }
   // 同一台设备被推断出多条链路是正常的（上联 + 下联），但同一对端口只能有一条
   links.sort((x, y) => (x.aName < y.aName ? -1 : x.aName > y.aName ? 1 : 0) || (x.bName < y.bName ? -1 : 1));
-  return { ok: true, links, ambiguous, stats };
+  if (budgetHit) {
+    stats.budgetExceeded = true;
+    for (const l of links) { l.truncated = true; if (l.confidence === 'high') l.confidence = 'medium'; else if (l.confidence === 'medium') l.confidence = 'low'; }
+  }
+  return {
+    ok: true, links, ambiguous, stats,
+    warning: budgetHit ? '计算量超出预算，结果不完整（已比较 ' + stats.pairs + ' 对设备）：请缩小设备范围或降低采集 MAC 上限后重试' : ''
+  };
 }
 
 /** 推断结果 → 可直接合并进拓扑的连线（带 inferred 标记，界面与实测链路视觉区分） */

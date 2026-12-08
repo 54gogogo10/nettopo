@@ -367,7 +367,7 @@
 
 ### Linux（麒麟/服务器）运行
 
-构建产物：`dist/linux/nettopo-<版本>-linux-x64.tar.gz`（本地用 `build/electron-builder-linux.yml` 交叉打包，`npmRebuild=false`，产物不入库）。
+构建产物：`dist/linux/网络拓扑管理软件-<版本>.AppImage` 与 `dist/linux/linux-unpacked/`（本地用 `build/electron-builder-linux.yml` 交叉打包，`npmRebuild=false`，产物不入库；不再生成 tar.gz）。
 
 - **root / sudo 运行**：已内置自动兜底——主进程检测到 Linux 且 `getuid()===0` 时自动追加 `--no-sandbox`，无需手动传参即可启动。
 - **普通用户启动报 SUID 沙箱错误**（`chrome-sandbox is not configured correctly`）：解包后执行
@@ -515,7 +515,9 @@ nettopo/
 ├── shell.html         # Web Shell 独立窗口（多标签终端）
 ├── webview.html       # 设备管理 Web 页窗口（多标签内嵌浏览器）
 ├── electron-main.js   # Electron 主进程（窗口管理、Shell/Web/监控 IPC、事件队列、托盘）
-├── preload.js         # 渲染层↔主进程安全桥（contextBridge）
+├── preload.js         # 主窗安全桥（contextBridge，全量 API）
+├── preload-shell.js   # Web Shell 窗安全桥（仅 Shell 会话 / 机密加解密 / 命令助手）
+├── preload-webview.js # 设备管理页宿主窗安全桥（仅 topoWeb 消息）
 ├── bump-version.js    # 版本号统一替换（U.APP_VERSION → 三份 HTML / package.json）
 ├── css/
 │   ├── style.css      # 主界面样式（明暗双主题）

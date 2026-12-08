@@ -577,7 +577,7 @@ async function runUpdateCheck(btn) {
   }
   if (r.reason === 'version-format') {
     // 版本号无法解析（如发布改用其它命名）：不自动升级，引导到发布页人工确认
-    if (confirm('无法自动比对版本号（发布页最新：' + ((r.latest && r.latest.version) || '?') + '）。是否打开发布页确认？')) openReleasePage(r.latest && r.latest.url);
+    confirmBox('无法自动比对版本号（发布页最新：' + ((r.latest && r.latest.version) || '?') + '）。是否打开发布页确认？').then((ok) => { if (ok) openReleasePage(r.latest && r.latest.url); });
   } else {
     toast('已是最新版本（' + (r.current || '') + '）');
   }

@@ -121,28 +121,45 @@ function openMonitorLogs(devicePreset) {
     matches = [];
     matchPos = -1;
     const kw = searchEl.value.trim();
-    const lines = rawContent ? rawContent.split('\n') : [];
+    const allLines = rawContent ? rawContent.split('\n') : [];
     const lower = kw.toLowerCase();
     if (kw) {
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].toLowerCase().indexOf(lower) >= 0) matches.push(i);
+      for (let i = 0; i < allLines.length; i++) {
+        if (allLines[i].toLowerCase().indexOf(lower) >= 0) matches.push(i);
       }
     }
     // 行号命中集合：4MB 日志数万行时数组 includes 是二次方扫描，Set 判定 O(1)
     const matchSet = kw ? new Set(matches) : null;
     const targetIdx = targetLine >= 0 ? targetLine : (matches.length ? matches[0] : -1);
-    const headNote = rawTruncated ? '<div class="lb-note" style="color:var(--muted,#64748b)">（文件超过 4MB，仅显示末尾 4MB；完整内容请用「打开目录」查看）</div>' : '';
-    contentEl.innerHTML = headNote + lines.map((ln, i) => {
+    // 渲染行数上限：4MB 短行日志可达数十万行，一次性插入同样多的 <div> 会让渲染线程冻结数秒到数十秒；
+    // 只渲染末尾 MAX_RENDER_LINES 行（命中定位/跳转仍按全文行号计算），并如实标注。
+    const MAX_RENDER_LINES = 5000;
+    const renderTruncated = allLines.length > MAX_RENDER_LINES;
+    const startIdx = renderTruncated ? allLines.length - MAX_RENDER_LINES : 0;
+    const lines = renderTruncated ? allLines.slice(startIdx) : allLines;
+    const notes = [];
+    if (rawTruncated) notes.push('文件超过 4MB，仅显示末尾 4MB；完整内容请用「打开目录」查看');
+    if (renderTruncated) notes.push('本次仅渲染末尾 ' + MAX_RENDER_LINES + ' 行（全文共 ' + allLines.length + ' 行）；跳转命中行会自动定位');
+    const headNote = notes.length ? '<div class="lb-note" style="color:var(--muted,#64748b)">（' + notes.join('；') + '）</div>' : '';
+    // 目标行不在渲染窗口内时，把窗口平移到目标行附近（否则 scrollIntoView 找不到节点）
+    let winStart = startIdx;
+    if (renderTruncated && targetIdx >= 0 && (targetIdx < startIdx || targetIdx >= startIdx + MAX_RENDER_LINES)) {
+      winStart = Math.max(0, Math.min(allLines.length - MAX_RENDER_LINES, targetIdx - Math.floor(MAX_RENDER_LINES / 2)));
+    }
+    const view = winStart === startIdx ? lines : allLines.slice(winStart, winStart + MAX_RENDER_LINES);
+    contentEl.innerHTML = headNote + view.map((ln, i) => {
+      const gi = winStart + i;
       let html = U.escHtml(ln);
       if (kw) {
         const idx = ln.toLowerCase().indexOf(lower);
         if (idx >= 0) html = U.escHtml(ln.slice(0, idx)) + '<mark>' + U.escHtml(ln.slice(idx, idx + kw.length)) + '</mark>' + U.escHtml(ln.slice(idx + kw.length));
       }
-      return '<div class="lb-line' + (matchSet && matchSet.has(i) ? ' hit' : '') + (i === targetIdx ? ' cur' : '') + '">' + html + '</div>';
+      return '<div class="lb-line' + (matchSet && matchSet.has(gi) ? ' hit' : '') + (gi === targetIdx ? ' cur' : '') + '">' + html + '</div>';
     }).join('');
-    ov.querySelector('#lbCount').textContent = rawContent ? (matches.length ? matches.length + ' 处匹配' : lines.length + ' 行') : '';
+    ov.querySelector('#lbCount').textContent = rawContent ? (matches.length ? matches.length + ' 处匹配' : allLines.length + ' 行') : '';
     if (targetIdx >= 0) {
-      const el = contentEl.querySelectorAll('.lb-line')[targetIdx];
+      // 目标行号是全文绝对行号，渲染节点是窗口内相对序号
+      const el = contentEl.querySelectorAll('.lb-line')[targetIdx - winStart];
       if (el) el.scrollIntoView({ block: 'center' });
     }
   };

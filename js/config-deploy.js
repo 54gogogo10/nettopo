@@ -23,6 +23,10 @@ const NAME_RE = /^deploy_\d{8}_\d{6}(?:_\d+)?_[a-z0-9]{4}\.json$/;
  *    语境（无条件加 \bkey\b 会误伤 description 里含「key」的普通行，打码过度反成噪音）
  * ③ 华为 shared-key、crypto isakmp key：同属共享密钥形态 */
 const SECRET_RE = /((?:^|[^\w])(?:password-cipher|password|passwd|secret|community|passphrase|psk|token|api-?key|private-key|encryption-key|auth-key|authentication-key|shared-key|(?:tacacs-server|radius-server)\s+(?:host\s+\S+\s+)?key|crypto\s+isakmp\s+key)\b[\s:=]+).*/gi;
+/* SNMPv3 内联口令（第二种形态）：`snmp-server user admin grp v3 auth sha … priv aes 128 …`、
+ * `snmp-agent usm-user v3 admin grp authentication-mode sha cipher … privacy-mode aes128 cipher …`。
+ * auth/priv 作为普通关键字会误伤大量正常行，故限定在这三条命令语境里，且从第一个认证/加密关键字起遮到行尾。 */
+const SECRET_SNMPV3_RE = /((?:^|[^\w])(?:snmp-server\s+user|snmp-agent\s+usm-user(?:\s+v3)?|snmp-agent\s+remote-user(?:\s+v3)?|snmp-user)[^\n]*?\b(?:authentication-mode|privacy-mode|auth|priv)\b[\s:=]+).*/gi;
 
 /** 厂家配置模式口径（**主进程权威副本**）：渲染层只传一个厂家键，
  *  真正下发的「关分页/取配置/进配置模式/退出/保存」命令一律由主进程按此表决定——
@@ -64,7 +68,8 @@ function sanitizeFilename(s) {
 function maskSecrets(line) {
   const s = String(line == null ? '' : line);
   let masked = false;
-  const out = s.replace(SECRET_RE, (m, p1) => { masked = true; return p1 + '****'; });
+  const out = s.replace(SECRET_RE, (m, p1) => { masked = true; return p1 + '****'; })
+    .replace(SECRET_SNMPV3_RE, (m, p1) => { masked = true; return p1 + '****'; });
   return { text: out, masked };
 }
 /** 批量打码（记录里所有要落盘的文本都过这一道），返回 {lines, maskedCount} */
@@ -284,4 +289,22 @@ class DeployStore {
   }
 }
 
-module.exports = { DeployStore, DEPLOY_VENDORS, deployVendor, maskSecrets, maskAll, sanitizeFilename: sanitizeFilename };
+/** 连接口令的「精确串」打码：短口令不能全文替换——1~3 字符的口令（例如实验环境常用 a/a）
+ *  会把 hostname、MAC 十六进制、普通单词里的同名字符全部换成 ******，直接毁掉配置备份、
+ *  MAC/ARP 解析与日志可读性。>=4 字符才替换，且长口令优先（避免短口令先破坏长口令匹配）。 */
+const MIN_EXACT_MASK_LEN = 4;
+function maskExactSecrets(text, secrets) {
+  let out = String(text == null ? '' : text);
+  const list = (Array.isArray(secrets) ? secrets : []).filter((s) => typeof s === 'string' && s.length >= MIN_EXACT_MASK_LEN);
+  list.sort((a, b) => b.length - a.length);
+  for (const p of list) if (out.indexOf(p) >= 0) out = out.split(p).join('******');
+  return out;
+}
+/** 去掉 OSC 控制序列（\x1b]3008;…\x07 等）：新版 bash 的 shell 集成会在每条命令前后注入 OSC 3008，
+ *  仅剥 CSI/控制字符会留下「]3008;start=…」垃圾，污染配置备份、日志与 MAC/ARP 解析。 */
+const RE_ANSI_OSC = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+function stripAnsiOsc(text) {
+  return String(text == null ? '' : text).replace(RE_ANSI_OSC, '');
+}
+
+module.exports = { DeployStore, DEPLOY_VENDORS, deployVendor, maskSecrets, maskAll, maskExactSecrets, stripAnsiOsc, sanitizeFilename: sanitizeFilename };

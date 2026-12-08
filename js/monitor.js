@@ -16,7 +16,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { RegexLab } = require('./regex-lab.js');
 const { ConfigBackupStore, sameAfterIgnore } = require('./config-backup.js');
-const { maskSecrets: maskSecretLine } = require('./config-deploy.js');
+const { maskSecrets: maskSecretLine, maskExactSecrets, stripAnsiOsc } = require('./config-deploy.js');
 const { DiskQuota } = require('./disk-quota.js');
 
 /** 文件名/目录名安全化：去掉 Windows 与常见控制字符，去空白、限长。
@@ -971,7 +971,10 @@ class MonitorManager extends EventEmitter {
     this._loadTrust();
     // 日志保留清理：构造时一次 + 每日一次（unref，不阻塞退出）。删除只针对超期日期目录，
     // 活跃任务的当日目录不可能命中 cutoff（纵深：logDate 与任务比对再跳过）
-    this._cleanupOldLogs();
+    // 生产入口（electron-main）传 deferHousekeeping：启动即可见首帧，清理放到下一个事件循环；
+    // 测试/CLI 保持构造即清理，便于断言。
+    if (opts.deferHousekeeping) setImmediate(() => { try { this._cleanupOldLogs(); } catch (e) { /* ignore */ } });
+    else this._cleanupOldLogs();
     this._logKeepTimer = setInterval(() => { try { this._cleanupOldLogs(); } catch (e) { /* ignore */ } }, 24 * 3600 * 1000);
     if (this._logKeepTimer.unref) this._logKeepTimer.unref();
     // 一次性订阅底层会话事件，按 sid 路由到任务
@@ -1433,13 +1436,14 @@ class MonitorManager extends EventEmitter {
     httpProbe.enabled = !!hpOpt.enabled && !!httpProbe.url;
     return {
       ok: true,
-      cfg: { key, deviceId, name, protocol, host, port, username, password, privateKey, keyPassphrase, jump, expectFp, commands, onConnect: onConnectCmds, readOnly, intervalSec, cmdDelayMs, retrySec, initDelayMs, probe, alerts, backup, sysinfo, metrics, httpProbe }
+      cfg: { key, deviceId, name, protocol, host, port, username, password, privateKey, keyPassphrase, jump, expectFp, commands, onConnect: onConnectCmds, readOnly, intervalSec, cmdDelayMs, retrySec, initDelayMs, probe, alerts, backup, sysinfo, metrics, httpProbe, cfgSig: String((opts && opts.cfgSig) || '') }
     };
   }
 
   _newJob(cfg) {
     return {
       key: cfg.key, deviceId: cfg.deviceId, name: cfg.name,
+      cfgSig: String(cfg.cfgSig || ''),
       protocol: cfg.protocol, host: cfg.host, port: cfg.port,
       username: cfg.username, password: cfg.password,
       privateKey: cfg.privateKey || '', keyPassphrase: cfg.keyPassphrase || '',
@@ -1522,15 +1526,17 @@ class MonitorManager extends EventEmitter {
   stop(key) {
     key = String(key || '').trim();
     if (!key) return { ok: true };
-    // key 可为完整任务 key（deviceId@host）：停止该任务；也可为 deviceId：停止该设备全部管理口的任务
-    let matched = false;
+    // key 可为完整任务 key（deviceId@host）：停止该任务；也可为 deviceId：停止该设备全部管理口的任务。
+    // 返回 stoppedKeys：宿主据此逐个清理按任务键记账的告警状态/归并定时器（只清 deviceId 会漏）。
+    const stoppedKeys = [];
     for (const job of [...this.jobs.values()]) {
       if (job.key === key || (key.indexOf('@') < 0 && job.deviceId === key)) {
+        const k = job.key;
         this._teardown(job, false);
-        matched = true;
+        stoppedKeys.push(k);
       }
     }
-    return { ok: true, stopped: matched };
+    return { ok: true, stopped: stoppedKeys.length > 0, stoppedKeys };
   }
 
   stopAll() {
@@ -1544,6 +1550,7 @@ class MonitorManager extends EventEmitter {
     for (const job of this.jobs.values()) {
       out.push({
         key: job.key, deviceId: job.deviceId, host: job.host, name: job.name,
+        cfgSig: job.cfgSig || '',
         state: job.state, text: job.statusText, since: job.since, readOnly: !!job.readOnly,
         probeOk: job.probeOk, probeLatency: job.probeLatency, probeFailSince: job.probeFailSince,
         alert: job.alertInfo ? job.alertInfo.pattern : null,
@@ -1649,6 +1656,14 @@ class MonitorManager extends EventEmitter {
     return { ok: true, first: true };
   }
 
+  /** 该 host:port 是否已钉扎（未传指纹的只读判定）。凭据库跨主机闸门用：
+   *  未钉扎主机不得在无人值守场景静默使用已存口令（见 electron-main.js ensureCredHost）。 */
+  isTrustedHost(host, port) {
+    const h = String(host == null ? '' : host).trim();
+    if (!h) return false;
+    return this.trusted.has(fpKeyOf(h, port));
+  }
+
   /* ---------------- 拆除 ---------------- */
   _teardown(job, mayReconnect) {
     job.enabled = false;
@@ -1712,7 +1727,9 @@ class MonitorManager extends EventEmitter {
     }
     job.sid = r.id;
     this._bySid.set(r.id, job.key);
-    job.connFails = 0; // 连接成功：重连退避清零
+    // 注意：这里只是拿到了会话 id，SSH/Telnet 握手尚未完成——失败会经 _onEnd 走 _scheduleReconnect。
+    // 因此**不能**在此清零 connFails（否则设备关机/认证失败时每轮都从 0 起算，退避恒为 30 秒）。
+    // 真正的清零点见 _onStatus 的 state==='connected' 分支。
   }
 
   _scheduleReconnect(job, gen) {
@@ -1806,9 +1823,8 @@ class MonitorManager extends EventEmitter {
   _maskSecrets(job, text) {
     let out = String(text == null ? '' : text);
     const masks = job && job.pwMasks;
-    if (masks && masks.length) {
-      for (const p of masks) { if (out.indexOf(p) >= 0) out = out.split(p).join('******'); }
-    }
+    // 短口令（<4 字符）不替换：会破坏 hostname、MAC 十六进制与普通单词（a/a 实验环境实测）
+    out = maskExactSecrets(out, masks);
     // 关键字打码（与 DeployStore/WebShell 审计日志同源口径）：精确串只覆盖连接口令本身，
     // `enable <密码>`、配置行内的 community/password 值同样不该明文落监控日志
     return out.split('\n').map((l) => maskSecretLine(l).text).join('\n');
@@ -2351,6 +2367,11 @@ class MonitorManager extends EventEmitter {
     const cycleStart = Date.now();
     this._rollLogIfNeeded(job);
     this._logLine(job, '----- 命令轮次 ' + fmtTimestamp() + ' -----');
+    // 每轮一个独立的告警评估窗口：本轮输出整体判定，跨轮才允许状态翻转。
+    // 此前窗口按「每次检查后清空」消费，同一轮的提示符尾行分片会带着空文本再检一次，
+    // 把刚成立的告警立刻判成「解除」（华为 S6700 实测：告警/解除每轮各一次，通知反复横跳）。
+    job._alertPending = [];
+    job._alertPendingChars = 0;
     job._cycleActive = true;
     try {
       await this._waitReady(job, gen, READY_TIMEOUT_MS); // 会话就绪后再下发首条命令（防被设备初始化期吞掉）
@@ -2401,7 +2422,7 @@ class MonitorManager extends EventEmitter {
     // 不能因 logStream 降级为 null 就整体退出：就绪判定/告警匹配/备份捕获都在本函数里，
     // 日志 I/O 失败只该丢日志（_logLine 内部自愈重开），仅读取任务的输出处理不能跟着停摆
     if (!job) return;
-    let text = String(data || '').replace(RE_ANSI_CSI, '').replace(RE_ANSI_CHARSET, '');
+    let text = stripAnsiOsc(String(data || '')).replace(RE_ANSI_CSI, '').replace(RE_ANSI_CHARSET, '');
     // 去掉独立的回车（CRLF / CR 均归一为换行）
     text = text.replace(RE_CRLF, '\n').replace(RE_CR, '\n');
     job.lineBuf += text;
@@ -2448,6 +2469,12 @@ class MonitorManager extends EventEmitter {
             job._alertPendingChars -= job._alertPending[0].length + 1;
             job._alertPending.shift();
           }
+          // 仅读取模式没有「轮次」可供重置窗口：改用滚动窗口（最近 500 行），命中滚出后告警才会解除。
+          // 周期轮询模式按轮重置窗口（见 _runCycle），不需要这里滚动。
+          if (job.readOnly && job._alertPending.length > 500) {
+            const removed = job._alertPending.splice(0, job._alertPending.length - 500);
+            job._alertPendingChars = Math.max(0, job._alertPendingChars - removed.reduce((n, l) => n + l.length + 1, 0));
+          }
         }
         // 备份捕获窗口内的行先入暂存（下面统一过滤命令回显）；字节封顶防撑爆内存。
         // 备份正文只做关键字打码：口令精确串替换会把配置里与口令同名的普通单词（如 admin）
@@ -2482,6 +2509,8 @@ class MonitorManager extends EventEmitter {
     if (!job || !info) return;
     const state = info.state;
     if (state === 'connected') {
+      // 握手真正成功：重连退避计数清零（失败路径走 _onEnd → _scheduleReconnect，退避才有意义）
+      job.connFails = 0;
       this._bootstrap(job);
     } else if (state === 'fingerprint') {
       this._handleFingerprint(job, info);
@@ -2598,12 +2627,14 @@ class MonitorManager extends EventEmitter {
   /** 告警匹配经 RegexLab 工作线程执行：用户可配置正则 + 不可信设备输出，灾难性回溯在线程内
    *  超时处决并拉黑该模式，主进程事件循环永不阻塞。异步执行 + _alertChecking 防重入。 */
   async _checkAlerts(job) {
-    if (!job.alerts.length || !job._alertPending || job._alertChecking) return;
+    if (!job.alerts.length || !Array.isArray(job._alertPending) || job._alertChecking) return;
+    // 空窗口不评估：轮次开始/结束时的空调用若继续走判定，会把上一轮已成立的告警误判为「解除」
+    if (!job._alertPending.length) return;
     job._alertChecking = true;
     try {
+      // 不消费窗口：同一轮内的多次去抖检查都基于整轮已收到的文本判定，
+      // 后续分片（提示符/空行）不会单独构成一次「不再命中」的评估。
       const lines = job._alertPending;
-      job._alertPending = [];
-      job._alertPendingChars = 0;
       // 字节预算内从尾部保留（新输出更值得关注）：join 结果 ≤ MAX_ALERT_TEXT_CHARS，先算后拼。
       // start 从 0 起步：预算内保留全部；仅当超出预算时才推进起点（丢最旧）——
       // 此前 start 初始为 lines.length，预算未超时会 slice 出空数组导致关键字告警永不触发（实测发现）
@@ -2617,9 +2648,23 @@ class MonitorManager extends EventEmitter {
       // 本轮命中的全部关键字（按配置顺序）；告警解除需所有关键字同时不再命中
       const hit = [];
       let firstLineByPattern = [];
+      const runGen = job.gen;
       if (text) {
         const items = job.alerts.map(a => ({ pattern: a.pattern, flags: 'i', op: 'test', text, lines: kept }));
         const results = await this.regexLab.run(items);
+        // await 期间任务可能被停止/重启/删除（RegexLab 单次预算可达 5 秒）：
+        // 迟到的结果不得再改 job.alerting，否则「已停止」的设备还会弹一条告警。
+        if (!job.enabled || job.stopping || runGen !== job.gen) return;
+        // 正则线程不可用/被拉黑时结果不可信：保持上一轮状态，绝不据此判定「告警解除」
+        const unavailable = results.some(r => !r || r.blocked || (r.ok === false && r.error));
+        if (unavailable) {
+          if (!job._blockedAlertWarned && results.some(r => r && r.blocked)) {
+            job._blockedAlertWarned = true;
+            this._logLine(job, '警告：告警关键字执行超时已禁用（疑似灾难性回溯），请修改为无嵌套量词的线性模式');
+          }
+          this._logLine(job, '告警关键字本轮无法评估（正则执行线程异常/超时），保持上一轮告警状态');
+          return;
+        }
         results.forEach((r, i) => {
           if (!r) return;
           if (r.blocked && !job._blockedAlertWarned) {
@@ -2846,7 +2891,7 @@ class MonitorManager extends EventEmitter {
       const eol = job.protocol === 'telnet' ? '\r\n' : '\n';
       const onOut = (sid2, data) => {
         if (sid2 !== sid) return;
-        let text = String(data || '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        let text = stripAnsiOsc(String(data || '')).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         lineBuf += text;
         // 恶意服务端持续灌不含换行的输出时行缓冲无界增长（就绪等待窗最长 15s + 命令执行窗）：
         // 与 _onOutput 同口径按 256K 强制断行，断行段同样走凭据打码与字节上限

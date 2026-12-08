@@ -28,10 +28,20 @@ var TITLE_PREFIX = '网络拓扑管理软件 · ';
 
 function normLevel(v) { return LEVEL_RANK[v] != null ? v : 'warning'; }
 
-/** 回环地址判定：http 明文仅对本机调试地址放行（钉钉签名等会随查询串明文外发，公网必须 https） */
+/** 回环地址判定：http 明文仅对本机调试地址放行（钉钉签名等会随查询串明文外发，公网必须 https）。
+ *  必须严格判四段十进制 IPv4：旧实现用 /^127\./ 前缀，`127.0.0.1.evil.example` 这类域名会被当成回环，
+ *  把告警正文与钉钉 timestamp/sign 明文发到外部主机。域名一律不算回环。
+ *  （WHATWG URL 会把 2130706433、0x7f.1 等写法归一成 127.0.0.1，这些确实指向本机，放行无风险。） */
 function isLoopbackHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  return h === 'localhost' || h === '::1' || h === '0:0:0:0:0:0:0:1' || /^127\./.test(h);
+  if (h === 'localhost' || h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  for (let i = 1; i <= 4; i++) {
+    const n = Number(m[i]);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
+  }
+  return Number(m[1]) === 127;
 }
 /** 地址安全校验：https 一律允许；http 仅限回环地址（本地联调/自建接收端不外发签名） */
 function urlAllowed(url) {

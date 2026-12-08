@@ -62,6 +62,7 @@ const CFG = {
   rootPass: process.env.NETTOPO_LAB_ROOT_PASS || process.env.NETTOPO_LAB_PASS || 'a',
   keep: hasFlag('keep') || !!process.env.NETTOPO_LAB_KEEP,
   skipSetup: hasFlag('skip-setup') || !!process.env.NETTOPO_LAB_SKIP_SETUP,
+  clientNet: argVal('client-net', process.env.NETTOPO_LAB_CLIENT_NET || ''),
   only: argVal('only', process.env.NETTOPO_LAB_ONLY || ''),
   timeoutMs: Number(argVal('timeout', '20000')),
   // 发布端口（与 test/live-lab.sh 的 PUB_* 基址一致，也与文档里的放行命令一致）
@@ -115,7 +116,7 @@ let inventory = null;
 async function provision(conn) {
   line('[lab] 部署实验环境（多台 FRR 设备 + sshd + snmpd + telnet vty）…');
   return lab.provision(conn, {
-    host: CFG.host, rootPass: CFG.rootPass, script: path.join(__dirname, 'live-lab.sh'),
+    host: CFG.host, rootPass: CFG.rootPass, clientNet: CFG.clientNet, script: path.join(__dirname, 'live-lab.sh'),
     onLine: (l) => line('      ' + l)
   });
 }

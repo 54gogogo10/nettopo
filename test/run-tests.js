@@ -4174,6 +4174,10 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       ok(maskSecrets('snmp-server community public RO').text === 'snmp-server community ****', '打码：community 打码');
       ok(maskSecrets('set auth-key 123456').text === 'set auth-key ****', '打码：auth-key 打码');
       ok(maskSecrets('interface Vlanif30').masked === false && maskSecrets(' description -> password-port').masked === false, '打码：普通行与词内 password 不误伤');
+      const { maskExactSecrets, stripAnsiOsc } = require('../js/config-deploy.js');
+      eq(maskExactSecrets('hostname R1-Core-01 MAC aa:bb:cc', ['a']), 'hostname R1-Core-01 MAC aa:bb:cc', '精确打码：短口令（1 字符）不破坏正文');
+      eq(maskExactSecrets('user Abcd!1234', ['Abcd!1234']), 'user ******', '精确打码：长口令仍替换');
+      eq(stripAnsiOsc('\u001b]3008;start=x\u0007hostname R1'), 'hostname R1', 'OSC 3008 控制序列清洗');
       ok(deployVendor('nope').label === '华为 VRP' && deployVendor('cisco').negate === 'no', '厂家口径表：未知键回退华为、思科取反前缀为 no');
 
       const tmpD = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nettopo-deploy-'));
@@ -8480,12 +8484,19 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
 
       // 符号链接拒写（创建失败的环境跳过，不误判）
       if (process.platform !== 'win32') {
-        try {
-          fs.symlinkSync('/tmp/nettopo-cred-evil.json', credFile);
-          const s8 = store.save({ name: '链路攻击', username: 'x' });
-          ok(s8.ok === false && store.list().ok === false, '凭据库：文件被替换为符号链接时拒绝写入并如实报错');
-          fs.unlinkSync(credFile);
-        } catch (e) { /* 无权限创建链接的环境跳过 */ }
+        // 只把「创建符号链接」放进 try：此前 save/list 也包在同一 try 里，任何断言失败都会被
+        // catch 静默吞掉（安全回归永远显示通过）。链接创建成功后断言必须真实计分。
+        let linkMade = false;
+        try { fs.symlinkSync('/tmp/nettopo-cred-evil.json', credFile); linkMade = true; }
+        catch (e) { /* 无权限创建链接的环境跳过（下面明确计数） */ }
+        if (linkMade) {
+          try {
+            const s8 = store.save({ name: '链路攻击', username: 'x' });
+            ok(s8.ok === false && store.list().ok === false, '凭据库：文件被替换为符号链接时拒绝写入并如实报错');
+          } finally { try { fs.unlinkSync(credFile); } catch (e) { /* ignore */ } }
+        } else {
+          console.log('  - 凭据库：当前环境不支持符号链接，跳过（仅本机能力限制）');
+        }
       }
       rmTmp(tmpCS);
     }
@@ -10284,8 +10295,8 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
     eq(CS.parseBackupName('cfg_20261018_120000.cfg'), new Date(2026, 9, 18, 12, 0, 0).getTime(), '检索：备份文件名解析为本地时间');
     eq(CS.parseBackupName('cfg_20261018_120000_2.cfg'), new Date(2026, 9, 18, 12, 0, 0).getTime(), '检索：同秒重复备份带 _n 后缀仍可解析');
     eq(CS.parseBackupName('not-a-backup.txt'), null, '检索：非备份文件名忽略');
-    eq(CS.maskSecrets('username admin password 7 082245'), 'username admin password ******', '检索：口令行从关键字起打码');
-    eq(CS.maskSecrets('snmp-server community public RO'), 'snmp-server community ******', '检索：团体字打码');
+    eq(CS.maskSecrets('username admin password 7 082245'), 'username admin password ****', '检索：口令行从关键字起打码（与下发/审计同口径）');
+    eq(CS.maskSecrets('snmp-server community public RO'), 'snmp-server community ****', '检索：团体字打码');
     eq(CS.maskSecrets(' key chain KC1'), ' key chain KC1', '检索：key chain 不是口令，不打码');
     ok(CS.normalizeConfigQuery({ keyword: '' }).ok === false, '检索：空关键字拒绝');
     ok(CS.normalizeConfigQuery({ keyword: '[', regex: true }).ok === false, '检索：非法正则拒绝');
@@ -10310,14 +10321,14 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
       eq(r1.items[0].name, 'cfg_20261018_130000.cfg', '检索：同时间按文件名定序');
       eq(r1.items[0].matches[0].line, 3, '检索：行号 1 基');
       eq(r1.items[0].matches[0].before.length, 1, '检索：命中行前上下文');
-      eq(r1.items[0].matches[0].after[0], 'username admin password ******', '检索：上下文行同样打码');
+      eq(r1.items[0].matches[0].after[0], 'username admin password ****', '检索：上下文行同样打码');
       eq(CS.scanConfigs({ baseDir: base, query: { keyword: 'HOSTNAME', caseSensitive: true } }).total, 0, '检索：区分大小写时不命中');
       eq(CS.scanConfigs({ baseDir: base, query: { keyword: 'HOSTNAME' } }).total, 3, '检索：默认不区分大小写');
       eq(CS.scanConfigs({ baseDir: base, query: { keyword: '^\\s*ip address', regex: true } }).total, 3, '检索：正则模式');
       eq(CS.scanConfigs({ baseDir: base, query: { keyword: '10.1.1.1', device: 'SW1' } }).total, 1, '检索：设备过滤');
       eq(CS.scanConfigs({ baseDir: base, query: { keyword: 'hostname', from: new Date(2026, 9, 18, 12, 30, 0).getTime() } }).total, 1, '检索：起始时间过滤');
       const rMask = CS.scanConfigs({ baseDir: base, query: { keyword: 'password', maskSecrets: true } });
-      eq(rMask.items[0].matches[0].text, 'username admin password ******', '检索：命中行默认打码');
+      eq(rMask.items[0].matches[0].text, 'username admin password ****', '检索：命中行默认打码');
       ok(CS.scanConfigs({ baseDir: base, query: { keyword: 'password', maskSecrets: false } }).items[0].matches[0].text.includes('0822455D0A16'), '检索：可显式关闭打码');
       ok(CS.scanConfigs({ baseDir: base, query: { keyword: 'ip address', maxResults: 1 } }).truncated === true, '检索：达到命中上限时标注截断');
       ok(CS.scanConfigs({ baseDir: path.join(base, 'nope'), query: { keyword: 'x' } }).ok === true, '检索：备份库不存在时返回空结果而非报错');
@@ -10529,6 +10540,95 @@ console.log('== Web Shell（SSH/Telnet 会话） ==');
     eq(pc.summary.info, 2, '规划核对：管理地址未见与模式不一致归提示');
     ok(pc.issues.some(i => i.kind === 'ip-mismatch' && i.detail.indexOf('10.0.0.2') >= 0), '规划核对：IP 差异详情');
     ok(pc.issues.some(i => i.kind === 'vlan-mismatch'), '规划核对：VLAN 差异');
+  }
+
+  {
+    // ===== 2026-12 全面审查修复回归 =====
+    console.log('== 审查修复回归 ==');
+
+    // ① Webhook 回环判定：/^127\./ 前缀会把 127.0.0.1.evil.example 当本机
+    const WHr = require('../js/webhook-notify.js');
+    ok(WHr.normalizeWebhookCfg({ enabled: true, url: 'http://127.0.0.1.evil.example/hook' }).enabled === false, 'Webhook：127.0.0.1.evil.example 不再视为回环');
+    ok(WHr.normalizeWebhookCfg({ enabled: true, url: 'http://127.0.0.1:8080/hook' }).enabled === true, 'Webhook：真实回环 http 仍放行');
+    ok(WHr.normalizeWebhookCfg({ enabled: true, url: 'https://127.0.0.1.evil.example/hook' }).enabled === true, 'Webhook：https 任意主机放行（不受回环规则影响）');
+
+    // ② 忽略规则 ReDoS 静态拦截（主线程同步逐行执行，没有工作线程兜底）
+    const CBr = require('../js/config-backup.js');
+    ok(CBr.normalizeIgnoreRules(['^(a+)+$']).ok === false, '忽略规则：嵌套量词被拒绝');
+    ok(CBr.normalizeIgnoreRules(['^.*.*.*x$']).ok === false, '忽略规则：链式 .* 被拒绝');
+    ok(CBr.normalizeIgnoreRules(['^\\s*!\\s*Last configuration change']).ok === true, '忽略规则：线性规则通过');
+    ok(CBr.sameAfterIgnore('sysname A\ninterface GE0/0/1\n', 'sysname A\ninterface GE0/0/1\n! Last configuration was updated at 2026-12-07 14:00:00+00:00\n', CBr.DEFAULT_IGNORE_RULES) === true,
+      '配置漂移：末尾追加易变行不算变化（尾部空白归一）');
+    ok(CBr.sameAfterIgnore('sysname A', 'sysname B', CBr.DEFAULT_IGNORE_RULES) === false, '配置漂移：实质变更仍判为有变化');
+
+    // ③ 告警依赖因果时间窗：上游离线数小时后的独立故障不再被永久归并
+    const { AlertDeps: ADr } = require('../js/alert-deps.js');
+    const tAd = Date.now();
+    const topo = { edges: [['A@h', 'B@h']], names: { 'A@h': 'A', 'B@h': 'B' }, ranks: {} };
+    const adNear = new ADr({ causeWindowMs: 15 * 60 * 1000 });
+    adNear.setTopology(topo);
+    adNear.noteProbe('A@h', false, tAd);
+    adNear.noteProbe('B@h', false, tAd + 60 * 1000);
+    ok(adNear.judgeOffline('B@h').suppress === true, '告警依赖：窗口内的下游仍归并');
+    const adFar = new ADr({ causeWindowMs: 15 * 60 * 1000 });
+    adFar.setTopology(topo);
+    adFar.noteProbe('A@h', false, tAd);
+    adFar.noteProbe('B@h', false, tAd + 60 * 60 * 1000);
+    const jFar = adFar.judgeOffline('B@h');
+    ok(jFar.suppress === false && jFar.reason === 'cause-window-expired', '告警依赖：根因超窗后独立故障不归并');
+
+    // ④ VLAN：trunk 默认全放行 + add/remove/except 语义
+    const PLr = require('../js/port-ledger.js');
+    const trunkDefault = PLr.parseConfig('interface GigabitEthernet0/1\n switchport mode trunk\n!', 'cisco');
+    ok(trunkDefault.interfaces[0].trunkAll === true, 'VLAN：trunk 未写 allowed 时按默认全放行');
+    const trunkExplicit = PLr.parseConfig('interface GigabitEthernet0/1\n switchport mode trunk\n switchport trunk allowed vlan 10,20\n!', 'cisco');
+    eq(PLr.checkVlans([
+      { name: 'A', vlans: [], interfaces: trunkDefault.interfaces },
+      { name: 'B', vlans: [], interfaces: trunkExplicit.interfaces }
+    ], [{ id: 'l1', aDevice: 'A', aIf: 'Gi0/1', bDevice: 'B', bIf: 'Gi0/1' }]).summary.mismatch, 0, 'VLAN：默认全放行一侧不误报缺少');
+    const trunkRemoved = PLr.parseConfig('interface GigabitEthernet0/1\n switchport mode trunk\n switchport trunk allowed vlan 10,20,30\n switchport trunk allowed vlan remove 20\n!', 'cisco');
+    eq(trunkRemoved.interfaces[0].trunkVlans.join(','), '10,30', 'VLAN：allowed vlan remove 为差集');
+    const trunkExcepted = PLr.parseConfig('interface GigabitEthernet0/1\n switchport mode trunk\n switchport trunk allowed vlan except 20\n!', 'cisco');
+    ok(trunkExcepted.interfaces[0].trunkAll === true && trunkExcepted.interfaces[0].trunkExcept.indexOf(20) >= 0, 'VLAN：except 记为全集例外');
+
+    // ⑤ 凭据打码：检索模块改与下发/审计同一条规则（此前 tacacs/radius/SNMPv3/IPsec 明文返回）
+    const CSr = require('../js/config-search.js');
+    ok(CSr.maskSecrets('tacacs-server key 7 SECRET123').indexOf('SECRET123') < 0, '脱敏：tacacs key');
+    ok(CSr.maskSecrets('radius-server key MySecret123').indexOf('MySecret123') < 0, '脱敏：radius key');
+    ok(CSr.maskSecrets('snmp-server user admin grp v3 auth sha AuthPass123 priv aes 128 PrivPass456').indexOf('AuthPass123') < 0, '脱敏：SNMPv3 auth/priv');
+    ok(CSr.maskSecrets('crypto isakmp key SuperSecret address 1.2.3.4').indexOf('SuperSecret') < 0, '脱敏：IPsec 预共享密钥');
+
+    // ⑥ 升级脚本：只有新版真的起来了才删旧版备份（此前无条件删除，启动失败就无法回滚）
+    const UPr = require('../js/updater.js');
+    const rsr = UPr.buildRestartScript('C:\\app\\new.exe', 'C:\\app\\old.exe');
+    ok(/\$started/.test(rsr) && /if \(\$started\)/.test(rsr), '升级：restart 脚本按启动结果决定是否删除旧版');
+    const ssr = UPr.buildSwapScript('C:\\app\\app.exe', 'C:\\app\\app.new', 'C:\\app\\app.old');
+    ok(/if \(\$started\)/.test(ssr) && ssr.indexOf('else { Write-Output') >= 0, '升级：swap 脚本启动失败保留旧版');
+
+    // ⑦ CLI：CSV 公式注入防护（与渲染层导出同口径）
+    const cliR = require('../cli.js');
+    const csvFormula = cliR.formatInspectCsv([{ device: 'R1', host: '10.0.0.1', protocol: 'ssh', error: '', outputs: [{ cmd: 'display clock', ok: true, text: '=HYPERLINK("http://x","y")' }] }]);
+    ok(csvFormula.indexOf("'=HYPERLINK") >= 0, 'CLI：公式注入值被前缀抑制');
+  }
+
+  {
+    // ===== 真机验证暴露的告警反复横跳回归 =====
+    console.log('== 告警窗口稳定性 ==');
+    const { MonitorManager } = require('../js/monitor.js');
+    const evs = [];
+    const ctx = {
+      _logLine() {}, _emit() {}, emit(t, info) { evs.push({ t, info }); },
+      regexLab: { run: async (items) => items.map(it => ({ ok: true, hit: /uptime/i.test(it.text), line: 'x' })) }
+    };
+    const job = { key: 'k', deviceId: 'd', name: 'n', host: 'h', alerts: [{ pattern: 'uptime', note: '' }], _alertPending: ['HUAWEI LSW uptime is 1'], _alertPendingChars: 20, _alertChecking: false, alerting: false, alertInfo: null, enabled: true, stopping: false, gen: 1, _blockedAlertWarned: false };
+    await MonitorManager.prototype._checkAlerts.call(ctx, job);
+    ok(job.alerting === true && evs.length === 1 && evs[0].info.matched === true, '告警：命中后成立');
+    job._alertPending.push('<HUAWEI>'); job._alertPendingChars += 8;
+    await MonitorManager.prototype._checkAlerts.call(ctx, job);
+    ok(job.alerting === true && evs.length === 1, '告警：同一轮追加提示符尾行不会误判解除');
+    job._alertPending = ['<HUAWEI>']; job._alertPendingChars = 8;
+    await MonitorManager.prototype._checkAlerts.call(ctx, job);
+    ok(job.alerting === false && evs.length === 2 && evs[1].info.matched === false, '告警：新一轮不含关键字才解除');
   }
 
 })().then(() => {

@@ -69,9 +69,11 @@ function splitCsvLine(line) {
   return out;
 }
 
-/** CSV 单元格转义 */
+/** CSV 单元格转义（含公式注入防护：设备回显/设备名以 = + - @ 开头时 Excel 打开会当公式执行）。
+ *  与渲染层导出同口径——U.sanitizeCell 会给这类值加前缀单引号；此前 CLI 只处理引号与逗号，
+ *  `=HYPERLINK("http://…")` 之类的设备输出会被原样写进巡检结果 CSV。 */
 function csvCell(v) {
-  const s = String(v == null ? '' : v);
+  const s = (U && typeof U.sanitizeCell === 'function') ? U.sanitizeCell(v) : String(v == null ? '' : v);
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
@@ -210,7 +212,9 @@ async function cmdInspect(args) {
   if (args.out) { fs.writeFileSync(args.out, body, 'utf8'); process.stderr.write(`已写出 ${args.out}\n`); }
   else process.stdout.write(body + '\n');
   process.stderr.write(`巡检完成：成功 ${results.length - failed} / ${results.length} 台\n`);
-  if (failed >= results.length) process.exitCode = 1;
+  // 任意一台失败即非零：cron/CI 门禁靠退出码判定，此前只有「全部失败」才置 1，
+  // 100 台里 99 台连不上也会被当成巡检成功。
+  if (failed > 0) process.exitCode = 1;
 }
 
 async function cmdBackup(args) {
@@ -258,7 +262,7 @@ async function cmdBackup(args) {
     await new Promise(res => setTimeout(res, 600));
   }
   try { sm.closeAll(); } catch (e) { /* ignore */ }
-  if (failed >= devs.length) process.exitCode = 1;
+  if (failed > 0) process.exitCode = 1; // 任一设备备份失败即非零（理由同巡检）
 }
 
 async function cmdCompliance(args) {

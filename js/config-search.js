@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
+const { maskSecrets } = require('./config-deploy.js'); // 与下发/审计同一条凭据打码口径（单一实现，避免两套正则漂移）
 
 const MAX_FILES = 3000;                 // 最多扫描的备份文件数（每台设备保留 50 份，3000 份≈60 台满档）
 const MAX_FILE_BYTES = 8 * 1024 * 1024; // 与 ConfigBackupStore 的单份上限一致
@@ -41,17 +42,13 @@ function parseBackupName(name) {
   return Number.isFinite(ts) ? ts : null;
 }
 
-/** 口令打码：从关键字起到行尾全部替换为 ******。
- *  宁可多遮（如 snmp-server community public RO 会连 RO 一起遮），也不漏遮——检索结果常被截图与导出。
- *  例外：Cisco 的 key chain NAME 不是口令，保持原样。 */
-function maskSecrets(line) {
-  const s = String(line == null ? '' : line);
-  // 行内出现口令关键字时，从该关键字之后全部打码；key chain 除外
-  const re = /(^|\s)(password|passwd|pwd|secret|community|key-string|authentication-key|auth-key|cipher|encryption-key)(\s+)(.*)$/i;
-  const m = re.exec(s);
-  if (!m) return s;
-  if (/^\s*key\s+chain\b/i.test(s)) return s;
-  return s.slice(0, m.index + m[1].length + m[2].length) + ' ******';
+/** 口令打码：委托 js/config-deploy.js 的统一实现（password/community/tacacs·radius key/
+ *  crypto isakmp key/SNMPv3 内联 auth·priv 均覆盖，宁可多遮不漏遮——检索结果常被截图与导出）。
+ *  本模块此前维护了一份更弱的独立正则：tacacs-server key、radius-server key、SNMPv3 auth/priv、
+ *  IPsec 预共享密钥全部原样返回，而界面与导出都标注「口令类已打码」。 */
+function maskSecretsLine(line) {
+  const r = maskSecrets(line);
+  return r && typeof r.text === 'string' ? r.text : String(line == null ? '' : line);
 }
 
 /** 查询归一化（IPC 与单测共用）：非法正则/空关键字返回 {ok:false,error}。
@@ -161,9 +158,9 @@ function scanConfigs(opts) {
       const masked = q.maskSecrets;
       matches.push({
         line: i + 1,
-        text: masked ? maskSecrets(shown) : shown,
-        before: before.map(x => masked ? maskSecrets(x) : x),
-        after: after.map(x => masked ? maskSecrets(x) : x)
+        text: masked ? maskSecretsLine(shown) : shown,
+        before: before.map(x => masked ? maskSecretsLine(x) : x),
+        after: after.map(x => masked ? maskSecretsLine(x) : x)
       });
       total++;
     }
@@ -212,11 +209,15 @@ function searchConfigBackups(baseDir, query, timeoutMs) {
       }
     });
     worker.on('error', () => finish({ ok: false, error: '检索线程异常' }));
-    worker.postMessage({ op: 'search', id, baseDir: String(baseDir || ''), query: query || {} });
+    // 线程异常退出（OOM 等）不保证触发 error 事件：不监听 exit 时 Promise 要等 60 秒超时才收尾，
+    // 期间发起检索的 IPC 一直悬挂。正常完成时 settled 已置位，这里的收尾不会误伤。
+    worker.on('exit', (code) => { if (!settled) finish({ ok: false, error: '检索线程异常退出（' + code + '）' }); });
+    try { worker.postMessage({ op: 'search', id, baseDir: String(baseDir || ''), query: query || {} }); }
+    catch (e) { finish({ ok: false, error: '检索任务下发失败：' + String((e && e.message) || e) }); }
   });
 }
 
 module.exports = {
-  parseBackupName, maskSecrets, normalizeConfigQuery, scanConfigs, searchConfigBackups,
+  parseBackupName, maskSecrets: maskSecretsLine, normalizeConfigQuery, scanConfigs, searchConfigBackups,
   MAX_FILES, MAX_FILE_BYTES, MAX_HITS, DEFAULT_MAX_RESULTS, DEFAULT_CONTEXT
 };
