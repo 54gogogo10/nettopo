@@ -96,3 +96,7 @@ declare var XLSX: any;
 declare var Terminal: any;
 declare var FitAddon: any;
 declare var SearchAddon: any;
+/** Web Shell 窗口的分域模块（js/shell-pure.js / shell-sftp.js / shell-ai.js） */
+declare var TopoShellPure: any;
+declare var TopoShellSftp: any;
+declare var TopoShellAi: any;

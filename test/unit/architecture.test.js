@@ -10,7 +10,10 @@ const { fs, path, root, ok, eq } = H;
 
 /** 头部注明「不依赖 Electron」的纯 Node 模块（新增时同步维护） */
 const PURE_NODE_MODULES = [
-  'js/shell.js', 'js/monitor.js', 'js/backup-store.js', 'js/config-backup.js',
+  'js/shell.js', 'js/shell-utils.js', 'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/monitor.js', 'js/monitor-parse.js', 'js/monitor-snmp.js',
+  'js/monitor-manager-core.js', 'js/monitor-manager-metrics.js',
+  'js/monitor-manager-cycle.js', 'js/monitor-manager-backup.js',
+  'js/backup-store.js', 'js/config-backup.js',
   'js/config-search.js', 'js/config-search-worker.js', 'js/capacity-store.js',
   'js/evidence-store.js', 'js/port-ledger.js', 'js/credential-store.js',
   'js/alert-deps.js', 'js/alert-level.js', 'js/webhook-notify.js', 'js/link-path.js',
@@ -31,10 +34,12 @@ const RENDERER_SCRIPTS = [
   'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
   'js/app-panel.js', 'js/app-persist.js', 'js/app-theme.js', 'js/app-ui.js',
   'js/app-diag-tools.js', 'js/app-net-services.js', 'js/app-misc.js', 'js/app-reports.js',
-  'js/app-monitor-views.js', 'js/app-config-ops.js', 'js/app-alerting.js', 'js/app-proto.js',
-  'js/app-monitor-core.js', 'js/app-ai.js', 'js/app-project.js', 'js/app-edit.js',
+  'js/app-monitor-views.js', 'js/app-config-ops.js', 'js/app-alerting.js',
+  'js/app-proto-trace.js', 'js/app-proto-discover.js', 'js/app-proto-neighbors.js', 'js/app-proto.js',
+  'js/app-monitor-config.js', 'js/app-monitor-core.js', 'js/app-ai.js', 'js/app-project.js', 'js/app-edit.js',
   'js/app-analysis.js', 'js/app-ip-tools.js', 'js/app-search.js', 'js/app-credentials.js',
-  'js/app-wire.js', 'js/app.js', 'js/shell-ui.js', 'js/webview-ui.js'
+  'js/app-wire.js', 'js/app.js', 'js/shell-ui.js', 'js/webview-ui.js',
+  'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-ai.js'
 ];
 
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');

@@ -20,9 +20,11 @@ const TYPED_FILES = [
   'js/i18n.js', 'js/l2-topo.js', 'js/layout.js', 'js/link-monitor.js',
   'js/link-path.js', 'js/log-search.js', 'js/log-search-worker.js',
   'js/maintenance.js', 'js/model.js', 'js/monitor.js', 'js/net-services.js',
+  'js/monitor-parse.js', 'js/monitor-snmp.js', 'js/monitor-manager-core.js',
+  'js/monitor-manager-metrics.js', 'js/monitor-manager-cycle.js', 'js/monitor-manager-backup.js',
   'js/notify-merge.js', 'js/pdf.js', 'js/port-ledger.js',
-  'js/regex-lab.js', 'js/regex-lab-worker.js', 'js/shell.js', 'js/sla-report.js',
-  'js/snmp-v3.js', 'js/svc-ftp.js', 'js/svc-netflow.js', 'js/svc-syslog.js',
+  'js/regex-lab.js', 'js/regex-lab-worker.js', 'js/shell.js', 'js/shell-utils.js',
+  'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/sla-report.js',  'js/snmp-v3.js', 'js/svc-ftp.js', 'js/svc-netflow.js', 'js/svc-syslog.js',
   'js/svc-tftp.js', 'js/svc-trap.js', 'js/updater.js', 'js/util.js',
   'js/util-types.js', 'js/util-device.js', 'js/util-config.js', 'js/util-net.js',
   'js/util-discover.js', 'js/util-deploy.js', 'js/util-ipam.js', 'js/util-proto.js',
@@ -33,9 +35,10 @@ const TYPED_FILES = [
   'js/app-ai.js', 'js/app-alerting.js', 'js/app-analysis.js',
   'js/app-config-ops.js', 'js/app-credentials.js', 'js/app-diag-tools.js',
   'js/app-edit.js', 'js/app-history.js', 'js/app-ip-tools.js',
-  'js/app-misc.js', 'js/app-monitor-core.js', 'js/app-monitor-views.js',
+  'js/app-misc.js', 'js/app-monitor-core.js', 'js/app-monitor-config.js', 'js/app-monitor-views.js',
   'js/app-net-services.js', 'js/app-panel.js', 'js/app-persist.js',
-  'js/app-project.js', 'js/app-proto.js', 'js/app-reports.js',
+  'js/app-project.js', 'js/app-proto.js', 'js/app-proto-trace.js', 'js/app-proto-discover.js',
+  'js/app-proto-neighbors.js', 'js/app-reports.js',
   'js/app-search.js', 'js/app-selection.js', 'js/app-theme.js',
   'js/app-ui.js', 'js/app-wire.js',
   // 第三批：单元测试与集成测试脚本
@@ -57,12 +60,16 @@ const TYPED_FILES = [
   'test/gen-bigtopo.js', 'test/export_pdf_sample.js',
   'test/debug_canvas.js', 'test/debug2.js', 'test/debug3.js',
   'test/open_and_operate.js', 'test/real_chrome_test.js',
-  'test/test_exe.js', 'test/test_portable.js'
+  'test/test_exe.js', 'test/test_portable.js',
+  'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-ai.js'
 ];
 
 /** 必须保持类型检查的纯 Node 模块（新增模块时同步维护） */
 const PURE_NODE_REQUIRED = [
-  'js/shell.js', 'js/monitor.js', 'js/backup-store.js', 'js/config-backup.js',
+  'js/shell.js', 'js/shell-utils.js', 'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/monitor.js', 'js/monitor-parse.js', 'js/monitor-snmp.js',
+  'js/monitor-manager-core.js', 'js/monitor-manager-metrics.js',
+  'js/monitor-manager-cycle.js', 'js/monitor-manager-backup.js',
+  'js/backup-store.js', 'js/config-backup.js',
   'js/config-search.js', 'js/config-search-worker.js', 'js/capacity-store.js',
   'js/evidence-store.js', 'js/port-ledger.js', 'js/credential-store.js',
   'js/alert-deps.js', 'js/alert-level.js', 'js/webhook-notify.js',
@@ -95,8 +102,8 @@ module.exports = async function run() {
   const untypedNode = PURE_NODE_REQUIRED.filter(f => !TYPED_FILES.includes(f));
   ok(untypedNode.length === 0, '纯 Node 模块全部纳入类型检查' + (untypedNode.length ? '（缺：' + untypedNode.join('、') + '）' : ''));
 
-  // 覆盖数只增不减：第一批 51 → 第二批 78 → 第三批 119 → util 拆分后 129
-  ok(TYPED_FILES.length >= 129, '类型检查覆盖文件数不低于当前基线（当前 ' + TYPED_FILES.length + '）');
+  // 覆盖数只增不减：51 → 78 → 119 → util 129 → monitor 135 → shell 138 → monitorCore 139 → shell.js 142 → proto 145
+  ok(TYPED_FILES.length >= 145, '类型检查覆盖文件数不低于当前基线（当前 ' + TYPED_FILES.length + '）');
   eq(new Set(TYPED_FILES).size, TYPED_FILES.length, '清单无重复文件');
 
   // 所有纳入文件必须存在，避免改名后清单变成死条目

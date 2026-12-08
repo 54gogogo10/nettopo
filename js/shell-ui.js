@@ -1,138 +1,11 @@
 // @ts-check
-/* NetTopo Web Shell 窗口 —— 多标签 SSH/Telnet 终端管理 */
+/* NetTopo Web Shell 窗口 —— 多标签 SSH/Telnet 终端管理
+ * 阶段 4 拆分：纯函数见 js/shell-pure.js；SFTP 面板见 js/shell-sftp.js；AI 助手见 js/shell-ai.js。
+ */
 'use strict';
-/** 会话录像解析（纯函数，Node 测试可 require）：JSONL 每行 {t, dir, d}；
- *  只保留 dir='out' 条目并按 t 升序，meta 行解析为对象；返回 { meta, entries, duration } */
-function parseRecording(content) {
-  const entries = [];
-  let meta = null;
-  for (const line of String(content == null ? '' : content).split(/\r?\n/)) {
-    const s = line.trim();
-    if (!s) continue;
-    let j;
-    try { j = JSON.parse(s); } catch (e) { continue; } // 坏行宽容跳过
-    if (!j || typeof j !== 'object' || !Number.isFinite(j.t) || typeof j.d !== 'string') continue;
-    if (j.dir === 'meta') { try { meta = JSON.parse(j.d); } catch (e2) { meta = null; } continue; }
-    if (j.dir !== 'out') continue; // 回放只呈现终端输出（用户输入的回显已包含在输出流中）
-    entries.push({ t: Math.max(0, Math.floor(j.t)), d: j.d });
-  }
-  entries.sort((a, b) => a.t - b.t);
-  return { meta, entries, duration: entries.length ? entries[entries.length - 1].t : 0 };
-}
-/** 群发结果对比（纯函数，Node 测试可 require）：行在全部输出中都存在视为共有，否则标记差异 */
-function diffSessionOutputs(outputs) {
-  const arr = (Array.isArray(outputs) ? outputs : []).map(o => ({
-    name: String((o && o.name) || ''),
-    lines: (Array.isArray(o && o.lines) ? o.lines : []).map(s => String(s == null ? '' : s).replace(/\s+$/, ''))
-  }));
-  const sets = arr.map(o => new Set(o.lines));
-  const common = (t) => sets.length > 0 && sets.every(s => s.has(t));
-  return {
-    names: arr.map(o => o.name),
-    perOut: arr.map(o => o.lines.map(t => ({ text: t, diff: !common(t) })))
-  };
-}
-/* ---- 连接书签（纯函数，Node 测试可 require）：白名单清洗 / 去重键 / 列表解析 ---- */
-/** 书签字段清洗：宿主必填，协议/端口/编码白名单化，凭据密文限长；密码不落明文字段。 */
-function sanitizeBookmark(b) {
-  if (!b || typeof b !== 'object') return null;
-  const host = String(b.host == null ? '' : b.host).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 256);
-  if (!host) return null;
-  const protocol = b.protocol === 'telnet' ? 'telnet' : 'ssh';
-  let port = String(b.port == null ? '' : b.port).replace(/\D/g, '').slice(0, 5);
-  if (!(parseInt(port, 10) > 0)) port = protocol === 'telnet' ? '23' : '22';
-  const out = {
-    name: String(b.name == null ? '' : b.name).replace(/[\u0000-\u001f\u007f\r\n]/g, '').trim().slice(0, 64),
-    protocol, host, port,
-    username: String(b.username == null ? '' : b.username).replace(/[\u0000-\u001f\u007f\r\n]/g, '').trim().slice(0, 128) || 'admin',
-    encoding: b.encoding === 'gbk' ? 'gbk' : 'utf8',
-    passwordEnc: (typeof b.passwordEnc === 'string' && b.passwordEnc && b.passwordEnc.length <= 8192) ? b.passwordEnc : ''
-  };
-  if (b.jump && typeof b.jump === 'object' && String(b.jump.host || '').trim()) {
-    out.jump = {
-      host: String(b.jump.host).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 256),
-      port: String(b.jump.port == null ? '' : b.jump.port).replace(/\D/g, '').slice(0, 5),
-      username: String(b.jump.username == null ? '' : b.jump.username).replace(/[\u0000-\u001f\u007f\r\n]/g, '').trim().slice(0, 128),
-      passwordEnc: (typeof b.jump.passwordEnc === 'string' && b.jump.passwordEnc && b.jump.passwordEnc.length <= 8192) ? b.jump.passwordEnc : ''
-    };
-  }
-  return out;
-}
-/** 书签去重键：协议|宿主|端口|用户名（同键覆盖更新） */
-function bookmarkKey(b) {
-  if (!b || typeof b !== 'object') return '';
-  return (b.protocol || 'ssh') + '|' + String(b.host || '').trim() + '|' + String(b.port || '') + '|' + String(b.username || '').trim();
-}
-/** 解析书签列表存储（JSON 数组）：坏项清洗丢弃，上限 100 条 */
-function parseBookmarkList(json) {
-  let arr = null;
-  try { arr = JSON.parse(String(json == null ? '' : json)); } catch (e) { return []; }
-  if (!Array.isArray(arr)) return [];
-  return arr.map(sanitizeBookmark).filter(Boolean).slice(0, 100);
-}
-/** 模糊匹配评分（快速命令面板用，纯函数）：不区分大小写。
- *  前缀 > 词首 > 连续子串 > 子序列（按跳跃扣分）；不匹配返回 null。 */
-function fuzzyScore(query, text) {
-  const q = String(query == null ? '' : query).trim().toLowerCase();
-  const s = String(text == null ? '' : text).toLowerCase();
-  if (!q) return 0;
-  if (!s) return null;
-  const idx = s.indexOf(q);
-  if (idx === 0) return 160;                       // 前缀
-  if (idx > 0) {
-    const boundary = /[\s:：/\\\][(_\-@|]/.test(s[idx - 1]);
-    return (boundary ? 140 : 100) - Math.min(idx, 30); // 词首优先于普通子串，越靠前越好
-  }
-  // 子序列：逐字符跳跃匹配，累计跳跃距离扣分
-  let si = 0, gaps = 0, matched = 0;
-  for (let qi = 0; qi < q.length; qi++) {
-    const found = s.indexOf(q[qi], si);
-    if (found < 0) return null;
-    gaps += found - si;
-    si = found + 1;
-    matched++;
-  }
-  return Math.max(1, 60 - gaps - (q.length - matched));
-}
-/** 命令历史合并（纯函数）：同文本频次 +1 并刷新时间，按频次/新近排序，超容量淘汰末尾。
- *  并列决胜用随条目持久化的单调 seq（数组下标每轮裁剪后语义反转，不可用）：
- *  同频且同时刻（同毫秒批量下发的命令）时后写入者靠前，保证淘汰的永远是最旧项。 */
-function mergeCmdHistory(list, text, cap) {
-  const t = String(text == null ? '' : text).replace(/\r|\n/g, ' ').trim();
-  const src = Array.isArray(list) ? list : [];
-  if (!t) return src.slice();
-  const prev = src.find(x => x && typeof x.text === 'string' && x.text === t);
-  const merged = src.filter(x => x && typeof x.text === 'string' && x.text !== t)
-    .map(x => ({ text: x.text, n: Math.max(1, Math.floor(Number(x.n) || 1)), at: Number(x.at) || 0, seq: Math.floor(Number(x.seq) || 0) }));
-  mergeCmdHistory._seq = (mergeCmdHistory._seq || 0) + 1;
-  merged.push({ text: t.slice(0, 512), n: (prev ? Math.floor(Number(prev.n) || 1) : 0) + 1, at: Date.now(), seq: mergeCmdHistory._seq });
-  merged.sort((a, b) => (b.n - a.n) || (b.at - a.at) || (b.seq - a.seq));
-  return merged.slice(0, Math.max(1, Math.floor(cap) || 60)).map(x => ({ text: x.text, n: x.n, at: x.at, seq: x.seq }));
-}
-/** 恢复条目去重合并（纯函数，标签恢复列表用）：同键（协议|宿主|端口|用户）移到末尾；
- *  新条目密文为空时保留原密文（重连未带密码不得抹掉已存凭据）；超容量淘汰最旧。 */
-function upsertRestoreEntry(list, entry, cap) {
-  const clean = sanitizeBookmark(entry);
-  if (!clean) return Array.isArray(list) ? list.slice() : [];
-  const rest = (Array.isArray(list) ? list : []).filter(x => bookmarkKey(x) !== bookmarkKey(clean));
-  const prev = (Array.isArray(list) ? list : []).find(x => bookmarkKey(x) === bookmarkKey(clean));
-  if (prev) {
-    if (!clean.passwordEnc && prev.passwordEnc) clean.passwordEnc = prev.passwordEnc;
-    if (clean.jump && prev.jump && prev.jump.passwordEnc && !clean.jump.passwordEnc) clean.jump.passwordEnc = prev.jump.passwordEnc;
-    if (!clean.name && prev.name) clean.name = prev.name;
-  }
-  rest.push(clean);
-  return rest.slice(Math.max(0, rest.length - (Math.floor(cap) || 24)));
-}
-/** 破坏性命令（删配置/清盘/重启/格式化）：auto 模式命中时降级为人工确认。
- *  启发式宁可多拦（多一次确认无损失）。前缀类除空白/引号/管道外还覆盖「命令替换与转义」写法：
- *  `$(reboot)`、`` `reboot` ``、`\reboot`、`x;reload`（旧版漏这些，AI 生成的命令可绕过降级），
- *  动词里补 Linux 侧的 rm/mkfs/dd 与关机类（poweroff/halt/init 0）。
- *  定义在模块级以便单测直接验证（见 test/run-tests.js 的「破坏性命令」用例）。 */
-const DESTRUCTIVE_CMD_RE = /(?:^|[^\w])(?:erase|format|delete|reset|undo\s+all|reload|reboot|shutdown|poweroff|halt|init\s+0|factory-?reset|write\s+erase|diskpart|mkfs(?:\.\w+)?|rm|rmdir|dd|fdisk|parted|mkswap|no\s+(?:interface|vlan|ip\s+route|router\s+\w+))(?:\s|$|\)|`)/i;
-function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == null ? '' : text)); }
 (function () {
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { diffSessionOutputs, parseRecording, sanitizeBookmark, bookmarkKey, parseBookmarkList, fuzzyScore, mergeCmdHistory, upsertRestoreEntry, isDestructiveCmd, DESTRUCTIVE_CMD_RE }; return; } // Node 测试直取纯函数
+  if (typeof module !== 'undefined' && module.exports) return; // Node 测试请直接 require js/shell-pure.js
+  const { diffSessionOutputs, parseRecording, sanitizeBookmark, bookmarkKey, parseBookmarkList, fuzzyScore, mergeCmdHistory, upsertRestoreEntry, isDestructiveCmd, DESTRUCTIVE_CMD_RE } = TopoShellPure;
   if (!window.topoShell) {
     // 浏览器直接打开本页：给出明确提示（否则空状态不显示、按钮无响应，整页死白）
     const e = document.getElementById('shEmpty');
@@ -160,6 +33,9 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   const tabsEl = $('#shTabs'), termsEl = $('#shTerms'), emptyEl = $('#shEmpty');
   const ctxEl = $('#shCtx'), fontValEl = $('#shFontVal');
   const sessions = new Map(); // sid -> { tabEl, wrapEl, term, fit, dotEl, ended, buf }
+
+  /** @type {any} SFTP 面板 API（js/shell-sftp.js 在下方注入；init 前完成装配） */
+  let sftpApi = null;
 
   /** 统一的「向会话写入」出口：串口 Console 会话没有主进程管道（sendData 会被静默丢弃），
    *  必须走渲染层本地的 rec.serialWrite。群发/快捷按钮/命令面板/AI 下发全部经此函数，
@@ -285,7 +161,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     refreshCastCount();
     showReconnectBar(s, reason);
     // SFTP 面板正浏览该会话：刷新为断开提示（重新连接成功后切回标签会自动重新浏览）
-    if (sftpPanelEl && !sftpPanelEl.classList.contains('hidden') && sid0(s) === sftpSid) sftpSyncToActive();
+    if (sftpApi && sftpApi.panelEl && !sftpApi.panelEl.classList.contains('hidden') && sid0(s) === sftpApi.sid) sftpApi.syncToActive();
   }
   const sid0 = (s) => { for (const [id, v] of sessions) if (v === s) return id; return null; };
   function bindListeners() {
@@ -467,7 +343,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
         }
       }
     }
-    if (typeof sftpSyncToActive === 'function' && sftpPanelEl && !sftpPanelEl.classList.contains('hidden')) sftpSyncToActive();
+    if (sftpApi && sftpApi.panelEl && !sftpApi.panelEl.classList.contains('hidden')) sftpApi.syncToActive();
   }
 
   function closeTab(sid) {
@@ -484,7 +360,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     try { s.term && s.term.dispose(); } catch (e) { /* ignore */ }
     sessions.delete(sid);
     castSel.delete(sid);
-    sftpPaths.delete(sid); // 会话级目录记忆随标签关闭释放（窗口长开频繁连断不再累积）
+    if (sftpApi) sftpApi.paths.delete(sid); // 会话级目录记忆随标签关闭释放（窗口长开频繁连断不再累积）
     refreshCastCount();
     if (sessions.size === 0) { if (castMode) setCastMode(false); emptyEl.classList.remove('hidden'); }
     else activate([...sessions.keys()][0]);
@@ -790,288 +666,8 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     }
   };
 
-  /* ---- SFTP 文件面板（复用当前 SSH 会话的远程文件浏览 / 上传 / 下载） ---- */
-  const sftpBtnEl = $('#shSftpBtn'), sftpPanelEl = $('#shSftp'), sftpListEl = $('#shSftpList'),
-        sftpStatusEl = $('#shSftpStatus'), sftpPathEl = $('#shSftpPath'), sftpHostEl = $('#shSftpHost');
-  const sftpPaths = new Map(); // sid -> 最近浏览目录（会话级记忆，切标签回来不丢位置）
-  let sftpSid = null;          // 面板当前浏览的会话（切标签/断开时刷新）
-  let sftpSel = null;          // 当前选中项 {name, dir}
-  let sftpBusy = false;        // 单飞：目录浏览请求进行中不再叠加
-  const sftpSetStatus = (msg, err) => {
-    if (!sftpStatusEl) return;
-    sftpStatusEl.textContent = msg || '';
-    sftpStatusEl.classList.toggle('err', !!err);
-  };
-  const sfmtSize = (n) => {
-    if (!Number.isFinite(Number(n)) || n < 0) return '';
-    if (n < 1024) return n + ' B';
-    const units = ['KB', 'MB', 'GB', 'TB'];
-    let v = n;
-    for (const u of units) { v /= 1024; if (v < 1024 || u === 'TB') return v.toFixed(v >= 100 ? 0 : 1) + ' ' + u; }
-    return '';
-  };
-  const sfmtTime = (ms) => {
-    if (!Number.isFinite(Number(ms)) || !ms) return '';
-    const d = new Date(ms), p2 = (x) => String(x).padStart(2, '0');
-    return p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
-  };
-  /** 远程 POSIX 路径拼接（与主进程 sftpRemoteJoin 同口径，渲染层导航用） */
-  const sftpJoin = (dir, name) => {
-    dir = String(dir == null ? '.' : dir).trim() || '.';
-    name = String(name == null ? '' : name).trim().replace(/[\r\n\0]/g, '');
-    if (!name || name === '.' || name === '..' || name.indexOf('/') >= 0) return '';
-    if (dir === '.' || dir === '' || dir === '~') return name;
-    return (dir.endsWith('/') ? dir : dir + '/') + name;
-  };
-  const sftpParent = (p) => {
-    let cur = String(p == null ? '.' : p).trim() || '.';
-    if (cur === '.' || cur === '~') return '.';
-    cur = cur.replace(/\/+$/, '') || '/';
-    const i = cur.lastIndexOf('/');
-    if (i < 0) return '.';
-    return i === 0 ? '/' : cur.slice(0, i) || '/';
-  };
-  function renderSftpEmpty(msg) {
-    if (!sftpListEl) return;
-    sftpListEl.innerHTML = '';
-    const d = document.createElement('div');
-    d.className = 'sf-empty';
-    d.textContent = msg || '（空目录）';
-    sftpListEl.appendChild(d);
-  }
-  function renderSftpList(items) {
-    if (!sftpListEl) return;
-    sftpListEl.innerHTML = '';
-    if (!items || !items.length) { renderSftpEmpty('（空目录）'); return; }
-    for (const it of items) {
-      const row = document.createElement('div');
-      row.className = 'sf-row';
-      const ic = document.createElement('span');
-      ic.className = 'sf-ic';
-      ic.textContent = it.dir ? '📁' : '📄';
-      const nm = document.createElement('span');
-      nm.className = 'sf-nm' + (it.dir ? ' is-dir' : '');
-      nm.textContent = it.name;
-      const sz = document.createElement('span');
-      sz.className = 'sf-sz';
-      sz.textContent = (it.dir ? '' : sfmtSize(it.size)) + (it.mtime ? '  ' + sfmtTime(it.mtime) : '');
-      row.appendChild(ic); row.appendChild(nm); row.appendChild(sz);
-      row.onclick = () => {
-        sftpSel = { name: it.name, dir: it.dir };
-        sftpListEl.querySelectorAll('.sf-row.sel').forEach(el => el.classList.remove('sel'));
-        row.classList.add('sel');
-        sftpSetStatus('已选中：' + it.name + (it.dir ? '（目录）' : '（' + (sfmtSize(it.size) || '0 B') + '）'));
-      };
-      row.ondblclick = () => {
-        if (it.dir) sftpBrowse(sftpSid, sftpJoin(sftpPaths.get(sftpSid) || '.', it.name));
-        else sftpDownloadSel(it.name);
-      };
-      sftpListEl.appendChild(row);
-    }
-  }
-  let sftpPending = null; // busy 期间被静默拒绝的最新浏览目标（切标签场景补发，防列表停留旧会话）
-  const sftpFlushPending = () => {
-    const p = sftpPending; sftpPending = null;
-    if (p && !sftpBusy && p.sid === sftpSid) sftpBrowse(p.sid, p.path);
-  };
-  async function sftpBrowse(sid, path, opts) {
-    if (!sftpListEl || !sid) return;
-    const s = sessions.get(sid);
-    if (!s) { renderSftpEmpty('会话不存在'); return; }
-    if (s.meta.protocol !== 'ssh') { renderSftpEmpty('Telnet 会话不支持 SFTP 文件浏览'); sftpSetStatus(''); return; }
-    if (s.ended) { renderSftpEmpty('会话已断开，重新连接后可浏览远程文件'); sftpSetStatus(''); return; }
-    if (sftpBusy) { sftpPending = { sid, path: path || '.' }; return; }
-    sftpBusy = true;
-    if (!opts || !opts.keepList) sftpSetStatus('加载中…');
-    let res;
-    try { res = await window.topoShell.sftpList({ id: sid, path: path || '.' }); }
-    catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-    sftpBusy = false;
-    if (sftpSid !== sid) { sftpFlushPending(); return; } // 期间已切到其他标签：结果作废，补发切标签时被拒的浏览
-    if (!res || !res.ok) {
-      if (!opts || !opts.keepList) renderSftpEmpty((res && res.error) || '浏览失败');
-      sftpSetStatus((res && res.error) || '浏览失败', true);
-      sftpFlushPending();
-      return;
-    }
-    sftpPaths.set(sid, res.path);
-    if (sftpPathEl && document.activeElement !== sftpPathEl) sftpPathEl.value = res.path;
-    sftpSel = null;
-    renderSftpList(res.items);
-    sftpSetStatus(res.items.length + ' 项 · ' + res.path);
-    sftpFlushPending();
-  }
-  const sftpCurDir = () => sftpPaths.get(sftpSid) || '.';
-  const sftpActiveRow = () => {
-    const s = sessions.get(sftpSid);
-    if (!s || s.ended) { toast('会话已断开'); return null; }
-    if (s.meta.protocol !== 'ssh') { toast('Telnet 会话不支持 SFTP'); return null; }
-    return s;
-  };
-  const sftpRequireSel = (needFile) => {
-    if (!sftpSel) { toast('请先在列表中选中一项'); return null; }
-    if (needFile && sftpSel.dir) { toast('请选中一个文件（目录不支持该操作）'); return null; }
-    return sftpSel;
-  };
-  async function sftpDownloadSel(name) {
-    const sel = name ? { name } : sftpRequireSel(true);
-    if (!sel || !sftpActiveRow()) return;
-    sftpSetStatus('下载中：' + sel.name);
-    let res;
-    try { res = await window.topoShell.sftpDownload({ id: sftpSid, remotePath: sftpJoin(sftpCurDir(), sel.name) }); }
-    catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-    if (res && res.ok) sftpSetStatus('已下载：' + sel.name + ' → ' + (res.path || '本地'));
-    else if (res && !res.canceled) sftpSetStatus('下载失败：' + ((res && res.error) || '未知错误'), true);
-  }
-  /** 通用输入小弹窗（新建目录 / 重命名共用） */
-  function sftpPrompt(title, hint, defval, cb) {
-    const root = $('#modalRoot');
-    const ov = document.createElement('div');
-    ov.className = 'overlay';
-    ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog" aria-modal="true">
-        <h3>${escAttr(title)}</h3>
-        <div class="m-sub">${escAttr(hint || '')}</div>
-        <div class="frow"><input id="spIn" type="text" value="${escAttr(defval || '')}" spellcheck="false" autocomplete="off"/></div>
-        <div class="m-actions">
-          <button type="button" class="tb" data-act="cancel">取消</button>
-          <button type="button" class="tb primary" data-act="ok">确定</button>
-        </div>
-      </div>`;
-    root.appendChild(ov);
-    ov.tabIndex = -1; ov.focus();
-    const close = () => ov.remove();
-    ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
-    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
-    const submit = () => {
-      const v = ov.querySelector('#spIn').value.trim();
-      if (!v) { toast('请输入名称'); return; }
-      close();
-      cb(v);
-    };
-    ov.querySelector('[data-act=cancel]').onclick = close;
-    ov.querySelector('[data-act=ok]').onclick = submit;
-    ov.querySelector('#spIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
-    setTimeout(() => { if (document.body.contains(ov)) { const i = ov.querySelector('#spIn'); i.focus(); i.select(); } }, 250);
-  }
-  function sftpConfirm(title, text, cb) {
-    const root = $('#modalRoot');
-    const ov = document.createElement('div');
-    ov.className = 'overlay';
-    ov.innerHTML = `
-      <div class="modal sh-dialog" role="dialog" aria-modal="true">
-        <h3>${escAttr(title)}</h3>
-        <div class="m-sub">${escAttr(text || '')}</div>
-        <div class="m-actions">
-          <button type="button" class="tb" data-act="cancel">取消</button>
-          <button type="button" class="tb primary" data-act="ok">删除</button>
-        </div>
-      </div>`;
-    root.appendChild(ov);
-    ov.tabIndex = -1; ov.focus();
-    const close = () => ov.remove();
-    ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
-    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
-    ov.querySelector('[data-act=cancel]').onclick = close;
-    ov.querySelector('[data-act=ok]').onclick = () => { close(); cb(); };
-  }
-  function setSftpOpen(on) {
-    if (!sftpPanelEl) return;
-    sftpPanelEl.classList.toggle('hidden', !on);
-    document.body.classList.toggle('sh-sftp-on', on);
-    if (sftpBtnEl) sftpBtnEl.classList.toggle('on', on);
-    const a = activeSession();
-    if (a) requestAnimationFrame(() => {
-      try { a.s.fit.fit(); } catch (e) { /* ignore */ }
-      try { window.topoShell.resize(a.id, a.s.term.cols, a.s.term.rows); } catch (e) { /* ignore */ }
-    });
-    if (on) sftpSyncToActive();
-  }
-  function sftpSyncToActive() {
-    if (!sftpPanelEl || sftpPanelEl.classList.contains('hidden')) return;
-    const a = activeSession();
-    sftpSid = a ? a.id : null;
-    sftpSel = null;
-    if (!a) {
-      if (sftpHostEl) sftpHostEl.textContent = '';
-      renderSftpEmpty('没有活动会话：新建 SSH 连接后可浏览远程文件');
-      sftpSetStatus('');
-      return;
-    }
-    if (sftpHostEl) sftpHostEl.textContent = (a.s.meta.host || '') + '（' + String(a.s.meta.protocol || '').toUpperCase() + '）';
-    sftpBrowse(sftpSid, sftpPaths.get(sftpSid) || '.', { keepList: true });
-  }
-  function wireSftp() {
-    if (!sftpPanelEl) return;
-    if (sftpBtnEl) sftpBtnEl.onclick = () => setSftpOpen(sftpPanelEl.classList.contains('hidden'));
-    $('#shSftpClose').onclick = () => setSftpOpen(false);
-    $('#shSftpUp').onclick = () => sftpBrowse(sftpSid, sftpParent(sftpCurDir()));
-    $('#shSftpHome').onclick = () => sftpBrowse(sftpSid, '.');
-    $('#shSftpGo').onclick = () => sftpBrowse(sftpSid, sftpPathEl ? sftpPathEl.value : '.');
-    if (sftpPathEl) sftpPathEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sftpBrowse(sftpSid, sftpPathEl.value); } });
-    $('#shSftpRefresh').onclick = () => sftpBrowse(sftpSid, sftpCurDir());
-    $('#shSftpMkdir').onclick = () => {
-      if (!sftpActiveRow()) return;
-      sftpPrompt('新建远程目录', '目录名将创建在 ' + sftpCurDir() + ' 下', '', (name) => {
-        (async () => {
-          let res;
-          try { res = await window.topoShell.sftpMkdir({ id: sftpSid, path: sftpJoin(sftpCurDir(), name) }); }
-          catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-          if (res && res.ok) { toast('目录已创建'); sftpBrowse(sftpSid, sftpCurDir()); }
-          else toast('创建失败：' + ((res && res.error) || '未知错误'));
-        })();
-      });
-    };
-    $('#shSftpUpload').onclick = async () => {
-      if (!sftpActiveRow()) return;
-      let res;
-      try { res = await window.topoShell.sftpUpload({ id: sftpSid, dir: sftpCurDir() }); }
-      catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-      if (res && res.ok) {
-        const fails = res.failed || 0, total = (res.files || []).length;
-        sftpSetStatus(fails ? '上传完成：' + (total - fails) + '/' + total + ' 成功' : '已上传 ' + total + ' 个文件到 ' + sftpCurDir(), fails > 0);
-        sftpBrowse(sftpSid, sftpCurDir(), { keepList: true });
-      } else if (res && !res.canceled) {
-        sftpSetStatus('上传失败：' + ((res && res.error) || '未知错误'), true);
-      }
-    };
-    $('#shSftpDownload').onclick = () => sftpDownloadSel();
-    $('#shSftpRename').onclick = () => {
-      const sel = sftpRequireSel(false);
-      if (!sel || !sftpActiveRow()) return;
-      sftpPrompt('重命名', sel.name + ' → 新名称（同目录内）', sel.name, (name) => {
-        (async () => {
-          let res;
-          try { res = await window.topoShell.sftpRename({ id: sftpSid, from: sftpJoin(sftpCurDir(), sel.name), to: sftpJoin(sftpCurDir(), name) }); }
-          catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-          if (res && res.ok) { toast('已重命名'); sftpBrowse(sftpSid, sftpCurDir()); }
-          else toast('重命名失败：' + ((res && res.error) || '未知错误'));
-        })();
-      });
-    };
-    $('#shSftpDelete').onclick = () => {
-      const sel = sftpRequireSel(false);
-      if (!sel || !sftpActiveRow()) return;
-      sftpConfirm('删除远程' + (sel.dir ? '目录' : '文件'), '将删除 ' + sftpJoin(sftpCurDir(), sel.name) + (sel.dir ? '（目录必须为空）' : '') + '，此操作不可恢复。', () => {
-        (async () => {
-          let res;
-          try { res = await window.topoShell.sftpRemove({ id: sftpSid, path: sftpJoin(sftpCurDir(), sel.name), isDir: !!sel.dir }); }
-          catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-          if (res && res.ok) { toast('已删除'); sftpBrowse(sftpSid, sftpCurDir()); }
-          else toast('删除失败：' + ((res && res.error) || '未知错误'));
-        })();
-      });
-    };
-    // 上传/下载进度（主进程节流 400ms 推送）
-    if (window.topoShell.onSftpProgress) {
-      window.topoShell.onSftpProgress((info) => {
-        if (!info || !sftpPanelEl || sftpPanelEl.classList.contains('hidden')) return;
-        const label = info.op === 'upload' ? '上传' : '下载';
-        const nm = String(info.name || '').split('/').pop() || '';
-        sftpSetStatus(label + '中：' + nm + '（' + sfmtSize(info.transferred) + (info.total ? ' / ' + sfmtSize(info.total) : '') + '）');
-      });
-    }
-  }
+  /* ---- SFTP 文件面板（阶段 4 拆出：js/shell-sftp.js） ---- */
+  sftpApi = TopoShellSftp({ $, sessions, activeSession, escAttr, toast });
 
   /* ---- 终端搜索（Ctrl+F 呼出：即输即搜、Enter/Shift+Enter 上下导航、结果计数） ---- */
   const shSearchEl = $('#shSearch'), shSearchBtnEl = $('#shSearchBtn'),
@@ -1139,237 +735,8 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     } catch (e) { /* ignore */ }
   };
 
-  /* ---- AI 命令助手：自然语言需求 → 生成命令 → 按权限模式执行 ----
-   * 权限模式（执行方式）：confirm 确认后执行（默认，生成先展示、人工确认再下发）|
-   * fill 仅填入不执行（命令填入终端不回车，人工检查后手动执行）| auto 直接执行（生成即下发） */
-  const AI_MODE_KEY = 'topoShellAiMode';
-  const AI_MODES = ['confirm', 'fill', 'auto'];
-  const AI_DEV_KEY = 'topoShellAiDev';
-  const AI_KIND_KEY = 'topoShellAiKind';
-  const AI_KINDS = ['cmd', 'config'];
-  const aiBtnEl = $('#shAiBtn'), aiEl = $('#shAi'), aiModeEl = $('#shAiMode'),
-        aiDevEl = $('#shAiDev'), aiKindEl = $('#shAiKind'), aiInputEl = $('#shAiInput'), aiCtxEl = $('#shAiCtx'),
-        aiSendEl = $('#shAiSend'), aiResultEl = $('#shAiResult');
-  let aiMode = (() => {
-    try { const v = localStorage.getItem(AI_MODE_KEY); return AI_MODES.indexOf(v) >= 0 ? v : 'confirm'; }
-    catch (e) { return 'confirm'; }
-  })();
-  if (aiModeEl) aiModeEl.value = aiMode;
-  if (aiDevEl) {
-    // 设备类型下拉：注入提示词生成对应 CLI 语法的命令；记忆上次选择（非法值回落自动识别）
-    let dev = 'auto';
-    try { dev = localStorage.getItem(AI_DEV_KEY) || 'auto'; } catch (e) { /* ignore */ }
-    // 不能把持久化值直接拼进选择器：值含引号/\] 会抛 DOMException，而这里位于 IIFE 顶层，
-    // 异常会中断其后全部初始化（书签/SFTP/命令面板/快捷键）。改按 option 值白名单比对。
-    if (!Array.prototype.some.call(aiDevEl.options, (o) => o.value === dev)) dev = 'auto';
-    aiDevEl.value = dev;
-  }
-  if (aiKindEl) {
-    // 生成类型：逐条命令 / 配置段（完整配置变更序列）；记忆上次选择
-    let kind = 'cmd';
-    try { kind = localStorage.getItem(AI_KIND_KEY) || 'cmd'; } catch (e) { /* ignore */ }
-    if (AI_KINDS.indexOf(kind) < 0) kind = 'cmd';
-    aiKindEl.value = kind;
-  }
-  let aiBusy = false;   // 命令生成进行中（窗口级单飞，防竞态下发）
-  let aiRunSeq = 0;     // 生成轮次：取消/重发后忽略过期响应
-  const setAiMode = (m) => {
-    if (AI_MODES.indexOf(m) < 0) m = 'confirm';
-    aiMode = m;
-    try { localStorage.setItem(AI_MODE_KEY, m); } catch (e) { /* ignore */ }
-    if (aiModeEl) aiModeEl.value = m;
-  };
-  const setAiBar = (on) => {
-    if (aiBtnEl) aiBtnEl.classList.toggle('on', on);
-    if (aiEl) aiEl.classList.toggle('hidden', !on);
-    if (!on) hideAiResult();
-    if (on && aiInputEl) aiInputEl.focus();
-    refitActive();
-  };
-  const hideAiResult = () => {
-    if (!aiResultEl || aiResultEl.classList.contains('hidden')) return;
-    aiResultEl.classList.add('hidden');
-    aiResultEl.innerHTML = '';
-    refitActive();
-  };
-  /** 结果条渲染：notes 为 {text, err} 段落；cmds 为命令 chips（点击复制）；acts 为 {label, primary, act} 按钮 */
-  const showAiResult = (notes, cmds, acts) => {
-    if (!aiResultEl) return;
-    aiResultEl.innerHTML = '';
-    const noteEl = document.createElement('div');
-    noteEl.className = 'sh-ai-note';
-    for (const n of (notes || [])) {
-      const seg = document.createElement('div');
-      if (n.err) seg.classList.add('err');
-      seg.textContent = n.text;
-      noteEl.appendChild(seg);
-    }
-    aiResultEl.appendChild(noteEl);
-    if (cmds && cmds.length) {
-      const wrap = document.createElement('div');
-      wrap.className = 'sh-ai-cmds';
-      for (const c of cmds) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'sh-ai-cmd' + (c.done ? ' done' : '') + (c.err ? ' err' : '');
-        b.title = '点击复制：' + c.text;
-        b.textContent = c.text;
-        b.onclick = () => { try { window.topoShell.copyText(c.text); toast('命令已复制'); } catch (e) { /* ignore */ } };
-        wrap.appendChild(b);
-      }
-      aiResultEl.appendChild(wrap);
-    }
-    if (acts && acts.length) {
-      const bar = document.createElement('div');
-      bar.className = 'sh-ai-acts';
-      for (const a of acts) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'sh-ai-act' + (a.primary ? ' primary' : '');
-        b.textContent = a.label;
-        b.onclick = () => { hideAiResult(); a.act && a.act(); };
-        bar.appendChild(b);
-      }
-      aiResultEl.appendChild(bar);
-    }
-    aiResultEl.classList.remove('hidden');
-    refitActive(); // 结果条占高后终端底部行会被裁（.sh-terms overflow:hidden），重算 fit
-  };
-  /** 逐条下发命令到指定会话：每条追加回车，间隔 400ms 给设备处理时间；中途断开即中止 */
-  const sendCommandsToSession = async (sid, cmds) => {
-    let sent = 0;
-    for (const c of cmds) {
-      const s = sessions.get(sid);
-      if (!s || s.ended) { toast('会话已断开，剩余命令未下发'); break; }
-      writeToSession(sid, c + '\r');
-      recordCmd(c); // 历史命令：AI 生成并实际下发的命令进入命令面板候选
-      sent++;
-      if (sent < cmds.length) await new Promise((r) => setTimeout(r, 400));
-    }
-    return sent;
-  };
-  const tabName = (sid) => {
-    const s = sessions.get(sid);
-    const tt = s && (s.tabEl.querySelector('.tt') || {});
-    return (tt.textContent || sid);
-  };
-  const sendAi = async () => {
-    if (aiBusy) { toast('AI 正在生成命令，请等待完成或先停止'); return; }
-    if (!window.topoAI || !window.topoAI.shellChat) { toast('AI 助手需要桌面版（Electron）环境'); return; }
-    const a = activeSession();
-    if (!a) { toast('请先连接并选中一个终端标签'); return; }
-    if (a.s.ended) { toast('当前会话已断开，请先重新连接'); return; }
-    const req = aiInputEl ? aiInputEl.value.trim() : '';
-    if (!req) { toast('请先输入需求描述'); return; }
-    const sid = a.id;
-    const target = tabName(sid);
-    aiBusy = true;
-    const seq = ++aiRunSeq;
-    if (aiSendEl) { aiSendEl.disabled = true; aiSendEl.textContent = '生成中…'; }
-    // busy 结果条：带「停止」按钮（取消主进程进行中的生成请求）
-    showAiResult([{ text: 'AI 正在生成命令（目标：' + target + '）…' }], [], [
-      { label: '停止', act: () => { try { window.topoAI.cancel(); } catch (e) { /* ignore */ } } }
-    ]);
-    const ctx = (aiCtxEl && aiCtxEl.checked && a.s.term) ? readTermLines(a.s, 60).join('\n') : '';
-    const deviceType = aiDevEl ? aiDevEl.value : 'auto';
-    const kind = aiKindEl ? aiKindEl.value : 'cmd';
-    let r;
-    try { r = await window.topoAI.shellChat({ requirement: req, termContext: ctx, deviceType, kind }); }
-    catch (err) { r = { ok: false, error: String((err && err.message) || err) }; }
-    if (seq !== aiRunSeq) return; // 已被新一轮生成作废
-    aiBusy = false;
-    if (aiSendEl) { aiSendEl.disabled = false; aiSendEl.textContent = '生成'; }
-    if (r && r.refused) {
-      // 拒绝语义先于 !ok 判断：主进程对拒绝返回 ok:false + refused 标记
-      showAiResult([{ text: 'AI 拒绝生成：' + (r.reason || '该需求无法安全执行'), err: true }], [], [
-        { label: '关闭', act: () => {} }
-      ]);
-      return;
-    }
-    if (!r || !r.ok) {
-      const cancelled = r && r.cancelled;
-      const msg = (r && r.error) || '未知错误';
-      showAiResult([{ text: cancelled ? '已取消生成' : '生成失败：' + msg, err: !cancelled }], [], [
-        { label: '关闭', act: () => {} }
-      ]);
-      return;
-    }
-    const cmds = (r.commands || []).map((c) => ({ text: c }));
-    if (!cmds.length) {
-      showAiResult([{ text: '未能从回复中提取命令', err: true }], [], [{ label: '关闭', act: () => {} }]);
-      return;
-    }
-    // auto 模式的双重闸门：终端上下文（横幅/MOTD/回显）设备可控，可经提示注入诱导 LLM 生成
-    // 删配置/清盘/开后门类命令，直接执行无回旋余地。第一道是渲染层启发式词表；第二道是主进程
-    // 权威闸门（shell:cmd-gate，与配置变更下发同一套 forbiddenHit/warnHit/selfLockHit）——渲染层
-    // 词表被绕过/过用时仍兜得住。命中禁止清单整批拒发；命中告警/自断管理类降级人工确认
-    if (aiMode === 'auto') {
-      let gate = null;
-      try { gate = (window.topoShell && window.topoShell.cmdGate) ? await window.topoShell.cmdGate(cmds.map((c) => c.text)) : null; } catch (e) { gate = null; }
-      const gl = (gate && gate.ok && Array.isArray(gate.lines)) ? gate.lines : [];
-      const byText = new Map(gl.map((g) => [g.text, g]));
-      const hitForbidden = gl.filter((g) => g.forbidden);
-      const hitWarn = gl.filter((g) => !g.forbidden && (g.warn || g.selfLock || g.aiConfirm));
-      const heuristicHit = cmds.some((c) => isDestructiveCmd(c.text));
-      if (hitForbidden.length) {
-        const reasons = [];
-        for (const g of hitForbidden) { if (reasons.indexOf(g.forbidden) < 0) reasons.push(g.forbidden); }
-        showAiResult(
-          [{ text: '主进程闸门拦截：' + hitForbidden.length + ' 条命令命中禁止下发清单（' + reasons.join('；') + '），整批不予执行：', err: true }],
-          cmds.map((c) => { const g = byText.get(c.text); return (g && g.forbidden) ? Object.assign({}, c, { err: true }) : c; }),
-          [
-            { label: '复制全部（自行斟酌）', act: () => { try { window.topoShell.copyText(cmds.map((c) => c.text).join('\n')); toast('命令已复制'); } catch (e) { /* ignore */ } } },
-            { label: '放弃', act: () => {} }
-          ]
-        );
-        return;
-      }
-      if (hitWarn.length || heuristicHit) {
-        const wr = [];
-        for (const g of hitWarn) { const r = g.warn || g.aiConfirm || '可能关闭本机管理通道'; if (wr.indexOf(r) < 0) wr.push(r); }
-        showAiResult(
-          [{ text: '检测到需人工确认的命令（共 ' + cmds.length + ' 条，目标：' + target + (wr.length ? '；原因：' + wr.slice(0, 3).join('；') : '') + '），已从「直接执行」降级为人工确认：', err: true }],
-          cmds,
-          [
-            { label: '执行全部', act: async () => {
-                const n = await sendCommandsToSession(sid, cmds.map((c) => c.text));
-                toast('已下发 ' + n + '/' + cmds.length + ' 条命令到「' + target + '」');
-              } },
-            { label: '复制全部', act: () => { try { window.topoShell.copyText(cmds.map((c) => c.text).join('\n')); toast('命令已复制'); } catch (e) { /* ignore */ } } },
-            { label: '放弃', act: () => {} }
-          ]
-        );
-        return;
-      }
-      const n = await sendCommandsToSession(sid, cmds.map((c) => c.text));
-      showAiResult([{ text: '已直接下发 ' + n + '/' + cmds.length + ' 条命令到「' + target + '」（模式：直接执行）' }], cmds, [{ label: '关闭', act: () => {} }]);
-      return;
-    }
-    if (aiMode === 'fill') {
-      // 仅填入：只把第一条粘贴进终端（不回车）；其余命令点击复制，避免多行粘贴直接触发执行
-      const s = sessions.get(sid);
-      if (!s || s.ended) { toast('会话已断开'); return; }
-      try { s.term.paste(cmds[0].text); } catch (e) { /* ignore */ }
-      cmds[0].done = true;
-      const notes = [{ text: '已把第 1 条命令填入「' + target + '」终端（未回车，检查后手动执行）' }];
-      if (cmds.length > 1) notes.push({ text: '其余 ' + (cmds.length - 1) + ' 条点击复制后手动执行（多行粘贴会逐行回车，故不直接填入）：' });
-      showAiResult(notes, cmds, [{ label: '复制全部', act: () => { try { window.topoShell.copyText(cmds.map((c) => c.text).join('\n')); toast('命令已复制'); } catch (e) { /* ignore */ } } }]);
-      return;
-    }
-    // confirm（默认）：展示命令人工确认
-    showAiResult(
-      [{ text: 'AI 生成了 ' + cmds.length + ' 条命令（目标：' + target + '），请确认后执行：' }],
-      cmds,
-      [
-        { label: '执行全部', primary: true, act: async () => {
-            const n = await sendCommandsToSession(sid, cmds.map((c) => c.text));
-            toast('已下发 ' + n + '/' + cmds.length + ' 条命令到「' + target + '」');
-          } },
-        { label: '复制全部', act: () => { try { window.topoShell.copyText(cmds.map((c) => c.text).join('\n')); toast('命令已复制'); } catch (e) { /* ignore */ } } },
-        { label: '放弃', act: () => {} }
-      ]
-    );
-  };
+  /* ---- AI 命令助手（阶段 4 拆出：js/shell-ai.js） ---- */
+  const aiApi = TopoShellAi({ $, sessions, activeSession, writeToSession, readTermLines, refitActive, recordCmd: (t) => recordCmd(t), toast, isDestructiveCmd });
 
   /* ---- 通用右键菜单（items 缺省时显示终端菜单） ---- */
   function showCtx(x, y, items) {
@@ -2049,8 +1416,8 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
       if (e.key === 'Enter') { e.preventDefault(); sendCast(); }
     });
 
-    // SFTP 文件面板
-    wireSftp();
+    // SFTP 文件面板（面板内部监听统一由 js/shell-sftp.js 绑定）
+    if (sftpApi) sftpApi.wire();
 
     // 终端搜索
     wireSearch();
@@ -2061,15 +1428,8 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     // 连接书签
     if (bmBtnEl) bmBtnEl.onclick = openBookmarks;
 
-    // AI 命令助手
-    if (aiBtnEl) aiBtnEl.onclick = () => setAiBar(aiEl.classList.contains('hidden'));
-    if (aiModeEl) aiModeEl.addEventListener('change', () => setAiMode(aiModeEl.value));
-    if (aiDevEl) aiDevEl.addEventListener('change', () => { try { localStorage.setItem(AI_DEV_KEY, aiDevEl.value); } catch (e) { /* ignore */ } });
-    if (aiKindEl) aiKindEl.addEventListener('change', () => { try { localStorage.setItem(AI_KIND_KEY, aiKindEl.value); } catch (e) { /* ignore */ } });
-    if (aiSendEl) aiSendEl.onclick = sendAi;
-    if (aiInputEl) aiInputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); sendAi(); }
-    });
+    // AI 命令助手（控件监听统一由 js/shell-ai.js 绑定）
+    aiApi.wire();
 
     // 终端区域右键菜单（不拦截弹窗内输入）
     termsEl.addEventListener('contextmenu', (e) => {
@@ -2106,4 +1466,3 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
-

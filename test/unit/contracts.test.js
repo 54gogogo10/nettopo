@@ -18,8 +18,9 @@ const EXPECTED_SCRIPTS = [
   'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
   'js/app-panel.js', 'js/app-persist.js', 'js/app-theme.js', 'js/app-ui.js',
   'js/app-diag-tools.js', 'js/app-net-services.js', 'js/app-misc.js', 'js/app-reports.js',
-  'js/app-monitor-views.js', 'js/app-config-ops.js', 'js/app-alerting.js', 'js/app-proto.js',
-  'js/app-monitor-core.js', 'js/app-ai.js', 'js/app-project.js', 'js/app-edit.js',
+  'js/app-monitor-views.js', 'js/app-config-ops.js', 'js/app-alerting.js',
+  'js/app-proto-trace.js', 'js/app-proto-discover.js', 'js/app-proto-neighbors.js', 'js/app-proto.js',
+  'js/app-monitor-config.js', 'js/app-monitor-core.js', 'js/app-ai.js', 'js/app-project.js', 'js/app-edit.js',
   'js/app-analysis.js', 'js/app-ip-tools.js', 'js/app-search.js', 'js/app-credentials.js',
   'js/app-wire.js', 'js/app.js'
 ];
@@ -27,8 +28,8 @@ const EXPECTED_SCRIPTS = [
 /** 功能域公开 API 的期望注册名（新增/删除域时同步维护） */
 const EXPECTED_FEATURES = [
   'ai', 'alerting', 'analysis', 'configOps', 'credentials', 'diagTools', 'edit', 'history',
-  'ipTools', 'misc', 'monitorCore', 'monitorViews', 'netServices', 'panel', 'persist',
-  'project', 'proto', 'reports', 'search', 'selection', 'theme', 'ui', 'wire'
+  'ipTools', 'misc', 'monitorCfg', 'monitorCore', 'monitorViews', 'netServices', 'panel', 'persist',
+  'project', 'proto', 'protoDiscover', 'protoNeighbors', 'protoTrace', 'reports', 'search', 'selection', 'theme', 'ui', 'wire'
 ];
 
 function htmlScripts(file) {

@@ -27,6 +27,9 @@
     "js/app-*.js",
     "js/app.js",
     "js/shell-ui.js",
+    "js/shell-pure.js",
+    "js/shell-sftp.js",
+    "js/shell-ai.js",
     "js/webview-ui.js"
   ]
 }

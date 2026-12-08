@@ -75,7 +75,7 @@ module.exports = async function run() {
       }
       // 破坏性命令降级判定（auto 模式）：命令替换/转义/分隔符写法曾绕过
       {
-        const SU = /** @type {any} */ (require('../../js/shell-ui.js'));
+        const SU = /** @type {any} */ (require('../../js/shell-pure.js'));
         for (const bad of ['reload', 'do reload', '$(reboot)', '`reboot`', '\\reboot', 'x;reload', 'shutdown -h now', 'sudo rm -rf /tmp/x', 'mkfs.ext4 /dev/sda1', 'write erase', 'no interface Vlanif10']) {
           ok(SU.isDestructiveCmd(bad) === true, 'Shell AI：破坏性命令命中降级确认——' + bad);
         }

@@ -714,7 +714,7 @@ module.exports = async function run() {
     // 群发结果对比（纯函数）+ 合规报告行构建
     console.log('== 回归：群发结果对比与合规报告行（新功能） ==');
     {
-      const { diffSessionOutputs, parseRecording } = /** @type {any} */ (require('../../js/shell-ui.js'));
+      const { diffSessionOutputs, parseRecording } = /** @type {any} */ (require('../../js/shell-pure.js'));
       // 会话录像解析：meta / 只保留 out / 坏行跳过 / 时间排序 / 时长 / in 条目剔除
       const recLines = [
         JSON.stringify({ t: 0, dir: 'meta', d: JSON.stringify({ startedAt: 123 }) }),

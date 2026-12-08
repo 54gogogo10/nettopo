@@ -361,7 +361,7 @@ module.exports = async function run() {
       const http = /** @type {any} */ (require('http'));
       const os = /** @type {any} */ (require('os'));
       const { makeDecoder } = /** @type {any} */ (require('../../js/shell.js'));
-      const { sanitizeBookmark, bookmarkKey, parseBookmarkList } = /** @type {any} */ (require('../../js/shell-ui.js'));
+      const { sanitizeBookmark, bookmarkKey, parseBookmarkList } = /** @type {any} */ (require('../../js/shell-pure.js'));
       const { Maintenance, inWindow, parseHHMM } = /** @type {any} */ (require('../../js/maintenance.js'));
       const { isValidDiagHost, parsePortList, parsePingStats, tcpProbe, scanPorts, dnsLookup, ping, trace, expandScanTargets, parseLocalArp, scanSubnet, localArpTable } = /** @type {any} */ (require('../../js/diag.js'));
 
@@ -535,7 +535,7 @@ module.exports = async function run() {
     // 标签恢复条目合并 + 快速命令面板（模糊评分 / 命令历史）
     console.log('== 回归：标签恢复与命令面板（新功能） ==');
     {
-      const { fuzzyScore, mergeCmdHistory, upsertRestoreEntry, sanitizeBookmark } = /** @type {any} */ (require('../../js/shell-ui.js'));
+      const { fuzzyScore, mergeCmdHistory, upsertRestoreEntry, sanitizeBookmark } = /** @type {any} */ (require('../../js/shell-pure.js'));
       /* ---- 功能6：模糊评分 ---- */
       ok(fuzzyScore('', '任何文本') === 0, '面板评分：空查询匹配一切');
       ok(fuzzyScore('show', 'show version') === 160, '面板评分：前缀最高分');

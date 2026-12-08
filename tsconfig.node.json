@@ -11,9 +11,11 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
+  "exclude": [
+    "types/web-shims.d.ts"
+  ],
   "include": [
-    "types/**/*.d.ts",
-    "electron-main.js",
+    "types/**/*.d.ts",    "electron-main.js",
     "preload.js",
     "preload-shell.js",
     "preload-webview.js",
@@ -21,7 +23,11 @@
     "bump-version.js",
     "gen-checksums.js",
     "js/shell.js",
+    "js/shell-utils.js",
+    "js/shell-sftp-methods.js",
+    "js/shell-transports.js",
     "js/monitor.js",
+    "js/monitor-*.js",
     "js/backup-store.js",
     "js/config-backup.js",
     "js/config-search.js",

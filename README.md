@@ -533,7 +533,11 @@ nettopo/
 │   ├── pdf.js                    # PDF 导出（SVG 渲染 + 手写 PDF 生成器）
 │   ├── i18n.js                   # 界面语言层（中英词典、回落、语言包导出导入，渲染层）
 │   ├── shell.js                  # SSH/Telnet 会话管理、一次性命令执行（主进程，纯 Node）
+│   ├── shell-utils.js            # Web Shell 纯工具：危险命令闸门/日志命名/SFTP 路径/编码器
+│   ├── shell-sftp-methods.js     # ShellManager 的 SFTP 通道方法（原型混入）
+│   ├── shell-transports.js       # ShellManager 的 SSH（ssh2）与 Telnet（NAWS）传输（原型混入）
 │   ├── monitor.js                # 后台监控：采集/探测/告警/备份/SNMP/温度/指标（主进程，纯 Node）
+│   ├── monitor-*.js              # 监控分域：SNMP 客户端/纯函数解析/MonitorManager 生命周期·指标·循环·备份
 │   ├── maintenance.js            # 告警静默 / 维护窗口（主进程，纯 Node）
 │   ├── alert-deps.js             # 告警依赖抑制（根因裁决与下游归并，主进程，纯 Node）
 │   ├── alert-level.js            # 告警等级与分级提示音（主进程/渲染层共用，纯 Node）
@@ -567,6 +571,9 @@ nettopo/
 │   ├── net-services.js           # 网络服务管理器（启停/编目/导入备份库，主进程，纯 Node）
 │   ├── ai-llm.js                 # AI 解析（LLM 调用/SSE 流式/提示词/分析记录，主进程，纯 Node）
 │   ├── shell-ui.js               # Web Shell 窗口标签/终端逻辑
+│   ├── shell-pure.js             # Web Shell 纯函数：录像解析/群发对比/书签清洗/模糊匹配
+│   ├── shell-sftp.js             # Web Shell SFTP 文件面板（工厂注入会话与工具）
+│   ├── shell-ai.js               # Web Shell AI 命令助手（自然语言 → 命令 → 权限模式执行）
 │   ├── webview-ui.js             # 设备管理页窗口标签/内嵌浏览器逻辑
 │   └── app.js                    # 主逻辑（UI、弹窗、撤销、面板、导入导出、监控配置）
 ├── lib/               # 内置离线第三方库：xlsx（SheetJS）、xterm + fit/search 插件（终端模拟器）
