@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 告警外发（Webhook）—— 纯逻辑（主进程专用，不依赖 Electron，Node 测试可调用）
  *
  * 解决什么问题：全部告警此前只能在本机感知（系统通知 + 分级提示音），人离开电脑就瞎了。
@@ -98,7 +99,10 @@ function buildDispatch(cfg, msg) {
   const level = normLevel(msg && msg.level);
   const tsMs = Number.isFinite(msg && msg.ts) ? msg.ts : Date.now();
   const text = title + '\n' + body + '\n[' + LEVEL_NAMES[level] + ']';
-  let url = c.url, payload;
+  /** @type {any} */
+  let url = c.url;
+  /** @type {any} */
+  let payload;
   if (c.format === 'wecom') {
     payload = { msgtype: 'text', text: { content: text } };
   } else if (c.format === 'dingtalk') {

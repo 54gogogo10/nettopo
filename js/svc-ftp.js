@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 FTP 服务器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备执行 copy running-config ftp://<用户名>:<密码>@<本机IP>/<文件名> 时接收配置文件落盘，
  *       或供运维下载（RETR）/浏览（LIST）已接收的文件。
@@ -326,9 +327,9 @@ class FtpConnection {
     const range = this.server.pasvRange();
     return (async () => {
       for (let i = 0; i < range.count; i++) {
-        if (await tryListen(range.min + ((range.next + i) % range.count))) return srv.address() ? srv.address().port : null;
+        if (await tryListen(range.min + ((range.next + i) % range.count))) { const a = srv.address(); return a && typeof a === 'object' ? a.port : null; }
       }
-      if (await tryListen(0)) return srv.address() ? srv.address().port : null;
+      if (await tryListen(0)) { const a = srv.address(); return a && typeof a === 'object' ? a.port : null; }
       this._closePasv();
       return null;
     })();
@@ -631,7 +632,7 @@ class FtpConnection {
 }
 
 class FtpServer extends EventEmitter {
-  /** @param opts { rootDir, username, password, maxFileSize, maxSessions, idleTimeoutMs, pasvMin, pasvMax, overwrite, maxTotalBytes } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};
@@ -749,7 +750,7 @@ class FtpServer extends EventEmitter {
           if (settled) return;
           settled = true;
           srv.removeListener('error', onErr);
-          if (!realPort) realPort = srv.address().port; // port=0 时后续地址跟随首个实际端口
+          if (!realPort) { const a = srv.address(); realPort = a && typeof a === 'object' ? a.port : realPort; } // port=0 时后续地址跟随首个实际端口
           srv.on('connection', (socket) => {
             const peerIp = (socket.remoteAddress || '').replace(/^::ffff:/, '');
             if (this._isBanned(peerIp)) {
@@ -781,7 +782,7 @@ class FtpServer extends EventEmitter {
           // 服务的管理；只记错误，等连接自然回收后自愈
           srv.on('error', (err) => {
             this.lastError = String(err && err.message || err);
-            const code = err && err.code;
+            const code = err && /** @type {any} */ (err).code;
             if (code === 'EMFILE' || code === 'ENFILE') return;
             this._dropSrv(srv);
           });

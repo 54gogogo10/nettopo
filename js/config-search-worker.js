@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 配置备份检索工作线程 —— 主进程纯 Node（不依赖 Electron），由 js/config-search.js 按次拉起。
  *
  * 为什么单独开线程：备份库可能上千份配置（每台设备最多 50 份、单份最大 8MB），同步扫目录并逐文件读取

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 /* NetTopo CLI —— 无头模式（纯 Node，无 Electron 依赖）
  * ---------------------------------------------------------------------------
  * 复用桌面版的主进程纯 Node 模块（js/shell.js / js/config-backup.js / js/util.js），

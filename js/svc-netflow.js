@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 NetFlow / IPFIX 收集器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备配置 netflow 导出目标指向本机（华为/H3C ip netstream export、思科 ip flow-export
  *       destination、Linux softflowd/fprobe）后，接收流量记录回答「这条链路上的流量到底是谁发给谁」——

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo Electron 主进程 */
 'use strict';
 const { app, BrowserWindow, session, ipcMain, dialog, Notification, Tray, Menu, shell: electronShell } = require('electron');
@@ -243,7 +244,6 @@ function loadAppSettings() {
 }
 function saveAppSettings() {
   try {
-    const fs = require('fs');
     // tmp+rename 原子写（与 AiHistoryStore/backup-store 同口径）：直接覆写在中途崩溃/断电时产生
     // 截断 JSON，重启后 loadAppSettings 静默回退 {}——备份目录、网络服务（含加密口令）、AI 配置
     // 等全部设置一次性丢失
@@ -256,7 +256,7 @@ function saveAppSettings() {
     return true;
   } catch (e) {
     logCrash('settings-save', e);
-    try { const fs = require('fs'); fs.unlinkSync(getSettingsFile() + '.tmp-' + process.pid); } catch (e2) { /* ignore */ }
+    try { fs.unlinkSync(getSettingsFile() + '.tmp-' + process.pid); } catch (e2) { /* ignore */ }
     return false;
   }
 }
@@ -364,6 +364,7 @@ function emitAlertSound(level) {
 /* ---- 系统托盘常驻 ---- */
 function rebuildTrayMenu() {
   if (!tray) return;
+  /** @type {any[]} */
   const items = [];
   items.push({ label: '监控任务：' + trayJobCount + ' 个', enabled: false });
   items.push({ type: 'separator' });
@@ -1934,6 +1935,7 @@ ipcMain.handle('diag:snmp-walk', async (e, p) => {
   if (!DIAG_OID_RE.test(oid) || oid.length > 64) return { ok: false, error: 'OID 无效（点分十进制，如 1.3.6.1.2.1.1.1）' };
   // v2c 团体字；v3 时 target 为用户对象（walk 与回退 GET 均走 USM 通道）
   const community = String((p && p.community) || 'public').trim().slice(0, 64);
+  /** @type {any} */
   let target = community;
   if (String((p && p.version) || '') === 'v3') {
     const v3user = String((p && p.v3User) || '').trim().slice(0, 32);
@@ -2879,8 +2881,8 @@ app.whenReady().then(() => {
   // 主窗/Shell 窗（defaultSession，本地渲染层）同口径收敛：被注入的渲染层不应能静默请求
   // 通知/定位/媒体等权限；仅放行 fullscreen 与 serial（Web Serial Console 功能需要）。
   // 注意 setPermissionCheckHandler 是覆盖语义：必须一次注册合并放行项，分两次写会把 serial 抹掉
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(permission === 'fullscreen' || permission === 'serial'));
-  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'fullscreen' || permission === 'serial');
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => { const perm = /** @type {string} */ (permission); callback(perm === 'fullscreen' || perm === 'serial'); });
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => { const perm = /** @type {string} */ (permission); return perm === 'fullscreen' || perm === 'serial'; });
   // 设备管理页（webview 分区，远程不可信内容）下载同样弹出「另存为」，避免静默写文件到下载目录
   session.fromPartition('persist:nettopo-web').on('will-download', (e, item) => {
     item.setSaveDialogOptions({

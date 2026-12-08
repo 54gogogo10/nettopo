@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo Web Shell 窗口 —— 多标签 SSH/Telnet 终端管理 */
 'use strict';
 /** 会话录像解析（纯函数，Node 测试可 require）：JSONL 每行 {t, dir, d}；
@@ -1408,7 +1409,10 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   try { buttons = JSON.parse(localStorage.getItem(BTN_KEY) || '[]') || []; } catch (e) { buttons = []; }
   const btnWrapEl = $('#shBBtnWrap'), bbarEl = $('#shBbar'), btnAddEl = $('#shBAdd');
   const saveButtons = () => { try { localStorage.setItem(BTN_KEY, JSON.stringify(buttons)); } catch (e) { /* ignore */ } };
-  /* 解析发送内容：\n / \r → 回车(\r)，\t → 制表，\p → 暂停 1 秒，\\ → 字面反斜杠 */
+  /**
+   * 解析发送内容：\n / \r → 回车(\r)，\t → 制表，\p → 暂停 1 秒，\\ → 字面反斜杠
+   * @returns {{ type: string; data?: string; ms?: number }[]}
+   */
   const parseSendText = (t) => {
     const out = [];
     let cur = '';
@@ -1498,6 +1502,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
   function openBarCtx(e, idx) {
     e.preventDefault();
     hideCtx();
+    /** @type {any[]} */
     const items = [
       { label: '新建按钮…', act: () => openButtonDialog(-1) }
     ];
@@ -1697,6 +1702,7 @@ function isDestructiveCmd(text) { return DESTRUCTIVE_CMD_RE.test(String(text == 
     }
   };
   const buildPaletteItems = () => {
+    /** @type {any[]} */
     const btns = buttons.map(b => ({ cat: '按钮', label: b.label || String(b.text).split(/\r?\n/)[0].slice(0, 32), sub: b.text, act: () => sendBtn(b) }));
     const bms = loadBookmarks().map(b => ({ cat: '书签', label: b.name || (b.host + ':' + b.port), sub: b.protocol.toUpperCase() + ' ' + b.host + ':' + b.port + ' · ' + b.username + (b.encoding === 'gbk' ? ' · GBK' : ''), act: () => connectBookmark(b) }));
     const cmds = cmdHistory.slice(0, 20).map(h => ({ cat: '命令', label: h.text, sub: '已用 ' + h.n + ' 次', act: () => sendTextToActive(h.text) }));

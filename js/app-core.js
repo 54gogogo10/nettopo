@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-core.js —— 应用核心基础设施
  * 仅存放全局别名、localStorage 兜底、全局状态与跨模块命名空间，
@@ -54,19 +55,33 @@ const state = {
 /* 多图纸各自的撤销/重做栈（sheetIdx -> {undo,redo}），由 app.js 与抽出模块共享 */
 const sheetUndoStore = new Map();
 
+/* 功能域注册表：各功能模块经 defineFeature 显式导出，重名立即抛错（防静默覆盖） */
+const features = {};
+function defineFeature(name, api) {
+  if (typeof name !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+    throw new Error('TopoApp.defineFeature 非法域名: ' + String(name));
+  }
+  if (Object.prototype.hasOwnProperty.call(features, name)) {
+    throw new Error('TopoApp.features.' + name + ' 重复注册');
+  }
+  features[name] = Object.freeze(api && typeof api === 'object' ? api : {});
+  return features[name];
+}
+
 /* 跨模块命名空间：
  * - core：别名、状态、renderer 等共享引用
  * - fns：留在 app.js 的公共函数注册表（阶段 1 起逐步迁出）
- * - features：各功能模块公开 API
+ * - features：各功能模块公开 API（新模块经 defineFeature 注册）
  * - late：晚绑定代理，模块内解构后仍按调用时解析，避免加载顺序依赖 */
 globalThis.TopoApp = {
   core: { U, M, Layout, $, $$, T, lsGet, lsSet, state, sheetUndoStore, renderer: null },
   fns: {},
-  features: {},
+  features,
+  defineFeature,
   late: new Proxy({}, {
     get(target, key) {
       return function () {
-        const fn = globalThis.TopoApp.fns[key];
+        const fn = (/** @type {any} */ (globalThis.TopoApp.fns))[key];
         if (typeof fn !== 'function') throw new Error('TopoApp.fns.' + String(key) + ' 未注册');
         return fn.apply(null, arguments);
       };

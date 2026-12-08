@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 设备配置备份库 —— 定时抓取的设备 running-config 本地存储（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 通过 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  *

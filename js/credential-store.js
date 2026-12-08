@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 统一凭据库 —— 设备访问凭据的集中管理（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 经 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  *

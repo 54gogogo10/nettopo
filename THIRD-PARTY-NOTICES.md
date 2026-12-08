@@ -26,6 +26,8 @@
 |---|---|---|---|
 | electron-builder | 26.18.0 | MIT | 便携版打包（其捆绑的 NSIS/7-Zip/app-builder 等工具均为 zlib、MIT、Unlicense 类宽松许可） |
 | @electron/fuses | 2.1.3 | MIT | Electron 运行时特性开关 |
+| TypeScript | 5.9.3 | Apache-2.0 | JSDoc/tsc 类型检查（不进入发行产物） |
+| @types/node | 22.20.7 | MIT | Node 类型声明（不进入发行产物） |
 | @xterm/xterm / @xterm/addon-fit（npm 源） | 6.0.0 / 0.11.0 | MIT | `lib/` 内置副本的升级来源 |
 
 ## 三、测试依赖（不进入发行产物）

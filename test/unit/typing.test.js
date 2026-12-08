@@ -1,0 +1,99 @@
+/* NetTopo 类型棘轮（ratchet）测试
+ *
+ * 已纳入 // @ts-check 的文件必须保持纳入，且不得用 @ts-nocheck / @ts-ignore
+ * 把错误静默掉。新增纯 Node 模块时同步加入 PURE_NODE_REQUIRED。
+ */
+'use strict';
+const H = require('./_harness');
+const { fs, path, root, ok, eq } = H;
+
+/** 已纳入类型检查的文件（阶段 7 第一批：纯函数/主进程层；第二批：渲染层 UI） */
+const TYPED_FILES = [
+  'bump-version.js', 'cli.js', 'electron-main.js', 'gen-checksums.js',
+  'preload.js', 'preload-shell.js', 'preload-webview.js',
+  'js/ai-llm.js', 'js/alert-deps.js', 'js/alert-level.js', 'js/app-core.js',
+  'js/backup-store.js', 'js/capacity-store.js', 'js/config-backup.js',
+  'js/config-deploy.js', 'js/config-search.js', 'js/config-search-worker.js',
+  'js/credential-store.js', 'js/diag.js', 'js/disk-quota.js',
+  'js/event-ack.js', 'js/event-archive.js', 'js/evidence-store.js',
+  'js/i18n.js', 'js/l2-topo.js', 'js/layout.js', 'js/link-monitor.js',
+  'js/link-path.js', 'js/log-search.js', 'js/log-search-worker.js',
+  'js/maintenance.js', 'js/model.js', 'js/monitor.js', 'js/net-services.js',
+  'js/notify-merge.js', 'js/pdf.js', 'js/port-ledger.js',
+  'js/regex-lab.js', 'js/regex-lab-worker.js', 'js/shell.js', 'js/sla-report.js',
+  'js/snmp-v3.js', 'js/svc-ftp.js', 'js/svc-netflow.js', 'js/svc-syslog.js',
+  'js/svc-tftp.js', 'js/svc-trap.js', 'js/updater.js', 'js/util.js',
+  'js/vsdx.js', 'js/webhook-notify.js',
+  // 第二批：渲染层 UI（app-* 功能模块与画布渲染）
+  'js/app.js', 'js/render.js', 'js/shell-ui.js', 'js/webview-ui.js',
+  'js/app-ai.js', 'js/app-alerting.js', 'js/app-analysis.js',
+  'js/app-config-ops.js', 'js/app-credentials.js', 'js/app-diag-tools.js',
+  'js/app-edit.js', 'js/app-history.js', 'js/app-ip-tools.js',
+  'js/app-misc.js', 'js/app-monitor-core.js', 'js/app-monitor-views.js',
+  'js/app-net-services.js', 'js/app-panel.js', 'js/app-persist.js',
+  'js/app-project.js', 'js/app-proto.js', 'js/app-reports.js',
+  'js/app-search.js', 'js/app-selection.js', 'js/app-theme.js',
+  'js/app-ui.js', 'js/app-wire.js'
+];
+
+/** 必须保持类型检查的纯 Node 模块（新增模块时同步维护） */
+const PURE_NODE_REQUIRED = [
+  'js/shell.js', 'js/monitor.js', 'js/backup-store.js', 'js/config-backup.js',
+  'js/config-search.js', 'js/config-search-worker.js', 'js/capacity-store.js',
+  'js/evidence-store.js', 'js/port-ledger.js', 'js/credential-store.js',
+  'js/alert-deps.js', 'js/alert-level.js', 'js/webhook-notify.js',
+  'js/link-path.js', 'js/link-monitor.js', 'js/event-ack.js',
+  'js/event-archive.js', 'js/notify-merge.js', 'js/disk-quota.js',
+  'js/sla-report.js', 'js/l2-topo.js', 'js/diag.js', 'js/snmp-v3.js',
+  'js/config-deploy.js', 'js/updater.js', 'js/ai-llm.js', 'js/maintenance.js',
+  'js/log-search.js', 'js/log-search-worker.js', 'js/regex-lab.js',
+  'js/regex-lab-worker.js', 'js/svc-tftp.js', 'js/svc-ftp.js',
+  'js/svc-syslog.js', 'js/svc-trap.js', 'js/svc-netflow.js', 'js/net-services.js'
+];
+
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+
+module.exports = async function run() {
+  console.log('== 类型棘轮：@ts-check 覆盖清单 ==');
+
+  const missing = TYPED_FILES.filter(f => !/^\s*\/\/\s*@ts-check/m.test(read(f).split(/\r?\n/).slice(0, 3).join('\n')));
+  ok(missing.length === 0, '已纳入清单的文件都保留 @ts-check' + (missing.length ? '（' + missing.join('、') + '）' : ''));
+
+  const noCheck = TYPED_FILES.filter(f => /^\s*\/\/\s*@ts-nocheck/m.test(read(f)));
+  ok(noCheck.length === 0, '已纳入文件不得使用 @ts-nocheck' + (noCheck.length ? '（' + noCheck.join('、') + '）' : ''));
+
+  const ignores = [];
+  for (const f of TYPED_FILES) {
+    if (/^\s*\/\/\s*@ts-(ignore|expect-error)/m.test(read(f))) ignores.push(f);
+  }
+  ok(ignores.length === 0, '已纳入文件不靠 @ts-ignore/@ts-expect-error 压制错误' + (ignores.length ? '（' + ignores.join('、') + '）' : ''));
+
+  const untypedNode = PURE_NODE_REQUIRED.filter(f => !TYPED_FILES.includes(f));
+  ok(untypedNode.length === 0, '纯 Node 模块全部纳入类型检查' + (untypedNode.length ? '（缺：' + untypedNode.join('、') + '）' : ''));
+
+  // 覆盖数只增不减：阶段 7 第一批基线 51 个文件，第二批扩到 78 个
+  ok(TYPED_FILES.length >= 78, '类型检查覆盖文件数不低于第二批基线（当前 ' + TYPED_FILES.length + '）');
+  eq(new Set(TYPED_FILES).size, TYPED_FILES.length, '清单无重复文件');
+
+  // 所有纳入文件必须存在，避免改名后清单变成死条目
+  const absent = TYPED_FILES.filter(f => !fs.existsSync(path.join(root, f)));
+  ok(absent.length === 0, '清单中的文件都存在' + (absent.length ? '（' + absent.join('、') + '）' : ''));
+
+  // 已纳入文件必须真的落在某个 tsconfig 的 include 内，否则 @ts-check 不会生效
+  const includes = ['tsconfig.web.json', 'tsconfig.node.json']
+    .flatMap(f => JSON.parse(read(f)).include || []);
+  const escapeRe = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const covered = (f) => includes.some(p => {
+    if (p === f) return true;
+    if (!p.includes('*')) return false;
+    return new RegExp('^' + p.split('*').map(escapeRe).join('.*') + '$').test(f);
+  });
+  const uncovered = TYPED_FILES.filter(f => !covered(f));
+  ok(uncovered.length === 0, '已纳入文件都在 tsconfig include 范围内' + (uncovered.length ? '（' + uncovered.join('、') + '）' : ''));
+};
+
+if (require.main === module) {
+  module.exports()
+    .then(() => process.exit(H.finish() ? 1 : 0))
+    .catch((err) => { console.error(err); process.exit(1); });
+}

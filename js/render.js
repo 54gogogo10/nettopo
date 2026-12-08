@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo render.js —— SVG 渲染与交互（缩放/平移/拖拽/选中/命中）
  * ============================================================ */
@@ -38,6 +39,12 @@ class Renderer {
     this._panning = false;
     this.showLabels = true;      // 链路标注显示开关
     this.showSubnets = false;    // 子网分组显示开关
+    /** @type {any} 规划态视图（all | plan | actual，由 app 注入） */
+    this.planView = undefined;
+    /** @type {any} 直角布线开关（由 app 注入） */
+    this.orthoLinks = undefined;
+    /** @type {any} 每次 update 完成后的回调（由 app 注入） */
+    this.onAfterUpdate = undefined;
     this.subnetNames = {};       // 子网 -> 自定义名称
     this.downLinks = new Set();  // 故障链路 id 集合（模拟断链）
     this.linkStates = new Map(); // 链路连通性监测状态：linkId -> 'up'|'down'|'unknown'

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 告警依赖抑制 —— 上游设备失联时归并下游离线通知（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 经 IPC 接收渲染层推送的拓扑邻接表后使用；也可在 Node 测试中直接调用。
  *

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 配置变更下发记录库 —— 变更单、逐行结果与回滚留痕（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 经 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  *

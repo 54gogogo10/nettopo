@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-ui.js —— 下拉菜单、弹窗、toast、确认框、右键菜单与悬停提示
  * 阶段 1 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -534,6 +535,7 @@ function openCtx(e, kind, id) {
   const renderer = TopoApp.core.renderer;
   closeDrop();
   const menu = $('#ctx');
+  /** @type {any[]} 右键菜单项（普通项 / 分隔符 / 分组标题） */
   let items = [];
   if (kind === 'node') {
     const n = state.nodes.find(x => x.id === id);

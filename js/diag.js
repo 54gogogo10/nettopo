@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 本机网络诊断工具箱 —— 主进程纯 Node 模块（不依赖 Electron）
  * 提供 Ping / 路由跟踪 / TCP 端口批量探测 / DNS 解析 / 网段存活扫描五类诊断：
  *   - ping：spawn 系统 ping（Windows -n / Linux -c），解析收发包与 rt 统计
@@ -140,7 +141,7 @@ function runCommand(cmd, args, timeoutMs, maxChars) {
     const timer = setTimeout(() => fin(false, cmd + ' 执行超时'), Math.max(2000, Math.min(120000, timeoutMs || 30000)));
     child.stdout.on('data', (d) => { if (bytes < cap) { bytes += d.length; chunks.push(d); } });
     child.stderr.on('data', (d) => { if (bytes < cap) { bytes += d.length; chunks.push(d); } });
-    child.on('error', (e) => fin(false, (e && e.code) === 'ENOENT' ? '本机未找到 ' + cmd + ' 命令' : (cmd + ' 执行失败：' + ((e && e.message) || e))));
+    child.on('error', (e) => fin(false, (e && /** @type {any} */ (e).code) === 'ENOENT' ? '本机未找到 ' + cmd + ' 命令' : (cmd + ' 执行失败：' + ((e && e.message) || e))));
     child.on('close', (code) => fin(code === 0, code === 0 ? null : (cmd + ' 退出码 ' + code)));
   });
 }

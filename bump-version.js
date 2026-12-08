@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 构建前自动升级版本号
  *
  * 版本规则：U.APP_VERSION = v<YYYYMMDD><字母>（如 v20260813c）

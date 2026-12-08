@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-proto.js —— MAC/ARP、批量巡检、纳管、自动发现、三层邻居、IPAM 与二层推断
  * 阶段 2 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -1522,7 +1523,7 @@ function openL2Infer() {
   stopBtn.onclick = () => { stopFlag = true; toast('已请求停止：正在进行的采集完成后结束'); };
   goBtn.onclick = run;
   // 测试挂具：注入采集结果，直接验证推断与界面渲染（不依赖真实 SNMP 设备）
-  ov.__l2inject = (tables) => { result = L2.inferLinks(tables); result.tables = tables; result.fails = []; result.ms = 0; renderResult(); return result; };
+  /** @type {any} */ (ov).__l2inject = (tables) => { result = L2.inferLinks(tables); result.tables = tables; result.fails = []; result.ms = 0; renderResult(); return result; };
   globalThis.__l2Panel = ov;
   setTimeout(() => { if (document.body.contains(ov)) ov.querySelector('#l2Go').focus(); }, 250);
 }

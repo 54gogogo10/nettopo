@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 端口/线缆台账与 VLAN 一致性 —— 纯逻辑（渲染层经 globalThis.TopoPortLedger 使用，Node 测试直接 require）
  *
  * 数据来源：设备配置备份（description / link-type / access VLAN / trunk allowed VLAN / IP / shutdown）
@@ -176,6 +177,7 @@ function parseConfig(text, vendor) {
 /** 接口名规范化（与 U.canonIfname 同口径的轻量版；模块不依赖 util，避免 Node 测试载入 DOM 依赖） */
 function canon(name) {
   const t = String(name == null ? '' : name).trim().toLowerCase().replace(/[\s_]/g, '');
+  /** @type {Array<[RegExp, string]>} */
   const M = [
     [/^tengigabitethernet/, 'xge'], [/^xgigabitethernet/, 'xge'], [/^10gigabitethernet/, 'xge'], [/^xge/, 'xge'], [/^te(?=\d)/, 'xge'],
     [/^fortygigabitethernet/, 'fge'], [/^40ge(?=\d)/, 'fge'], [/^fo(?=\d)/, 'fge'],

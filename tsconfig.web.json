@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "js/util.js",
+    "js/i18n.js",
+    "js/model.js",
+    "js/layout.js",
+    "js/vsdx.js",
+    "js/pdf.js",
+    "js/l2-topo.js",
+    "js/port-ledger.js",
+    "js/alert-level.js",
+    "js/link-path.js",
+    "js/render.js",
+    "js/app-*.js",
+    "js/app.js",
+    "js/shell-ui.js",
+    "js/webview-ui.js"
+  ]
+}

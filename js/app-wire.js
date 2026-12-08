@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-wire.js —— 事件接线（工具栏 / 画布 / 面板 / 快捷键 / 监控菜单）
  * 阶段 5 从 app.js 整体迁出；依赖 app-core.js 与各功能模块的公共 API。
@@ -993,5 +994,4 @@ function wire() {
 }
 
 TopoApp.features.wire = { wire };
-TopoApp.fns.wire = wire;
 })();

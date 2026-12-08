@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 SNMP Trap 接收器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备配置 trap 目标指向本机（华为/H3C snmp-agent target-host、思科 snmp-server host）后，
  *       接收设备主动上报的告警（接口 Down/Up、冷/热启动、认证失败、企业私有 Trap）：
@@ -261,7 +262,7 @@ function fmtUptime(ticks) {
 }
 
 class TrapServer extends EventEmitter {
-  /** @param opts { baseDir, keepDays=90, maxPerSec=100, ringMax=1000 } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};

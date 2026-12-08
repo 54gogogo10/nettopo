@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 在线升级器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 升级源：GitHub Releases（54gogogo10/nettopo）。发布约定：
  *   - tag/版本：v1.0.0-<YYYYMMDD><字母>（与 package.json / U.APP_VERSION 同源）
@@ -197,7 +198,7 @@ function buildSwapScript(exePath, newPath, oldPath) {
 }
 
 class Updater extends EventEmitter {
-  /** @param opts { repo, currentVersion, platform, updateDir, exePath, isPackaged } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};

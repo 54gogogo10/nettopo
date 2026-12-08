@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 正则安全执行器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 背景：告警关键字/合规规则是用户可配置的正则，文本来自不可信的设备输出。V8 正则引擎无
  * 内置超时，灾难性回溯（如 (a?)+x 对长 aa… 串）会在主进程同步执行中永久挂起事件循环。
@@ -42,6 +43,7 @@ class RegexLab {
    */
   async run(items, timeoutMs) {
     const list = Array.isArray(items) ? items : [];
+    /** @type {Array<{ok:boolean, blocked:boolean, hit:boolean, line:any, hits:any[], error?:string|null}>} */
     const out = list.map(() => ({ ok: false, blocked: false, hit: false, line: null, hits: [] }));
     // 已拉黑模式直接标记，不进线程
     let remaining = [];

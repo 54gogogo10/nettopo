@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-misc.js —— 机柜视图、设备类型管理、帮助/关于与在线升级
  * 阶段 2 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -13,7 +14,7 @@ function openRackView() {
   const UH_KEY = 'nettopo.rackU';
   const uH = (function () { const n = parseInt(localStorage.getItem(UH_KEY), 10); return (n >= 1 && n <= 60) ? n : 42; })();
   const root = $('#modalRoot');
-  const ov = document.createElement('div');
+  const ov = /** @type {any} */ (document.createElement('div'));
   ov.className = 'overlay';
   ov.innerHTML = `
     <div class="modal" role="dialog" style="width:1080px;height:86vh;display:flex;flex-direction:column">
@@ -145,7 +146,7 @@ function openRackView() {
 function openTypeManager() {
   const renderer = TopoApp.core.renderer;
   const root = $('#modalRoot');
-  const ov = document.createElement('div');
+  const ov = /** @type {any} */ (document.createElement('div'));
   ov.className = 'overlay';
   ov.innerHTML = `
     <div class="modal" style="width:540px">
@@ -173,7 +174,7 @@ function openTypeManager() {
   const builtinEl = ov.querySelector('#tmBuiltin');
   const customEl = ov.querySelector('#tmCustom');
   // 行内图片上传：共享一个隐藏 file input
-  const rowFile = document.createElement('input');
+  const rowFile = /** @type {any} */ (document.createElement('input'));
   rowFile.type = 'file';
   rowFile.accept = 'image/*';
   rowFile.style.display = 'none';
@@ -305,7 +306,7 @@ function openHelp() {
   modal.style.width = '700px';
   // 插到 m-actions 之前而不是替换 form 内容：整体替换会把「知道了/取消」按钮连同监听一起抹掉
   const form = ov.querySelector('form');
-  const body = document.createElement('div');
+  const body = /** @type {any} */ (document.createElement('div'));
   body.innerHTML = `
   <div class="help-body">
     <h4>① 快速开始</h4>
@@ -512,7 +513,7 @@ function openAbout() {
   const modal = ov.querySelector('.modal');
   modal.style.width = '480px';
   const form = ov.querySelector('form');
-  const body = document.createElement('div');
+  const body = /** @type {any} */ (document.createElement('div'));
   body.innerHTML = `
   <div class="about-body">
     <div class="about-logo">
@@ -607,7 +608,7 @@ function showUpdateDialog(res) {
   const modal = ov.querySelector('.modal');
   modal.style.width = '560px';
   const form = ov.querySelector('form');
-  const body = document.createElement('div');
+  const body = /** @type {any} */ (document.createElement('div'));
   body.innerHTML = `
   <div class="about-body">
     <div class="about-title">新版本 ${U.escHtml(latest.version || '')} 可用（当前 ${U.escHtml(res.current || '')}）</div>

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 可用性（SLA）报表 —— 纯逻辑（主进程与渲染层共用，不依赖 Electron）
  *
  * 数据来源是监控在线探测的采样（js/monitor.js 的 UptimeStore）：
@@ -78,7 +79,7 @@ function outagesOf(buckets, bucketMs, now) {
  *  p.bucketMs  桶宽（默认 10 分钟）
  *  p.now       当前时刻（测试可注入）
  *  p.minUptime SLA 目标线（默认 99.9），低于它标红
- * @returns {{ok:true, rows:[…], summary:{…}, range:{from,to,label}, coverage:{detailFrom,detailTo}}}
+ * @returns {{ok:boolean, rows:any[], summary:any, range:{from:number,to:number,label?:string}, coverage:{detailFrom:number,detailTo:number}, bucketMs:number}}
  */
 function buildReport(p) {
   const o = p || {};
@@ -104,6 +105,7 @@ function buildReport(p) {
     if (last + bucketMs > coverage.detailTo) coverage.detailTo = last + bucketMs;
   }
 
+  /** @type {any[]} */
   const rows = [];
   for (const t of targets) {
     const key = String((t && t.key) || '');

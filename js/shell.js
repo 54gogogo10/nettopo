@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo Web Shell —— SSH / Telnet 会话管理（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 通过 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  */
@@ -752,7 +753,7 @@ class ShellManager extends EventEmitter {
         lineBuf = '';
         // 前置命令：先于采集命令下发一次并等提示符，其输出不进任何命令窗口（与配置下发的 preCmd 语义一致）
         if (preCmd) {
-          curCap = { lines: [], chars: 0 };
+          curCap = { lines: [], chars: 0, truncated: false };
           try { this.write(sid, preCmd + eol); } catch (e) { errors.push('前置命令写入失败：' + preCmd); }
           await sleep(Math.min(waitMs, 800));
           await waitCmdDone();
@@ -762,7 +763,7 @@ class ShellManager extends EventEmitter {
         }
         for (const cmd of commands) {
           if (settled) break;
-          curCap = { lines: [], chars: 0 };
+          curCap = { lines: [], chars: 0, truncated: false };
           try { this.write(sid, cmd + eol); } catch (e) { errors.push('命令写入失败：' + cmd); curCap = null; outputs.push({ cmd, text: '' }); continue; }
           await sleep(Math.min(waitMs, 800)); // 最短输出等待（慢设备首包）
           await waitCmdDone();
@@ -1021,7 +1022,7 @@ class ShellManager extends EventEmitter {
       /** 下发一条命令并收集其输出（剥命令回显）。返回 {text, err} */
       const sendOne = async (cmd) => {
         if (settled) return { text: '', err: '会话已结束' };
-        curCap = { lines: [], chars: 0 };
+        curCap = { lines: [], chars: 0, truncated: false };
         try { this.write(sid, cmd + eol); } catch (e) { curCap = null; return { text: '', err: '命令写入失败' }; }
         await sleep(Math.min(waitMs, 800));
         await waitCmdDone();
@@ -1303,6 +1304,7 @@ class ShellManager extends EventEmitter {
 
   /* ---------- SSH（ssh2） ---------- */
   _ssh(o) {
+    /** @type {any} */
     const em = new EventEmitter();
     const decoder = makeDecoder(o.encoding); // 缓存跨包多字节半字符（gbk 会话按 gbk 解码）
     const client = new Client();
@@ -1482,6 +1484,7 @@ class ShellManager extends EventEmitter {
 
   /* ---------- Telnet（RFC854 + NAWS） ---------- */
   _telnet(o) {
+    /** @type {any} */
     const em = new EventEmitter();
     const sock = net.createConnection({ host: o.host, port: o.port });
     const decoder = makeDecoder(o.encoding); // 处理跨包的多字节（gbk 会话按 gbk 解码）

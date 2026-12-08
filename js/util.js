@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo util.js —— 通用工具（纯函数为主，可被 Node 测试）
  * ============================================================ */
@@ -556,6 +557,7 @@ U.buildInteractiveHtml = (opt) => {
     if (linksOf.has(l.a)) linksOf.get(l.a).push(l);
     if (linksOf.has(l.b) && l.b !== l.a) linksOf.get(l.b).push(l);
   }
+  /** @type {Record<string, any>} */
   const T = U.TYPES || {};
   const statusOf = (id) => {
     const s = status[id];
@@ -745,6 +747,7 @@ U.snmpVendorOf = (objectId, descr) => {
   const m = String(objectId == null ? '' : objectId).match(/^\.?1\.3\.6\.1\.4\.1\.(\d+)/);
   if (m) { const v = U.snmpVendorByEnterprise(m[1]); if (v) return v; }
   const d = String(descr == null ? '' : descr).toLowerCase();
+  /** @type {Array<[string, RegExp]>} */
   const KW = [
     ['huawei', /huawei|versatile routing|\bvrp\b/],
     ['h3c', /h3c|comware|hp comware/],
@@ -975,7 +978,7 @@ U.imageToDataURL = (file) => new Promise((resolve, reject) => {
       } catch (e) { reject(e); }
     };
     img.onerror = () => reject(new Error('图片解析失败'));
-    img.src = fr.result;
+    img.src = /** @type {string} */ (fr.result);
   };
   fr.onerror = () => reject(fr.error);
   fr.readAsDataURL(file);
@@ -1209,6 +1212,7 @@ U.normalizeBw = (v) => {
   const s = String(v).trim().toLowerCase();
   if (!s) return '';
   // 每个分支都必须 ^ 锚定：否则 "21gbps" 会被 "1gbps" 分支、 "x100gbps" 会被 "100gbps" 分支误命中
+  /** @type {Array<[RegExp, number]>} */
   const table = [
     [/^(?:100g|100gbps|100000m)/, 100000],
     [/^(?:40g|40gbps|40000m)/, 40000],
@@ -1229,13 +1233,13 @@ U.normalizeBw = (v) => {
   return '';
 };
 U.formatBw = (v) => {
-  const n = U.normalizeBw(v);
+  const n = Number(U.normalizeBw(v));
   if (!n) return '';
   if (n >= 1000) return (n / 1000).toFixed(n % 1000 ? 1 : 0) + 'G';
   return n + 'M';
 };
 U.bwColor = (v) => {
-  const n = U.normalizeBw(v);
+  const n = Number(U.normalizeBw(v));
   if (!n) return '#8fa0b8';
   for (const lv of U.BW_LEVELS) if (n >= lv.min) return lv.color;
   return '#94a3b8';
@@ -2967,6 +2971,7 @@ U.parseNeighbors = (text) => {
     const REC_H3C = /^\s*LLDP\s+neighbor-information\s+of\s+port\s*\d*\s*\[([^\]]+)\]/i;
     const DEV_START = /^\s*Device\s*ID\s*[:：]/i;
     const KV = /^\s*([^:：]{1,48}?)\s*[:：]\s*(.+?)\s*$/;
+    /** @type {any} */
     let cur = null;
     let segLocal = ''; // 「has N neighbor(s)」/H3C 段头所在端口：段内多个 Device ID 共用
     const flush = () => {
@@ -3352,6 +3357,7 @@ U.normMac = (s) => {
 U.canonIfname = (s) => {
   const t = String(s == null ? '' : s).trim().toLowerCase().replace(/[\s_]/g, '');
   if (!t) return '';
+  /** @type {Array<[RegExp, string]>} */
   const MAP = [
     [/^tengigabitethernet/, 'xge'], [/^ten-gigabitethernet/, 'xge'], [/^xgigabitethernet/, 'xge'],
     [/^10gigabitethernet/, 'xge'], [/^tengig/, 'xge'], [/^xge/, 'xge'], [/^10ge(?=\d)/, 'xge'], [/^te(?=\d)/, 'xge'],
@@ -3425,7 +3431,7 @@ U.buildLinkFlow = (nodes, links, traffic, opts) => {
     const anyDown = cands.some(c => c.s.oper === 'down');
     // 速率基准：接口 ifSpeed 优先（bps），缺失回退连线带宽（Mbps 换算）——经 normalizeBw
     // 解析（'1G'/'100M' 等形态），裸 Number('1G')=NaN 会让利用率恒为 null
-    const bwMbps = U.normalizeBw(l.bw) || 0;
+    const bwMbps = Number(U.normalizeBw(l.bw)) || 0;
     const speedBps = best.s.speed > 0 ? best.s.speed : (bwMbps > 0 ? bwMbps * 1e6 : 0);
     out[l.id] = {
       util: speedBps > 0 ? Math.max(best.s.in || 0, best.s.out || 0) / speedBps : null,
@@ -4091,7 +4097,7 @@ U.parseArpMacTables = (text) => {
 
 /** MAC/IP 终端定位（纯函数）：在多设备 ARP/MAC 表采集结果中逐跳追踪目标 MAC 的接入端口。
  *  @param nodes/links 拓扑数据；@param queryResults deviceId → U.parseArpMacTables 的结果
- *  @param target {ip?, mac?}（至少其一；mac 缺省时先从 ARP 命中行解析出 MAC）
+ *  @param {{ip?: string, mac?: string}} target （至少其一；mac 缺省时先从 ARP 命中行解析出 MAC）
  *  返回 {ok, mac, ip, selfHits, sightings, terminals, unqueried, error}
  *  - sightings：某设备某接口看到目标（arp 命中 IP / mac 表命中 MAC），附沿拓扑推导的下一跳；
  *  - terminals：无拓扑下游连接的 sighting —— 即接入端口候选（金色高亮/定位目标）；
@@ -4251,7 +4257,7 @@ U.buildIpamData = (nodes, links) => {
       conflicts.push({ ip, entries: arr, crossDevice: devs.size > 1 });
     }
   }
-  conflicts.sort((a, b) => (b.crossDevice - a.crossDevice) || a.ip.localeCompare(b.ip, 'zh', { numeric: true }));
+  conflicts.sort((a, b) => (Number(b.crossDevice) - Number(a.crossDevice)) || a.ip.localeCompare(b.ip, 'zh', { numeric: true }));
   const subnets = [...subMap.values()].map(sm => ({
     network: sm.network, bits: sm.bits,
     usable: sm.usable, used: sm.ips.length,
@@ -4502,7 +4508,8 @@ U.parseProtoNeighbors = (text, protocol) => {
       }
       // AS 与 PrefRcv/PfxRcd：华为/H3C 首列是版本（4 / 4+），思科/锐捷无版本列。
       // 前缀数取「AS 列之后的最后一个纯数字」——不能取第一个数字（那是版本列）
-      const nums = toks.map((t, i) => [t, i]).filter(x => /^\d+$/.test(x[0]));
+      /** @type {any[][]} */
+      const nums = toks.map((t, i) => [t, i]).filter(x => /^\d+$/.test(String(x[0])));
       const verFirst = /^\d{1,2}\+?$/.test(toks[0]) && +toks[0] <= 4;
       const asIdx = verFirst ? 1 : 0;
       as = nums[asIdx] ? nums[asIdx][0] : '';
@@ -4533,6 +4540,7 @@ U.parseProtoNeighbors = (text, protocol) => {
       if (toks.length < 3) continue;
       const iState = toks.findIndex(x => PROTO_OSPF_STATE.test(x));
       if (iState < 0) continue;
+      /** @type {any[][]} */
       const ips = toks.map((x, i) => [PROTO_IPV4(x), i]).filter(x => x[0]);
       if (!ips.length) continue;
       const ifn = toks.find(x => PROTO_IFACE.test(x) && /\d/.test(x)) || '';
@@ -4754,9 +4762,10 @@ U.renameNodes = (nodes, opts) => {
  *  配合 U.buildCSV 导出。指标行的磁盘按挂载点展开（每采样每挂载点一行）。
  *  @param jobs 监控任务数组（monitor.status()，用 key/name/deviceId/host 标识）
  *  @param histByJob key -> {metric:{hist:[{ts,disks,mem,swap,load}]}, http:{hist:[{ts,ok,status,latency,certDays}]}}
- *  @return {header, rows} rows 为字符串二维数组 */
+ *  @returns {{header: string[], rows: string[][]}} */
 U.buildInspectionExport = (jobs, histByJob) => {
   const header = ['类别', '时间', '设备', '管理地址', '挂载点', '磁盘使用率%', '内存%', '交换区%', '负载1', '负载5', '负载15', 'HTTP状态码', 'HTTP延迟ms', 'HTTP结果', '证书剩余天'];
+  /** @type {string[][]} */
   const rows = [];
   const fmtTs = (ts) => (Number.isFinite(Number(ts)) ? U.fmtDateTime(new Date(Number(ts))) : '');
   const num = (v) => (v == null || !Number.isFinite(Number(v))) ? '' : String(v);

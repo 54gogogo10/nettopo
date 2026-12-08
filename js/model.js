@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo model.js —— 数据模型：表格解析 / 表头映射 / 图构建 / 导出
  * ============================================================ */
@@ -58,6 +59,7 @@ const ROLE_SETS = {
   sbn: ['目标设备备注', '目标备注', 'b端设备备注', 'dstnote', 'dst_note', 'bnote']
 };
 
+/** @type {Array<[RegExp, string]>} */
 const RE_ROLES = [
   [/^(源|src|a)(设备|主机|节点|device|node|host)?$/i, 'sa'],
   [/^(目标|目的|对端|dst|dest|target|b)(设备|主机|节点|device|node|host)?$/i, 'sb'],
@@ -77,6 +79,7 @@ function normHeader(h) {
   return String(h == null ? '' : h).replace(/[\s_\-／/\\（）()【】\[\]·.：:]/g, '').toLowerCase();
 }
 
+/** @type {Array<[RegExp, string]>} */
 const RE_COORD = [
   [/^(源设备|设备a|设备1)x$/i, 'sax'], [/^(源设备|设备a|设备1)y$/i, 'say'],
   [/^(目标设备|设备b|设备2)x$/i, 'sbx'], [/^(目标设备|设备b|设备2)y$/i, 'sby']

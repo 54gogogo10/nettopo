@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 Syslog 服务器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备配置 logging host <本机IP>（Cisco）/ info-center loghost <本机IP>（华为/H3C）后，
  *       集中收集设备日志：按 来源主机/日期 归档落盘 + 内存环形缓冲供界面实时查看与关键字检索。
@@ -181,7 +182,7 @@ function matchAlert(ent, rules) {
 }
 
 class SyslogServer extends EventEmitter {
-  /** @param opts { baseDir, ringMax=1000, keepDays=90, maxPerSec=200 } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};
@@ -302,13 +303,13 @@ class SyslogServer extends EventEmitter {
           tcp.listen(udpPort, bindAddr || '0.0.0.0', () => {
             if (settled) return;
             tcp.removeListener('error', failTcp);
-            try { this.tcpPort = tcp.address().port; } catch (e) { this.tcpPort = 0; }
+            try { const a = tcp.address(); this.tcpPort = a && typeof a === 'object' ? a.port : 0; } catch (e) { this.tcpPort = 0; }
             tcp.maxConnections = MAX_TCP_CONNS; // 内核层限流：连接洪泛超限时挂起 accept 而非耗尽句柄
             tcp.on('error', (err) => {
               this.lastError = String(err && err.message || err);
               // EMFILE/ENFILE（句柄耗尽）不整站停摆：只记错误，等空闲超时回收连接后自愈——
               // 句柄是进程级的，一个服务停摆会连锁拖垮其它服务
-              const code = err && err.code;
+              const code = err && /** @type {any} */ (err).code;
               if (code === 'EMFILE' || code === 'ENFILE') return;
               this._dropTcp(tcp);
             });

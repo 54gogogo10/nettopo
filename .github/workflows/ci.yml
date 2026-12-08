@@ -36,10 +36,12 @@ jobs:
         shell: bash
         run: |
           fail=0
-          for f in electron-main.js preload.js cli.js bump-version.js $(git ls-files 'js/*.js' 'test/*.js'); do
+          for f in electron-main.js preload.js preload-shell.js preload-webview.js cli.js bump-version.js $(git ls-files ':(glob)js/**/*.js' ':(glob)test/**/*.js'); do
             node --check "$f" || { echo "语法错误: $f"; fail=1; }
           done
           exit $fail
+      - name: 类型检查（JSDoc/tsc，双配置）
+        run: npm run typecheck
       - name: 安装 Python 校验依赖（VSDX/PDF/VDX 二进制校验用）
         shell: bash
         run: |

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo SNMP v3 —— USM 安全模型纯函数实现（主进程纯 Node，不依赖 Electron）
  * 实现 RFC 3414（USM）与 RFC 3826（AES-128）的核心密码学原语与消息编解码：
  *   - passwordToKey：口令 → 本地化密钥 Kul（MD5 / SHA-1，RFC 3414 A.1/A.2）

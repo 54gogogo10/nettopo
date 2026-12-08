@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 二层拓扑推断（SNMP BRIDGE-MIB）—— 纯逻辑（主进程/渲染层共用，不依赖 Electron）
  *
  * 解决什么问题：现场大量设备不开 LLDP/CDP（老交换机、哑交换机、只读权限只给 SNMP），
@@ -133,7 +134,7 @@ function portLabel(dev, port) {
  * 推断二层链路。
  * @param {Array} devices [{id, name, host, bridgeAddr, portIfIndex, ifNames, fdb, truncated}]
  * @param {object} [opts] {minUnique=1, maxLinks=200}
- * @returns {{ok:true, links:[…], ambiguous:[…], stats:{…}}}
+ * @returns {{ok:boolean, links:any[], ambiguous:any[], stats:any, warning?:string}}
  */
 function inferLinks(devices, opts) {
   const o = opts || {};
@@ -166,7 +167,10 @@ function inferLinks(devices, opts) {
   }
   const usable = list.filter(d => views.has(d.id));
 
-  const links = [], ambiguous = [];
+  /** @type {any[]} */
+  const links = [];
+  /** @type {any[]} */
+  const ambiguous = [];
   // 工作量预算：端口对比较是 O(D²·P²·M)，50 台×48 口×100 MAC 可达数亿次 Set.has，
   // 二层推断又跑在渲染层主线程——不设上限就是整窗口卡死。超预算即停止比较并如实标记
   // （结果不完整 ≠ 没有链路），由界面提示缩小范围/提高采集上限后重试。
@@ -256,7 +260,7 @@ function inferLinks(devices, opts) {
 /** 推断结果 → 可直接合并进拓扑的连线（带 inferred 标记，界面与实测链路视觉区分） */
 function toGraphLinks(links, opts) {
   const o = opts || {};
-  const uid = typeof o.uid === 'function' ? o.uid : (() => { let n = 0; return (p) => p + (++n); })('l');
+  const uid = typeof o.uid === 'function' ? o.uid : (() => { let n = 0; return (p) => p + (++n); })();
   const out = [];
   for (const l of (Array.isArray(links) ? links : [])) {
     if (!l || !l.aId || !l.bId) continue;

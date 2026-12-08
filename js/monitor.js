@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 设备后台静默监控 —— 主进程纯 Node 模块（不依赖 Electron）
  * 复用 js/shell.js 的 ShellManager 建立 SSH/Telnet 会话；本模块负责：
  *   - 按循环周期定时发送命令
@@ -400,11 +401,12 @@ function snmpRequest(pduTag, host, target, oids, timeoutMs, port) {
   return new Promise((resolve) => {
     try {
       const community = String(target == null ? 'public' : target);
-      const seq = (snmpGet._rid = (snmpGet._rid || 0) + 1) & 0x7fff;
+      const sg = /** @type {any} */ (snmpGet);
+      const seq = (sg._rid = (sg._rid || 0) + 1) & 0x7fff;
       // 高 16 位每请求随机：固定进程级盐时，嗅探到一个 rid 即可推出盐并预测后续全部 rid
       // （配合 community 抢答污染监控数据）；随机后不可预测，仍保留 rid 回显校验。
       // snmpGet._salt 仅测试注入固定 rid 用（生产恒为 null → 每请求随机）
-      const hi16 = snmpGet._salt != null ? snmpGet._salt : Math.floor(Math.random() * 0x10000);
+      const hi16 = sg._salt != null ? sg._salt : Math.floor(Math.random() * 0x10000);
       const rid = ((hi16 << 15) | seq) & 0x7fffffff;
       const varb = oids.map(oid => berTlv(0x30, Buffer.concat([berOid(oid), Buffer.from([0x05, 0x00])])));
       const pdu = Buffer.concat([berInt(rid), berInt(0), berInt(0), berTlv(0x30, Buffer.concat(varb))]);
@@ -689,7 +691,8 @@ function httpCheck(probe, cb) {
         let certDays = null, certExpire = '';
         if (u.protocol === 'https:') {
           try {
-            const cert = res.socket && res.socket.getPeerCertificate && res.socket.getPeerCertificate();
+            const sockAny = /** @type {any} */ (res.socket);
+            const cert = sockAny && sockAny.getPeerCertificate && sockAny.getPeerCertificate();
             if (cert && cert.valid_to) { certExpire = String(cert.valid_to); certDays = certDaysLeft(certExpire); }
           } catch (e) { /* 证书信息缺失不阻断探测 */ }
         }
@@ -1512,6 +1515,7 @@ class MonitorManager extends EventEmitter {
     this.jobs.set(cfg.key, job);
     this._emit(job);
     // SNMP 轮询（接口流量 / 重启检测 / CPU·内存 / 环境传感器）：独立于 SSH/Telnet 连接的 UDP 定时轮询（任务级，重连不重启）
+    /** @type {any} */
     const si = cfg.sysinfo || {};
     if (si.ifTable || si.sysUpTime || (si.perf && (si.perf.enabled || (si.perf.env && si.perf.env.enabled)))) this._startSnmpPoll(job);
     // HTTP 健康探测 / 证书到期：独立于 SSH/Telnet 会话的本机定时探测（任务级，重连不重启）

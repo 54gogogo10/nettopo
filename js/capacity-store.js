@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 容量趋势库 —— 主进程纯 Node 模块（不依赖 Electron）
  *
  * 解决什么问题：接口流量历史此前只活在 MonitorManager 的内存环形缓冲里（IF_HIST_MAX 条，重启即丢），
@@ -348,7 +349,10 @@ class CapacityStore {
         // 覆盖率分母与直方图样本同口径：单侧缺速率时用两侧样本数的均值
         const dirN = (iN && oN) ? (iN + oN) / 2 : s;
         const coveragePct = Math.max(0, Math.min(100, Math.round(histS / Math.max(1, dirN) * 1000) / 10));
-        let pi = histP95(hi), po = histP95(ho);
+        /** @type {any} */
+        let pi = histP95(hi);
+        /** @type {any} */
+        let po = histP95(ho);
         // 只有全部样本都落在直方图保留期内才用合并直方图；否则用按日 P95 加权估算，并如实标 approx
         if (coveragePct < 99.5) {
           if (p95InN) pi = { kbps: Math.round(p95InW / p95InN), low: null, high: null, approx: true };

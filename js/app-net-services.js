@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-net-services.js —— 内置网络服务 UI（TFTP / FTP / Syslog / Trap / NetFlow）
  * 阶段 2 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -268,6 +269,7 @@ function openNetServices() {
     const savedSet = new Set((Array.isArray(saved) ? saved : []).map(String));
     const all = savedSet.has('0.0.0.0') || !savedSet.size;
     const seen = new Set(['127.0.0.1']);
+    /** @type {any[]} 监听地址候选（含「全部网卡」与已失效地址） */
     const items = [
       { ip: '0.0.0.0', label: '全部网卡', sub: '默认，局域网设备可达', isAll: true },
       { ip: '127.0.0.1', label: '127.0.0.1', sub: '本机回环（仅本机可连）' }

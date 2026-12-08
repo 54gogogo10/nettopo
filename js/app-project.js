@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-project.js —— 导入导出、工程文件、多图纸、自动备份与底图
  * 阶段 2 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -781,6 +782,7 @@ function restoreNum(v, def, lo, hi) {
 
 async function restoreMonitorCfgFromProject(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  /** @type {Record<string, any>} */
   const cleaned = {};
   // 键黑名单对齐 util 的 cleanCfgTemplates：__proto__ 能过「普通字符串」检查但会命中原型 setter
   const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);

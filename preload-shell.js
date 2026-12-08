@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo Web Shell 窗口专用 preload。
  *
  * 该窗口只需要三类能力：Shell 会话（topoShell）、连接书签的机密加解密（topoSecure）、命令助手（topoAI.shellChat/cancel）。

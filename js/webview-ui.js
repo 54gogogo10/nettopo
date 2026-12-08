@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 设备管理页窗口 —— 多标签内嵌浏览器 */
 'use strict';
 (function () {
@@ -6,20 +7,30 @@
     const e = document.getElementById('wvEmpty');
     if (e) {
       e.classList.remove('hidden');
-      const p = e.querySelector('p'), s = e.querySelector('small'), b = e.querySelector('#wvEmptyNew');
+      const p = e.querySelector('p'), s = e.querySelector('small'), b = /** @type {any} */ (e.querySelector('#wvEmptyNew'));
       if (p) p.textContent = '设备管理页需要桌面版';
       if (s) s.textContent = '请在 Electron 桌面版中右键设备打开设备管理页面；浏览器直接打开本页无法内嵌设备 Web 管理页。';
       if (b) b.style.display = 'none';
     }
     return;
   }
+  /**
+   * @param {string} s
+   * @param {ParentNode} [r]
+   * @returns {any}
+   */
   const $ = (s, r) => (r || document).querySelector(s);
   // 主题跟随主窗口（同一 file:// 源共享 localStorage）
   const applyThemeFromStore = () => {
     try { document.documentElement.setAttribute('data-theme', localStorage.getItem('nettopo.theme') === 'dark' ? 'dark' : 'light'); } catch (e) { /* ignore */ }
   };
   applyThemeFromStore();
-  try { window.addEventListener('storage', (e) => { if (!e || e.key === 'nettopo.theme') applyThemeFromStore(); }); } catch (e) { /* ignore */ }
+  try { window.addEventListener('storage', (e) => { if (!e || (/** @type {any} */ (e)).key === 'nettopo.theme') applyThemeFromStore(); }); } catch (e) { /* ignore */ }
+  /**
+   * @param {string} s
+   * @param {ParentNode} [r]
+   * @returns {any[]}
+   */
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const escAttr = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -85,14 +96,14 @@
     tabEl.title = url;
     const pageEl = document.createElement('div');
     pageEl.className = 'wv-page';
-    const wv = document.createElement('webview');
+    const wv = /** @type {any} */ (document.createElement('webview'));
     wv.setAttribute('src', url);
     wv.setAttribute('partition', 'persist:nettopo-web');
     wv.setAttribute('allowpopups', ''); // 允许弹窗（主进程 did-attach-webview / 渲染层 setWindowOpenHandler 转为本窗口标签）
     pageEl.appendChild(wv);
     pagesEl.appendChild(pageEl);
     tabsEl.appendChild(tabEl);
-    const rec = { tabEl, pageEl, wv, spinEl: tabEl.querySelector('.spin'), titleEl: tabEl.querySelector('.tt'), loading: true };
+    const rec = { tabEl, pageEl, wv, spinEl: /** @type {any} */ (tabEl.querySelector('.spin')), titleEl: /** @type {any} */ (tabEl.querySelector('.tt')), loading: true };
     tabs.set(id, rec);
 
     wv.addEventListener('page-title-updated', (e) => { rec.titleEl.textContent = e.title || rec.titleEl.textContent; });
@@ -140,7 +151,7 @@
 
     tabEl.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      if (e.target.classList.contains('x')) { closeTab(id); return; }
+      if ((/** @type {any} */ (e.target)).classList.contains('x')) { closeTab(id); return; }
       activate(id);
     });
     tabEl.addEventListener('keydown', (e) => {
@@ -216,14 +227,14 @@
     const next = () => { ov.remove(); if (certQueueAlerts.length) showCertAlert(certQueueAlerts.shift()); };
     const decide = (allow) => {
       let remember = false;
-      try { remember = ov.querySelector('#certRemember').checked; } catch (e) { /* ignore */ }
+      try { remember = (/** @type {any} */ (ov.querySelector('#certRemember'))).checked; } catch (e) { /* ignore */ }
       window.topoWeb.allowCert({ id: info.id, allow, remember });
       next();
     };
     ov.addEventListener('pointerdown', (e) => { if (e.target === ov) decide(false); });
-    ov.querySelector('[data-act=cancel]').onclick = () => decide(false);
-    ov.querySelector('[data-act=continue]').onclick = () => decide(true);
-    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); decide(false); } });
+    (/** @type {any} */ (ov.querySelector('[data-act=cancel]'))).onclick = () => decide(false);
+    (/** @type {any} */ (ov.querySelector('[data-act=continue]'))).onclick = () => decide(true);
+    ov.addEventListener('keydown', (e) => { if ((/** @type {any} */ (e)).key === 'Escape') { e.stopPropagation(); decide(false); } });
   }
 
   function openUrlDialog() {
@@ -244,19 +255,19 @@
     ov.tabIndex = -1; ov.focus();
     const close = () => ov.remove();
     ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
-    ov.querySelector('[data-act=cancel]').onclick = close;
-    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    (/** @type {any} */ (ov.querySelector('[data-act=cancel]'))).onclick = close;
+    ov.addEventListener('keydown', (e) => { if ((/** @type {any} */ (e)).key === 'Escape') { e.stopPropagation(); close(); } });
     const doOpen = () => {
-      const v = ov.querySelector('#wvUrl').value.trim();
+      const v = String((/** @type {any} */ (ov.querySelector('#wvUrl'))).value || '').trim();
       if (!v) { toast('请输入网址'); return; }
       const u = TopoUtil.normalizeWebUrl(v);
       if (!u) { toast('仅支持 http:// 或 https:// 地址'); return; }
       close();
       addTab({ url: u });
     };
-    ov.querySelector('[data-act=open]').onclick = doOpen;
-    ov.querySelector('#wvUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doOpen(); } });
-    setTimeout(() => { if (document.body.contains(ov)) ov.querySelector('#wvUrl').focus(); }, 250);
+    (/** @type {any} */ (ov.querySelector('[data-act=open]'))).onclick = doOpen;
+    ov.querySelector('#wvUrl').addEventListener('keydown', (e) => { if ((/** @type {any} */ (e)).key === 'Enter') { e.preventDefault(); doOpen(); } });
+    setTimeout(() => { if (document.body.contains(ov)) (/** @type {any} */ (ov.querySelector('#wvUrl'))).focus(); }, 250);
   }
 
   function toast(msg) {

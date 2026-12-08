@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app.js —— 应用主逻辑
  * ============================================================ */
@@ -264,6 +265,7 @@ function openWebShell(id) {
   const n = state.nodes.find(x => x.id === id);
   if (!n) return;
   if (!window.topoShell) { toast('Web Shell 需要桌面版（Electron）环境'); return; }
+  /** @type {any} 上次 Web Shell 连接参数（本地记忆） */
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('topoShellCfg') || 'null'); } catch (e) { saved = null; }
   saved = saved || {};
@@ -455,7 +457,7 @@ if (typeof globalThis !== 'undefined') {
       out[k] = Object.assign({}, v, { hosts: (Array.isArray(v.hosts) ? v.hosts : []).map(h => {
         const m = Object.assign({}, h);
         for (const f of MON_SECRET_FIELDS) m[f] = (h && h[f]) ? '***' : '';
-        if (m.jump && typeof m.jump === 'object') m.jump = Object.assign({}, m.jump, { password: h.jump && h.jump.password ? '***' : '' });
+        if (m.jump && typeof m.jump === 'object') m.jump = Object.assign({}, m.jump, { password: /** @type {any} */ (h.jump) && /** @type {any} */ (h.jump).password ? '***' : '' });
         return m;
       }) });
     }
@@ -464,8 +466,8 @@ if (typeof globalThis !== 'undefined') {
   globalThis.__topo = {
     _closeHint: () => setMode('normal'),
     state: new Proxy(state, {
-      get: (t, k) => (k === 'monitorCfg' ? maskMonitorCfg() : t[k]),
-      set: (t, k, v) => { t[k] = v; return true; }
+      get: (t, k) => (k === 'monitorCfg' ? maskMonitorCfg() : t[/** @type {string} */ (k)]),
+      set: (t, k, v) => { t[/** @type {string} */ (k)] = v; return true; }
     }),
     renderer,
     loadSample: () => loadGraph(M.textToGraph(M.SAMPLE_CSV), '示例'),

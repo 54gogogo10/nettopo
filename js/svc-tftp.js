@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 TFTP 服务器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备执行 copy running-config tftp://<本机IP>/<文件名> 时接收配置文件落盘。
  * 实现 RFC 1350（RRQ/WRQ/DATA/ACK/ERROR）+ RFC 2347/2348/2349 扩展选项（blksize / tsize，OACK 协商）。
@@ -65,7 +66,7 @@ class TftpSession {
   /**
    * @param server   TftpServer 实例
    * @param kind     'rrq' | 'wrq'
-   * @param peer     { address, port } 对端首个请求包来源
+   * @param {{ address: string, port: number }} peer 对端首个请求包来源
    * @param fileName 清洗后的目标文件名
    * @param options  客户端请求的扩展选项（小写键）
    */
@@ -345,7 +346,7 @@ class TftpSession {
 }
 
 class TftpServer extends EventEmitter {
-  /** @param opts { rootDir, maxFileSize=32MB, maxSessions=8, maxFilesPerHost=256, maxTotalBytes=1GB } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};

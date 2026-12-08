@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-monitor-core.js —— 设备静默监控、监控配置与监控中心
  * 阶段 2 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -722,7 +723,7 @@ function openMonitorConfig(id) {
   if (!n) return;
   const bridge = monitorBridge();
   if (!bridge) return;
-  const saved = state.monitorCfg[id] || {};
+  const saved = /** @type {any} */ (state.monitorCfg[id] || {});
   const mgmts = U.nodeMgmts(n);
   const rootNode = $('#modalRoot');
   const ov = document.createElement('div');

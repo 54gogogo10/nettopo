@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo app-config-ops.js —— 配置下发、合规检查、基线包与配置生成
  * 阶段 2 从 app.js 抽出；依赖 app-core.js 的共享状态与晚绑定桥。
@@ -162,6 +163,7 @@ function openConfigDeploy(presetNodeId, preset) {
   const preEl = ov.querySelector('#cdPre');            // 前置命令：与变更行同一套禁止清单
   let baseline = { text: '', name: '', error: '' };   // 当前设备的基线（最近一次配置备份）
   let preview = null;                                  // 最近一次 dry-run 结果
+  /** @type {any} 最近一次解析结果（U.parseChangeSet 的返回形状） */
   let parsed = { ok: true, lines: [], skipped: { comment: 0, blank: 0, dup: 0, mode: 0, save: 0 } };
   let lastResult = null;                               // 最近一次下发结果（含 backupFile）
   let baseToken = 0;
@@ -723,7 +725,7 @@ function openCfgDevicePicker(selSet, onDone) {
   const dpList = ov.querySelector('#dpList');
   const dpCount = ov.querySelector('#dpCount');
   const q = () => (ov.querySelector('#dpSearch').value || '').trim().toLowerCase();
-  const updateCount = () => { dpCount.textContent = Object.values(check).filter(Boolean).length; };
+  const updateCount = () => { dpCount.textContent = String(Object.values(check).filter(Boolean).length); };
   const render = () => {
     const list = state.nodes.filter(n => {
       if (q()) {

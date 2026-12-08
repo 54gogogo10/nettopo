@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo AI 解析器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 通过 OpenAI 兼容的 Chat Completions 接口（baseUrl + API Key + 模型名）调用大语言模型，
  * 解析设备配置备份与设备日志（Syslog / 监控采集日志），由 electron-main.js 经 IPC 桥接给渲染层。
@@ -473,7 +474,7 @@ function httpErrorMessage(code, bodyText, notFoundHint) {
 
 /** AI 客户端：单飞分析（进行中拒绝新请求），SSE 流式经 'chunk' 事件增量输出 */
 class AiClient extends EventEmitter {
-  /** @param opts { baseUrl, apiKey, model, protocol?, idleTimeoutMs?, connectTimeoutMs?, maxResponseBytes? } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};
@@ -552,6 +553,7 @@ class AiClient extends EventEmitter {
       try { u = new URL(ep); } catch (e) { return resolve({ ok: false, error: 'API 地址无效' }); }
       const isHttps = u.protocol === 'https:';
       const mod = isHttps ? https : http;
+      /** @type {Record<string, any>} */
       const headers = {};
       if (this.protocol === 'claude') {
         if (this.apiKey) headers['x-api-key'] = this.apiKey;
@@ -650,6 +652,7 @@ class AiClient extends EventEmitter {
       const isHttps = u.protocol === 'https:';
       const mod = isHttps ? https : http;
       const payload = Buffer.from(body, 'utf8');
+      /** @type {Record<string, any>} */
       const headers = { 'Content-Type': 'application/json', 'Content-Length': payload.length };
       if (this.protocol === 'claude') {
         if (this.apiKey) headers['x-api-key'] = this.apiKey;

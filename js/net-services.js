@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 网络服务管理器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 汇聚 TFTP / FTP / Syslog 三个内置服务器：
  *   - 配置归一化（端口钳制、账号/开关校验）与应用（按需启动/停止/热更新，不无谓重启）
@@ -154,7 +155,7 @@ function normalizeConfig(cfg) {
 }
 
 class NetServices extends EventEmitter {
-  /** @param opts { baseDir, configBackup }（configBackup 可空：仅收文件不提供导入） */
+  /** @param {Record<string, any>} opts （configBackup 可空：仅收文件不提供导入） */
   constructor(opts) {
     super();
     opts = opts || {};
