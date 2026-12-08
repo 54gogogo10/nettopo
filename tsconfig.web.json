@@ -13,6 +13,7 @@
   "include": [
     "types/**/*.d.ts",
     "js/util.js",
+    "js/util-*.js",
     "js/i18n.js",
     "js/model.js",
     "js/layout.js",

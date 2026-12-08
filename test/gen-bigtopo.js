@@ -30,7 +30,9 @@ const root = path.join(__dirname, '..');
 /* ---- 以 run-tests 同款 vm 沙箱加载 util/model：与渲染层同口径的 uid/宽度/类型推断 ---- */
 const sandbox = { console, Uint8Array, TextEncoder, TextDecoder, structuredClone, Map, Set, Promise, Math, requestAnimationFrame: (fn) => setTimeout(fn, 0), localStorage: { getItem: () => null, setItem: () => {} }, crypto: require('crypto').webcrypto };
 vm.createContext(sandbox);
-for (const f of ['js/util.js', 'js/model.js']) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), sandbox, { filename: f });
+for (const f of ['js/util.js', 'js/util-types.js', 'js/util-device.js', 'js/util-config.js', 'js/util-net.js',
+  'js/util-discover.js', 'js/util-deploy.js', 'js/util-ipam.js', 'js/util-proto.js', 'js/util-plan.js',
+  'js/util-analysis.js', 'js/model.js']) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), sandbox, { filename: f });
 const U = sandbox.TopoUtil, M = sandbox.TopoModel;
 
 /* ---- CLI ---- */

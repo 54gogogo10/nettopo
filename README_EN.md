@@ -524,7 +524,8 @@ nettopo/
 │   ├── shell.css      # Web Shell window styles
 │   └── webview.css    # Device web-page window styles
 ├── js/
-│   ├── util.js                   # Utilities, CSV, geometry, icons, types, neighbor parsing
+│   ├── util.js                   # Core utils: CSV, geometry, formatting, bandwidth, node geometry
+│   ├── util-*.js                 # Domain utils: types/icons, fields/rack, compliance/config, net/IP, discovery, deploy, IPAM, proto, planning, analysis
 │   ├── model.js                  # Header mapping, table<->graph, topology validation
 │   ├── layout.js                 # Force layout + rectangle collision (zero overlap)
 │   ├── render.js                 # SVG rendering, viewport, interactions, resize handles

@@ -24,6 +24,9 @@ const TYPED_FILES = [
   'js/regex-lab.js', 'js/regex-lab-worker.js', 'js/shell.js', 'js/sla-report.js',
   'js/snmp-v3.js', 'js/svc-ftp.js', 'js/svc-netflow.js', 'js/svc-syslog.js',
   'js/svc-tftp.js', 'js/svc-trap.js', 'js/updater.js', 'js/util.js',
+  'js/util-types.js', 'js/util-device.js', 'js/util-config.js', 'js/util-net.js',
+  'js/util-discover.js', 'js/util-deploy.js', 'js/util-ipam.js', 'js/util-proto.js',
+  'js/util-plan.js', 'js/util-analysis.js',
   'js/vsdx.js', 'js/webhook-notify.js',
   // 第二批：渲染层 UI（app-* 功能模块与画布渲染）
   'js/app.js', 'js/render.js', 'js/shell-ui.js', 'js/webview-ui.js',
@@ -92,8 +95,8 @@ module.exports = async function run() {
   const untypedNode = PURE_NODE_REQUIRED.filter(f => !TYPED_FILES.includes(f));
   ok(untypedNode.length === 0, '纯 Node 模块全部纳入类型检查' + (untypedNode.length ? '（缺：' + untypedNode.join('、') + '）' : ''));
 
-  // 覆盖数只增不减：第一批 51 → 第二批 78 → 第三批 119（测试脚本）
-  ok(TYPED_FILES.length >= 119, '类型检查覆盖文件数不低于第三批基线（当前 ' + TYPED_FILES.length + '）');
+  // 覆盖数只增不减：第一批 51 → 第二批 78 → 第三批 119 → util 拆分后 129
+  ok(TYPED_FILES.length >= 129, '类型检查覆盖文件数不低于当前基线（当前 ' + TYPED_FILES.length + '）');
   eq(new Set(TYPED_FILES).size, TYPED_FILES.length, '清单无重复文件');
 
   // 所有纳入文件必须存在，避免改名后清单变成死条目

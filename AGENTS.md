@@ -24,7 +24,8 @@ Linux 包由 `build/electron-builder-linux.yml` 交叉打包（配置入库，�
 
 ## 架构边界
 - **渲染层**（浏览器兼容）：`index.html` 用普通 `<script>` 顺序加载，实际顺序为
-  util → i18n → model → layout → vsdx → pdf → l2-topo → port-ledger → alert-level → link-path → render
+  util → util-types → util-device → util-config → util-net → util-discover → util-deploy → util-ipam
+  → util-proto → util-plan → util-analysis → i18n → model → layout → vsdx → pdf → l2-topo → port-ledger → alert-level → link-path → render
   → app-core → app-history → app-selection → app-panel → app-persist → app-theme → app-ui
   → app-diag-tools → app-net-services → app-misc → app-reports → app-monitor-views → app-config-ops
   → app-alerting → app-proto → app-monitor-core → app-ai → app-project → app-edit → app-analysis

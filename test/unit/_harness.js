@@ -26,7 +26,9 @@ const sandbox = {
 };
 vmx.createContext(sandbox);
 
-for (const f of ['js/util.js', 'js/model.js', 'js/layout.js', 'js/vsdx.js', 'js/pdf.js', 'js/port-ledger.js']) {
+for (const f of ['js/util.js', 'js/util-types.js', 'js/util-device.js', 'js/util-config.js', 'js/util-net.js',
+  'js/util-discover.js', 'js/util-deploy.js', 'js/util-ipam.js', 'js/util-proto.js', 'js/util-plan.js',
+  'js/util-analysis.js', 'js/model.js', 'js/layout.js', 'js/vsdx.js', 'js/pdf.js', 'js/port-ledger.js']) {
   const code = fs.readFileSync(path.join(root, f), 'utf8');
   vmx.runInContext(code, sandbox, { filename: f });
 }

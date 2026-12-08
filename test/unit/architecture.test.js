@@ -23,7 +23,10 @@ const PURE_NODE_MODULES = [
 ];
 
 const RENDERER_SCRIPTS = [
-  'js/util.js', 'js/i18n.js', 'js/model.js', 'js/layout.js', 'js/vsdx.js', 'js/pdf.js',
+  'js/util.js', 'js/util-types.js', 'js/util-device.js', 'js/util-config.js', 'js/util-net.js',
+  'js/util-discover.js', 'js/util-deploy.js', 'js/util-ipam.js', 'js/util-proto.js',
+  'js/util-plan.js', 'js/util-analysis.js',
+  'js/i18n.js', 'js/model.js', 'js/layout.js', 'js/vsdx.js', 'js/pdf.js',
   'js/l2-topo.js', 'js/port-ledger.js', 'js/alert-level.js', 'js/link-path.js',
   'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
   'js/app-panel.js', 'js/app-persist.js', 'js/app-theme.js', 'js/app-ui.js',

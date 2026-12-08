@@ -47,6 +47,7 @@ const { ConfigBackupStore } = require('../js/config-backup.js');
 const { NetServices } = require('../js/net-services.js');
 const { scanPorts } = require('../js/diag.js');
 require('../js/util.js');
+for (const f of ['util-types', 'util-device', 'util-config', 'util-net', 'util-discover', 'util-deploy', 'util-ipam', 'util-proto', 'util-plan', 'util-analysis']) require('../js/' + f + '.js');
 const U = globalThis.TopoUtil;
 
 // ---------------------------------------------------------------- 参数

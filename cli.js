@@ -16,6 +16,17 @@
 const fs = require('fs');
 const path = require('path');
 require('./js/util.js'); // util.js 挂 global.TopoUtil（无 module.exports，与渲染层同口径）
+// 阶段 2 拆分后的分域文件：与浏览器 index.html 相同的顺序加载，扩展同一 TopoUtil
+require('./js/util-types.js');
+require('./js/util-device.js');
+require('./js/util-config.js');
+require('./js/util-net.js');
+require('./js/util-discover.js');
+require('./js/util-deploy.js');
+require('./js/util-ipam.js');
+require('./js/util-proto.js');
+require('./js/util-plan.js');
+require('./js/util-analysis.js');
 const U = global.TopoUtil;
 const { ShellManager } = require('./js/shell.js');
 const { ConfigBackupStore, DEFAULT_IGNORE_RULES, normalizeIgnoreRules, sameAfterIgnore } = require('./js/config-backup.js');
