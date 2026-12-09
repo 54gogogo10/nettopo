@@ -185,6 +185,8 @@ class MonitorManager extends EventEmitter {
   _emit(job, state, text) { throw new Error('由 monitor-manager-core.js 注入'); }
 }
 require('./monitor-manager-core.js')(MonitorManager);
+require('./monitor-manager-validate.js')(MonitorManager);
+require('./monitor-manager-lifecycle.js')(MonitorManager);
 require('./monitor-manager-metrics.js')(MonitorManager);
 require('./monitor-manager-cycle.js')(MonitorManager);
 require('./monitor-manager-backup.js')(MonitorManager);

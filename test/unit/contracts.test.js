@@ -15,21 +15,25 @@ const EXPECTED_SCRIPTS = [
   'js/util-plan.js', 'js/util-analysis.js',
   'js/i18n.js', 'js/model.js', 'js/layout.js', 'js/vsdx.js', 'js/pdf.js',
   'js/l2-topo.js', 'js/port-ledger.js', 'js/alert-level.js', 'js/link-path.js',
-  'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
+  'js/render-view.js', 'js/render-interact.js', 'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
   'js/app-panel.js', 'js/app-persist.js', 'js/app-theme.js', 'js/app-ui.js',
-  'js/app-diag-tools.js', 'js/app-net-services.js', 'js/app-misc.js', 'js/app-reports.js',
-  'js/app-monitor-views.js', 'js/app-config-ops.js', 'js/app-alerting.js',
+  'js/app-diag-tools.js', 'js/app-net-services.js', 'js/app-misc.js',
+  'js/app-reports-sla.js', 'js/app-reports-ops.js', 'js/app-reports-plan.js', 'js/app-reports-evidence.js', 'js/app-reports.js',
+  'js/app-monitor-views.js', 'js/app-config-deploy.js', 'js/app-config-gen.js', 'js/app-config-ops.js',
+  'js/app-alerting-deps.js', 'js/app-alerting-sound.js', 'js/app-alerting-webhook.js', 'js/app-alerting-link-core.js', 'js/app-alerting-link-ui.js', 'js/app-alerting.js',
   'js/app-proto-trace.js', 'js/app-proto-discover.js', 'js/app-proto-neighbors.js', 'js/app-proto.js',
-  'js/app-monitor-config.js', 'js/app-monitor-core.js', 'js/app-ai.js', 'js/app-project.js', 'js/app-edit.js',
+  'js/app-monitor-cfg-base.js', 'js/app-monitor-dialogs.js', 'js/app-monitor-config.js', 'js/app-monitor-evidence.js', 'js/app-monitor-center-pages.js', 'js/app-monitor-core.js', 'js/app-ai.js',
+  'js/app-project-io.js', 'js/app-project-underlay.js', 'js/app-project-core.js', 'js/app-project.js',
+  'js/app-edit-tools.js', 'js/app-edit-nodes.js', 'js/app-edit.js',
   'js/app-analysis.js', 'js/app-ip-tools.js', 'js/app-search.js', 'js/app-credentials.js',
-  'js/app-wire.js', 'js/app.js'
+  'js/app-wire-overlays.js', 'js/app-wire-monitor.js', 'js/app-wire.js', 'js/app.js'
 ];
 
 /** 功能域公开 API 的期望注册名（新增/删除域时同步维护） */
 const EXPECTED_FEATURES = [
-  'ai', 'alerting', 'analysis', 'configOps', 'credentials', 'diagTools', 'edit', 'history',
-  'ipTools', 'misc', 'monitorCfg', 'monitorCore', 'monitorViews', 'netServices', 'panel', 'persist',
-  'project', 'proto', 'protoDiscover', 'protoNeighbors', 'protoTrace', 'reports', 'search', 'selection', 'theme', 'ui', 'wire'
+  'ai', 'alertDeps', 'alertLinkCore', 'alertLinkUI', 'alertSound', 'alertWebhook', 'alerting', 'analysis', 'configDeployOps', 'configGen', 'configOps', 'credentials', 'diagTools', 'edit', 'editNodes', 'editTools', 'history',
+  'ipTools', 'misc', 'monitorCenterPages', 'monitorCfg', 'monitorCfgBase', 'monitorCore', 'monitorDialogs', 'monitorEvidence', 'monitorViews', 'netServices', 'panel', 'persist',
+  'project', 'projectCore', 'projectIO', 'projectUnderlay', 'proto', 'protoDiscover', 'protoNeighbors', 'protoTrace', 'reportEvidence', 'reportOps', 'reportPlan', 'reportSla', 'reports', 'search', 'selection', 'theme', 'ui', 'wire', 'wireMonitorEvents', 'wireOverlays'
 ];
 
 function htmlScripts(file) {

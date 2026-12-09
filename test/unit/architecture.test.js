@@ -10,8 +10,8 @@ const { fs, path, root, ok, eq } = H;
 
 /** 头部注明「不依赖 Electron」的纯 Node 模块（新增时同步维护） */
 const PURE_NODE_MODULES = [
-  'js/shell.js', 'js/shell-utils.js', 'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/monitor.js', 'js/monitor-parse.js', 'js/monitor-snmp.js',
-  'js/monitor-manager-core.js', 'js/monitor-manager-metrics.js',
+  'js/shell.js', 'js/shell-utils.js', 'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/shell-one-shot.js', 'js/shell-deploy-run.js', 'js/monitor.js', 'js/monitor-parse.js', 'js/monitor-snmp.js',
+  'js/monitor-manager-core.js', 'js/monitor-manager-validate.js', 'js/monitor-manager-lifecycle.js', 'js/monitor-manager-metrics.js',
   'js/monitor-manager-cycle.js', 'js/monitor-manager-backup.js',
   'js/backup-store.js', 'js/config-backup.js',
   'js/config-search.js', 'js/config-search-worker.js', 'js/capacity-store.js',
@@ -19,7 +19,7 @@ const PURE_NODE_MODULES = [
   'js/alert-deps.js', 'js/alert-level.js', 'js/webhook-notify.js', 'js/link-path.js',
   'js/link-monitor.js', 'js/event-ack.js', 'js/event-archive.js', 'js/notify-merge.js',
   'js/disk-quota.js', 'js/sla-report.js', 'js/l2-topo.js', 'js/diag.js', 'js/snmp-v3.js',
-  'js/config-deploy.js', 'js/updater.js', 'js/ai-llm.js', 'js/maintenance.js',
+  'js/config-deploy.js', 'js/updater.js', 'js/ai-llm.js', 'js/ai-llm-wire.js', 'js/maintenance.js',
   'js/log-search.js', 'js/log-search-worker.js', 'js/regex-lab.js', 'js/regex-lab-worker.js',
   'js/svc-tftp.js', 'js/svc-ftp.js', 'js/svc-syslog.js', 'js/svc-trap.js',
   'js/svc-netflow.js', 'js/net-services.js'
@@ -31,15 +31,19 @@ const RENDERER_SCRIPTS = [
   'js/util-plan.js', 'js/util-analysis.js',
   'js/i18n.js', 'js/model.js', 'js/layout.js', 'js/vsdx.js', 'js/pdf.js',
   'js/l2-topo.js', 'js/port-ledger.js', 'js/alert-level.js', 'js/link-path.js',
-  'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
+  'js/render-view.js', 'js/render-interact.js', 'js/render.js', 'js/app-core.js', 'js/app-history.js', 'js/app-selection.js',
   'js/app-panel.js', 'js/app-persist.js', 'js/app-theme.js', 'js/app-ui.js',
-  'js/app-diag-tools.js', 'js/app-net-services.js', 'js/app-misc.js', 'js/app-reports.js',
-  'js/app-monitor-views.js', 'js/app-config-ops.js', 'js/app-alerting.js',
+  'js/app-diag-tools.js', 'js/app-net-services.js', 'js/app-misc.js',
+  'js/app-reports-sla.js', 'js/app-reports-ops.js', 'js/app-reports-plan.js', 'js/app-reports-evidence.js', 'js/app-reports.js',
+  'js/app-monitor-views.js', 'js/app-config-deploy.js', 'js/app-config-gen.js', 'js/app-config-ops.js',
+  'js/app-alerting-deps.js', 'js/app-alerting-sound.js', 'js/app-alerting-webhook.js', 'js/app-alerting-link-core.js', 'js/app-alerting-link-ui.js', 'js/app-alerting.js',
   'js/app-proto-trace.js', 'js/app-proto-discover.js', 'js/app-proto-neighbors.js', 'js/app-proto.js',
-  'js/app-monitor-config.js', 'js/app-monitor-core.js', 'js/app-ai.js', 'js/app-project.js', 'js/app-edit.js',
+  'js/app-monitor-cfg-base.js', 'js/app-monitor-dialogs.js', 'js/app-monitor-config.js', 'js/app-monitor-evidence.js', 'js/app-monitor-center-pages.js', 'js/app-monitor-core.js', 'js/app-ai.js',
+  'js/app-project-io.js', 'js/app-project-underlay.js', 'js/app-project-core.js', 'js/app-project.js',
+  'js/app-edit-tools.js', 'js/app-edit-nodes.js', 'js/app-edit.js',
   'js/app-analysis.js', 'js/app-ip-tools.js', 'js/app-search.js', 'js/app-credentials.js',
-  'js/app-wire.js', 'js/app.js', 'js/shell-ui.js', 'js/webview-ui.js',
-  'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-ai.js'
+  'js/app-wire-overlays.js', 'js/app-wire-monitor.js', 'js/app-wire.js', 'js/app.js', 'js/shell-ui.js', 'js/webview-ui.js',
+  'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-replay.js', 'js/shell-connect.js', 'js/shell-bookmarks.js', 'js/shell-buttons.js', 'js/shell-cast.js', 'js/shell-palette.js', 'js/shell-ai.js'
 ];
 
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');

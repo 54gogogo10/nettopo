@@ -99,4 +99,10 @@ declare var SearchAddon: any;
 /** Web Shell 窗口的分域模块（js/shell-pure.js / shell-sftp.js / shell-ai.js） */
 declare var TopoShellPure: any;
 declare var TopoShellSftp: any;
+declare var TopoShellReplay: any;
+declare var TopoShellConnect: any;
+declare var TopoShellBookmarks: any;
+declare var TopoShellButtons: any;
+declare var TopoShellCast: any;
+declare var TopoShellPalette: any;
 declare var TopoShellAi: any;

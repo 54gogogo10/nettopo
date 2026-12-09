@@ -12,7 +12,7 @@ const { fs, path, root, ok, eq } = H;
 const TYPED_FILES = [
   'bump-version.js', 'cli.js', 'electron-main.js', 'gen-checksums.js',
   'preload.js', 'preload-shell.js', 'preload-webview.js',
-  'js/ai-llm.js', 'js/alert-deps.js', 'js/alert-level.js', 'js/app-core.js',
+  'js/ai-llm.js', 'js/ai-llm-wire.js', 'js/alert-deps.js', 'js/alert-level.js', 'js/app-core.js',
   'js/backup-store.js', 'js/capacity-store.js', 'js/config-backup.js',
   'js/config-deploy.js', 'js/config-search.js', 'js/config-search-worker.js',
   'js/credential-store.js', 'js/diag.js', 'js/disk-quota.js',
@@ -20,10 +20,10 @@ const TYPED_FILES = [
   'js/i18n.js', 'js/l2-topo.js', 'js/layout.js', 'js/link-monitor.js',
   'js/link-path.js', 'js/log-search.js', 'js/log-search-worker.js',
   'js/maintenance.js', 'js/model.js', 'js/monitor.js', 'js/net-services.js',
-  'js/monitor-parse.js', 'js/monitor-snmp.js', 'js/monitor-manager-core.js',
+  'js/monitor-parse.js', 'js/monitor-snmp.js', 'js/monitor-manager-core.js', 'js/monitor-manager-validate.js', 'js/monitor-manager-lifecycle.js',
   'js/monitor-manager-metrics.js', 'js/monitor-manager-cycle.js', 'js/monitor-manager-backup.js',
   'js/notify-merge.js', 'js/pdf.js', 'js/port-ledger.js',
-  'js/regex-lab.js', 'js/regex-lab-worker.js', 'js/shell.js', 'js/shell-utils.js',
+  'js/regex-lab.js', 'js/regex-lab-worker.js', 'js/shell.js', 'js/shell-utils.js', 'js/shell-one-shot.js', 'js/shell-deploy-run.js',
   'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/sla-report.js',  'js/snmp-v3.js', 'js/svc-ftp.js', 'js/svc-netflow.js', 'js/svc-syslog.js',
   'js/svc-tftp.js', 'js/svc-trap.js', 'js/updater.js', 'js/util.js',
   'js/util-types.js', 'js/util-device.js', 'js/util-config.js', 'js/util-net.js',
@@ -31,16 +31,19 @@ const TYPED_FILES = [
   'js/util-plan.js', 'js/util-analysis.js',
   'js/vsdx.js', 'js/webhook-notify.js',
   // 第二批：渲染层 UI（app-* 功能模块与画布渲染）
-  'js/app.js', 'js/render.js', 'js/shell-ui.js', 'js/webview-ui.js',
-  'js/app-ai.js', 'js/app-alerting.js', 'js/app-analysis.js',
-  'js/app-config-ops.js', 'js/app-credentials.js', 'js/app-diag-tools.js',
-  'js/app-edit.js', 'js/app-history.js', 'js/app-ip-tools.js',
-  'js/app-misc.js', 'js/app-monitor-core.js', 'js/app-monitor-config.js', 'js/app-monitor-views.js',
+  'js/app.js', 'js/render.js', 'js/render-view.js', 'js/render-interact.js', 'js/shell-ui.js', 'js/webview-ui.js',
+  'js/shell-bookmarks.js', 'js/shell-buttons.js', 'js/shell-cast.js', 'js/shell-palette.js',
+  'js/app-ai.js', 'js/app-alerting.js', 'js/app-alerting-deps.js', 'js/app-alerting-sound.js', 'js/app-alerting-webhook.js', 'js/app-alerting-link-core.js', 'js/app-alerting-link-ui.js', 'js/app-analysis.js',
+  'js/app-config-deploy.js', 'js/app-config-gen.js', 'js/app-config-ops.js', 'js/app-credentials.js', 'js/app-diag-tools.js',
+  'js/app-edit.js', 'js/app-edit-tools.js', 'js/app-edit-nodes.js', 'js/app-history.js', 'js/app-ip-tools.js',
+  'js/app-misc.js', 'js/app-monitor-core.js', 'js/app-monitor-evidence.js', 'js/app-monitor-center-pages.js', 'js/app-monitor-cfg-base.js', 'js/app-monitor-dialogs.js', 'js/app-monitor-config.js', 'js/app-monitor-views.js',
   'js/app-net-services.js', 'js/app-panel.js', 'js/app-persist.js',
-  'js/app-project.js', 'js/app-proto.js', 'js/app-proto-trace.js', 'js/app-proto-discover.js',
+  'js/app-project.js', 'js/app-project-io.js', 'js/app-project-underlay.js', 'js/app-project-core.js',
+  'js/app-proto.js', 'js/app-proto-trace.js', 'js/app-proto-discover.js',
   'js/app-proto-neighbors.js', 'js/app-reports.js',
+  'js/app-reports-sla.js', 'js/app-reports-ops.js', 'js/app-reports-plan.js', 'js/app-reports-evidence.js',
   'js/app-search.js', 'js/app-selection.js', 'js/app-theme.js',
-  'js/app-ui.js', 'js/app-wire.js',
+  'js/app-ui.js', 'js/app-wire.js', 'js/app-wire-overlays.js', 'js/app-wire-monitor.js',
   // 第三批：单元测试与集成测试脚本
   'test/run-tests.js',
   'test/unit/_harness.js', 'test/unit/ai.test.js', 'test/unit/analysis.test.js',
@@ -61,13 +64,13 @@ const TYPED_FILES = [
   'test/debug_canvas.js', 'test/debug2.js', 'test/debug3.js',
   'test/open_and_operate.js', 'test/real_chrome_test.js',
   'test/test_exe.js', 'test/test_portable.js',
-  'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-ai.js'
+  'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-replay.js', 'js/shell-connect.js', 'js/shell-ai.js'
 ];
 
 /** 必须保持类型检查的纯 Node 模块（新增模块时同步维护） */
 const PURE_NODE_REQUIRED = [
-  'js/shell.js', 'js/shell-utils.js', 'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/monitor.js', 'js/monitor-parse.js', 'js/monitor-snmp.js',
-  'js/monitor-manager-core.js', 'js/monitor-manager-metrics.js',
+  'js/shell.js', 'js/shell-utils.js', 'js/shell-sftp-methods.js', 'js/shell-transports.js', 'js/shell-one-shot.js', 'js/shell-deploy-run.js', 'js/monitor.js', 'js/monitor-parse.js', 'js/monitor-snmp.js',
+  'js/monitor-manager-core.js', 'js/monitor-manager-validate.js', 'js/monitor-manager-lifecycle.js', 'js/monitor-manager-metrics.js',
   'js/monitor-manager-cycle.js', 'js/monitor-manager-backup.js',
   'js/backup-store.js', 'js/config-backup.js',
   'js/config-search.js', 'js/config-search-worker.js', 'js/capacity-store.js',
@@ -76,7 +79,7 @@ const PURE_NODE_REQUIRED = [
   'js/link-path.js', 'js/link-monitor.js', 'js/event-ack.js',
   'js/event-archive.js', 'js/notify-merge.js', 'js/disk-quota.js',
   'js/sla-report.js', 'js/l2-topo.js', 'js/diag.js', 'js/snmp-v3.js',
-  'js/config-deploy.js', 'js/updater.js', 'js/ai-llm.js', 'js/maintenance.js',
+  'js/config-deploy.js', 'js/updater.js', 'js/ai-llm.js', 'js/ai-llm-wire.js', 'js/maintenance.js',
   'js/log-search.js', 'js/log-search-worker.js', 'js/regex-lab.js',
   'js/regex-lab-worker.js', 'js/svc-tftp.js', 'js/svc-ftp.js',
   'js/svc-syslog.js', 'js/svc-trap.js', 'js/svc-netflow.js', 'js/net-services.js'
@@ -102,8 +105,8 @@ module.exports = async function run() {
   const untypedNode = PURE_NODE_REQUIRED.filter(f => !TYPED_FILES.includes(f));
   ok(untypedNode.length === 0, '纯 Node 模块全部纳入类型检查' + (untypedNode.length ? '（缺：' + untypedNode.join('、') + '）' : ''));
 
-  // 覆盖数只增不减：51 → 78 → 119 → util 129 → monitor 135 → shell 138 → monitorCore 139 → shell.js 142 → proto 145
-  ok(TYPED_FILES.length >= 145, '类型检查覆盖文件数不低于当前基线（当前 ' + TYPED_FILES.length + '）');
+  // 覆盖数只增不减：… → shell 177 → monitorManager 179 → aiLlm 180
+  ok(TYPED_FILES.length >= 180, '类型检查覆盖文件数不低于当前基线（当前 ' + TYPED_FILES.length + '）');
   eq(new Set(TYPED_FILES).size, TYPED_FILES.length, '清单无重复文件');
 
   // 所有纳入文件必须存在，避免改名后清单变成死条目
