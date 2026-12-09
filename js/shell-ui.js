@@ -534,7 +534,7 @@
     // 子域工厂（依赖本文件已定义的状态与发送通道）
     buttonsApi = TopoShellButtons({ $, activeSession, writeToSession, substituteVars, recordCmd, toast, escAttr, showCtx, hideCtx });
     castApi = TopoShellCast({ $, sessions, toast, writeToSession, activeSession, substituteVars,
-      parseSendText: buttonsApi.parseSendText, sleepMs: bookmarksApi.sleepMs, recordCmd });
+      parseSendText: buttonsApi.parseSendText, sleepMs: bookmarksApi.sleepMs, recordCmd, tabsEl, escAttr });
     paletteApi = TopoShellPalette({ $, getButtons: () => buttonsApi.getButtons(), sendBtn: (b) => buttonsApi.sendBtn(b),
       loadBookmarks: bookmarksApi.loadBookmarks, connectBookmark: bookmarksApi.connectBookmark,
       getCmdHistory: () => cmdHistory, substituteVars, parseSendText: buttonsApi.parseSendText,
