@@ -91,7 +91,8 @@ async function teardown(conn, opts) {
 function ourAddress(conn, labHost) {
   return exec(conn, 'echo "$SSH_CLIENT"').then((r) => {
     const ip = String(r.out || '').trim().split(/\s+/)[0];
-    if (net.isIPv4(ip)) return ip;
+    // 回环地址不能作为设备回连目标（在实验机本机跑测试时 SSH_CLIENT 可能是 127.0.0.1）
+    if (net.isIPv4(ip) && !/^127\./.test(ip)) return ip;
     const lab = String(labHost || '').split('.').slice(0, 3).join('.') + '.';
     for (const list of Object.values(os.networkInterfaces())) {
       for (const a of list || []) if (a.family === 'IPv4' && !a.internal && a.address.startsWith(lab)) return a.address;

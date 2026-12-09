@@ -29,7 +29,12 @@ module.exports = (MonitorManager) => {
     }
     if (!job.enabled || job.stopping || gen !== job.gen) return;
     clearTimeout(job.metricTimer);
-    job.metricTimer = setTimeout(() => { Promise.resolve(this._runMetrics(job)).catch(() => { /* 指标采集异常不中断监控 */ }); }, (job.metrics.intervalSec || 300) * 1000);
+    // 首轮指标采集常与「连接后首轮命令循环」撞车（_cycleActive 占用期间直接跳过）：
+    // 若按完整采集间隔（默认 300s）再试，监控中心首个指标样本要等 5 分钟才出现。
+    // 忙时改为 5s 短重试，空下来立刻补采；空闲时仍按配置间隔。
+    const busy = job.state === 'monitoring' && job.sid && (job._cycleActive || job.backupRunning || job._metricBusy);
+    const delayMs = busy ? 5000 : (job.metrics.intervalSec || 300) * 1000;
+    job.metricTimer = setTimeout(() => { Promise.resolve(this._runMetrics(job)).catch(() => { /* 指标采集异常不中断监控 */ }); }, delayMs);
   };
   /** 逐条执行指标命令（捕获窗口复用备份通道：与备份/命令循环已互斥，cleanBackupLines 过滤命令回显），
    *  按命令内容匹配解析器（df → 磁盘，free → 内存，loadavg/uptime → 负载），样本入历史并评估阈值。 */

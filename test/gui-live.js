@@ -205,8 +205,14 @@ async function waitTermSearch(cdp, q, ms) {
       process.platform === 'win32' ? 'electron.exe' : 'electron');
     if (!fs.existsSync(appExe)) throw new Error('找不到 Electron：' + appExe + '（先 npm i）');
     fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({}), 'utf8');
+    // 继承的 ELECTRON_RUN_AS_NODE=1 会让 electron.exe 只当 Node 跑（app 为 undefined，主进程第 69 行
+    // 直接抛错且无窗口）；从 VS Code/部分 Electron 宿主终端启动测试时会继承该变量，必须剔除。
+    /** @type {NodeJS.ProcessEnv} */
+    const childEnv = { ...process.env, NETTOPO_SMOKE: '1', NETTOPO_USERDATA: userData };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    delete childEnv.ELECTRON_NO_ATTACH_CONSOLE;
     proc = spawn(appExe, ['.', '--remote-debugging-port=' + CFG.cdpPort, '--no-sandbox', '--user-data-dir=' + profileDir],
-      { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NETTOPO_SMOKE: '1', NETTOPO_USERDATA: userData } });
+      { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
     let appLog = '';
     proc.stdout.on('data', (d) => { appLog += d.toString(); });
     proc.stderr.on('data', (d) => { appLog += d.toString(); });

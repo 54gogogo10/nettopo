@@ -621,7 +621,11 @@ async function groupBackup(devs, d1, monitor, store) {
 async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound) {
   section(GROUPS[3][1]);
   const P = CFG.ports;
+  // 监听地址必须显式设为全部网卡：NetServices 默认只绑 127.0.0.1（安全默认），
+  // 设备在 netns/局域网里连 ourIp 的端口会永远收不到（此前 D 组用例即使防火墙放行也全红）。
+  // 本实验环境是一次性隔离的测试网段，显式暴露是测试意图。
   const applied = await netSvc.applyConfig({
+    listen: ['0.0.0.0'],
     tftp: { enabled: true, port: P.tftp },
     ftp: { enabled: true, port: P.ftp, username: 'labftp', password: 'LabPass123', pasvMin: P.ftpPasvMin, pasvMax: P.ftpPasvMax, overwrite: true },
     syslog: { enabled: true, port: P.syslog, tcp: true, alert: { enabled: true, severity: null, keywords: ['NETTOPO-LIVE-IF-DOWN'], cooldownSec: 3 } },
@@ -707,6 +711,7 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
   else {
     const newPort = P.syslog + 1;
     const a2 = await netSvc.applyConfig({
+      listen: ['0.0.0.0'],
       tftp: { enabled: true, port: P.tftp },
       ftp: { enabled: true, port: P.ftp, username: 'labftp', password: 'LabPass123', pasvMin: P.ftpPasvMin, pasvMax: P.ftpPasvMax, overwrite: true },
       syslog: { enabled: true, port: newPort, tcp: true, alert: { enabled: false, severity: null, keywords: [], cooldownSec: 3 } },
