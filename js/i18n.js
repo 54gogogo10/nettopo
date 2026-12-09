@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo GUI 界面语言层（中文 ⇄ English）—— 双形态导出（渲染层经 globalThis.TopoI18n，Node 测试可直接 require）
  * ---------------------------------------------------------------------------
  * 设计口径：**源文案词典式**——界面调用点保持中文原文不变，t() 按当前语言查词典翻译，
@@ -91,6 +92,8 @@
     // ---- 工具栏与通用按钮 ----
     '文件': 'File', '编辑': 'Edit', '布局': 'Layout', '显示': 'View', '监控': 'Monitor', '导出': 'Export',
     '撤销': 'Undo', '重做': 'Redo',
+    '撤销 (Ctrl+Z)': 'Undo (Ctrl+Z)', '重做 (Ctrl+Y)': 'Redo (Ctrl+Y)', '收起面板': 'Collapse Panel',
+    '直接新建空白画布': 'start with a blank canvas',
     '确定': 'OK', '取消': 'Cancel', '保存': 'Save', '关闭': 'Close', '删除': 'Delete', '知道了': 'Got it',
     '导入拓扑': 'Import Topology',
     '导入连线表格': 'Import Link Spreadsheet', '新建空白画布': 'New Blank Canvas', '载入示例拓扑': 'Load Sample Topology',
@@ -324,4 +327,4 @@
   const api = { t, getLang, setLang, onChange, applyChrome, normalizeLang, LANGS, exportPack, importPack, clearPack, packSize: () => Object.keys(userPack).length };
   global.TopoI18n = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
+})(/** @type {any} */ (typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this)));

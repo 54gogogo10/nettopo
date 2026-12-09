@@ -1,9 +1,10 @@
+// @ts-check
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', args: ['--disable-gpu', '--no-sandbox'] });
+  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-gpu', '--no-sandbox'] });
   const page = await browser.newPage();
-  page.on('pageerror', e => console.log('PAGEERROR:', e.message));
+  page.on('pageerror', e => console.log('PAGEERROR:', /** @type {any} */ (e).message));
   await page.goto('file:///D:/pi/top/nettopo/test/e2e.html', { waitUntil: 'load' });
   await new Promise(r => setTimeout(r, 500));
   const before = await page.evaluate(() => window.__topo ? window.__topo.state.nodes.length : 'no-hook');

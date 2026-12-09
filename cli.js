@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 /* NetTopo CLI —— 无头模式（纯 Node，无 Electron 依赖）
  * ---------------------------------------------------------------------------
  * 复用桌面版的主进程纯 Node 模块（js/shell.js / js/config-backup.js / js/util.js），
@@ -15,6 +16,17 @@
 const fs = require('fs');
 const path = require('path');
 require('./js/util.js'); // util.js 挂 global.TopoUtil（无 module.exports，与渲染层同口径）
+// 阶段 2 拆分后的分域文件：与浏览器 index.html 相同的顺序加载，扩展同一 TopoUtil
+require('./js/util-types.js');
+require('./js/util-device.js');
+require('./js/util-config.js');
+require('./js/util-net.js');
+require('./js/util-discover.js');
+require('./js/util-deploy.js');
+require('./js/util-ipam.js');
+require('./js/util-proto.js');
+require('./js/util-plan.js');
+require('./js/util-analysis.js');
 const U = global.TopoUtil;
 const { ShellManager } = require('./js/shell.js');
 const { ConfigBackupStore, DEFAULT_IGNORE_RULES, normalizeIgnoreRules, sameAfterIgnore } = require('./js/config-backup.js');
@@ -69,9 +81,11 @@ function splitCsvLine(line) {
   return out;
 }
 
-/** CSV 单元格转义 */
+/** CSV 单元格转义（含公式注入防护：设备回显/设备名以 = + - @ 开头时 Excel 打开会当公式执行）。
+ *  与渲染层导出同口径——U.sanitizeCell 会给这类值加前缀单引号；此前 CLI 只处理引号与逗号，
+ *  `=HYPERLINK("http://…")` 之类的设备输出会被原样写进巡检结果 CSV。 */
 function csvCell(v) {
-  const s = String(v == null ? '' : v);
+  const s = (U && typeof U.sanitizeCell === 'function') ? U.sanitizeCell(v) : String(v == null ? '' : v);
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
@@ -102,13 +116,19 @@ function complianceSummary(perHost) {
   return { hosts: perHost.length, violations, exitCode: violations > 0 ? 2 : 0 };
 }
 
-/** GUI 桌面版 settings.json 的默认位置（Electron userData，按 package.json name=nettopo）。
+/** GUI 桌面版 settings.json 的默认位置（Electron userData）。
+ *  注意目录名是 **productName**（package.json "productName": "网络拓扑管理软件"，Electron 的
+ *  app.name 优先取它）而不是 npm name=nettopo——按 nettopo 找会永远读不到 GUI 写的 settings.json，
+ *  自定义「配置变更易变行忽略规则」全部失效，cron 每轮都误报有变化。
+ *  NETTOPO_USERDATA 与 electron-main 的测试隔离开关同口径。
  *  CLI 无 Electron 依赖，纯路径拼接；读不到一律回落内置默认规则，不影响 CLI 独立部署。 */
+const CLI_APP_DIR_NAME = '网络拓扑管理软件'; // 与 package.json productName / build/electron-builder.yml 同步
 function cliSettingsDir() {
+  if (process.env.NETTOPO_USERDATA) return process.env.NETTOPO_USERDATA;
   const home = process.env.USERPROFILE || process.env.HOME || '';
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'nettopo');
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'nettopo');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'nettopo');
+  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), CLI_APP_DIR_NAME);
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', CLI_APP_DIR_NAME);
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), CLI_APP_DIR_NAME);
 }
 
 /** 「配置变更易变行忽略规则」：与 GUI 同一份口径（settings.json configIgnoreRules）。
@@ -210,7 +230,9 @@ async function cmdInspect(args) {
   if (args.out) { fs.writeFileSync(args.out, body, 'utf8'); process.stderr.write(`已写出 ${args.out}\n`); }
   else process.stdout.write(body + '\n');
   process.stderr.write(`巡检完成：成功 ${results.length - failed} / ${results.length} 台\n`);
-  if (failed >= results.length) process.exitCode = 1;
+  // 任意一台失败即非零：cron/CI 门禁靠退出码判定，此前只有「全部失败」才置 1，
+  // 100 台里 99 台连不上也会被当成巡检成功。
+  if (failed > 0) process.exitCode = 1;
 }
 
 async function cmdBackup(args) {
@@ -258,7 +280,7 @@ async function cmdBackup(args) {
     await new Promise(res => setTimeout(res, 600));
   }
   try { sm.closeAll(); } catch (e) { /* ignore */ }
-  if (failed >= devs.length) process.exitCode = 1;
+  if (failed > 0) process.exitCode = 1; // 任一设备备份失败即非零（理由同巡检）
 }
 
 async function cmdCompliance(args) {

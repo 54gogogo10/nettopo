@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 告警外发（Webhook）—— 纯逻辑（主进程专用，不依赖 Electron，Node 测试可调用）
  *
  * 解决什么问题：全部告警此前只能在本机感知（系统通知 + 分级提示音），人离开电脑就瞎了。
@@ -28,11 +29,37 @@ var TITLE_PREFIX = '网络拓扑管理软件 · ';
 
 function normLevel(v) { return LEVEL_RANK[v] != null ? v : 'warning'; }
 
+/** 回环地址判定：http 明文仅对本机调试地址放行（钉钉签名等会随查询串明文外发，公网必须 https）。
+ *  必须严格判四段十进制 IPv4：旧实现用 /^127\./ 前缀，`127.0.0.1.evil.example` 这类域名会被当成回环，
+ *  把告警正文与钉钉 timestamp/sign 明文发到外部主机。域名一律不算回环。
+ *  （WHATWG URL 会把 2130706433、0x7f.1 等写法归一成 127.0.0.1，这些确实指向本机，放行无风险。） */
+function isLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  for (let i = 1; i <= 4; i++) {
+    const n = Number(m[i]);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
+  }
+  return Number(m[1]) === 127;
+}
+/** 地址安全校验：https 一律允许；http 仅限回环地址（本地联调/自建接收端不外发签名） */
+function urlAllowed(url) {
+  const s = String(url || '').trim();
+  if (!s || s.length > 2048) return false;
+  let u;
+  try { u = new URL(s); } catch (e) { return false; }
+  if (u.protocol === 'https:') return true;
+  if (u.protocol === 'http:') return isLoopbackHost(u.hostname);
+  return false;
+}
+
 /** 配置归一化（脏数据逐字段回默认，绝不整包失效）：损坏或手改的设置只影响其自身字段 */
 function normalizeWebhookCfg(raw) {
   raw = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   let url = String(raw.url == null ? '' : raw.url).trim();
-  if (!/^https?:\/\/./i.test(url) || url.length > 2048) url = '';
+  if (!urlAllowed(url)) url = '';
   let cooldownSec = parseInt(raw.cooldownSec, 10);
   if (!Number.isFinite(cooldownSec)) cooldownSec = 10;
   cooldownSec = Math.max(0, Math.min(3600, cooldownSec));
@@ -72,7 +99,10 @@ function buildDispatch(cfg, msg) {
   const level = normLevel(msg && msg.level);
   const tsMs = Number.isFinite(msg && msg.ts) ? msg.ts : Date.now();
   const text = title + '\n' + body + '\n[' + LEVEL_NAMES[level] + ']';
-  let url = c.url, payload;
+  /** @type {any} */
+  let url = c.url;
+  /** @type {any} */
+  let payload;
   if (c.format === 'wecom') {
     payload = { msgtype: 'text', text: { content: text } };
   } else if (c.format === 'dingtalk') {
@@ -125,6 +155,7 @@ class WebhookSender {
     this._loadCfg = typeof opts.loadCfg === 'function' ? opts.loadCfg : () => normalizeWebhookCfg(null);
     this._log = typeof opts.log === 'function' ? opts.log : (() => {});
     this._lastAt = 0;
+    this._lastRank = -1;  // 上一条实际外发的等级：高等级告警可穿透冷却，不被低等级挤掉
     this._dropped = 0; // 冷却期间丢弃条数（下一轮成功发送时随日志带出）
   }
   cfg() { return normalizeWebhookCfg(this._loadCfg()); }
@@ -138,8 +169,13 @@ class WebhookSender {
     try { cfg = this.cfg(); } catch (e) { return; }
     if (!this.shouldSend(cfg, level)) return;
     const now = Date.now();
-    if (now - this._lastAt < cfg.cooldownSec * 1000) { this._dropped++; return; }
+    const rank = LEVEL_RANK[normLevel(level)];
+    const dt = now - this._lastAt;
+    // 冷却期内只压同等级/更低等级：emergency/critical 必须能穿透冷却期（否则先到的 warning
+    // 会把真正紧急的告警挤掉）；时钟回拨（dt < 0）视为冷却已过，不能因系统时间调整而长期静默
+    if (dt >= 0 && dt < cfg.cooldownSec * 1000 && rank <= this._lastRank) { this._dropped++; return; }
     this._lastAt = now;
+    this._lastRank = rank;
     const disp = buildDispatch(cfg, { title: title, body: body, level: level, ts: now });
     const dropped = this._dropped; this._dropped = 0;
     postJson(disp.url, disp.payload, cfg.timeoutSec * 1000).then((r) => {

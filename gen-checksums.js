@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 构建收尾：为打包产物生成 SHA256 清单（<文件名>.sha256，内容为 64 位十六进制）。
  * 用途：在线升级（js/updater.js）下载后按同名 .sha256 校验完整性——发布 Release 时
  * 务必把 exe 与 .sha256 一起上传。由 npm run build 在 electron-builder 之后自动执行。 */

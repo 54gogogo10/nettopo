@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 故障取证库 —— 主进程纯 Node 模块（不依赖 Electron）
  *
  * 解决什么问题：告警只说明「断了 / 命中关键字 / 指标超阈值」，原因还得人工登录设备敲命令；等值班的人
@@ -30,14 +31,21 @@ function cleanText(v, max) {
 }
 function cleanLine(v, max) { return cleanText(v, max).replace(/[\r\n]+/g, ' ').trim(); }
 
-function summarize(rec) {
-  return {
+/** 摘要视图：默认**不带命令原文**（列表可能一次返回 200 份、每份上限 512KB，全量搬运会冻结主进程与界面）；
+ *  需要全文时（取证详情/复盘报告）由 read() 或 list({text:true}) 显式索取。 */
+function summarize(rec, withText) {
+  const out = {
     id: rec.id, createdAt: rec.createdAt, eventTs: rec.eventTs, eventType: rec.eventType,
     eventDetail: rec.eventDetail, deviceId: rec.deviceId, name: rec.name, host: rec.host,
     vendor: rec.vendor, ok: !!rec.ok, error: rec.error || '', ms: rec.ms || 0,
-    commands: (rec.commands || []).map(c => ({ cmd: c.cmd, text: c.text, error: c.error || '', truncated: !!c.truncated })),
+    commands: (rec.commands || []).map(c => {
+      const it = { cmd: c.cmd, error: c.error || '', truncated: !!c.truncated, bytes: String(c.text || '').length };
+      if (withText) it.text = c.text;
+      return it;
+    }),
     truncated: !!rec.truncated
   };
+  return out;
 }
 
 class EvidenceStore {
@@ -56,7 +64,10 @@ class EvidenceStore {
   save(payload) {
     const p = payload && typeof payload === 'object' ? payload : {};
     const eventTs = Number(p.eventTs);
+    // 文件名正则要求恰好 13 位整数（ID_RE）：非 13 位的值虽然能写盘，但 list/_prune/status/clear
+    // 都会跳过它 → 文件永久泄漏、不计配额、界面不可见也删不掉
     if (!Number.isFinite(eventTs) || eventTs <= 0) return { ok: false, error: '缺少事件时间戳' };
+    if (!Number.isInteger(eventTs) || String(eventTs).length !== 13) return { ok: false, error: '事件时间戳格式无效（需 13 位毫秒值）' };
     const deviceId = cleanLine(p.deviceId, 120);
     if (!deviceId) return { ok: false, error: '缺少设备标识' };
     let truncated = false;
@@ -91,7 +102,11 @@ class EvidenceStore {
     const text = JSON.stringify(rec);
     const tmp = this._file(id) + '.tmp-' + process.pid;
     try {
-      fs.writeFileSync(tmp, text, 'utf8');
+      const fd = fs.openSync(tmp, 'w');
+      try {
+        fs.writeFileSync(fd, text, 'utf8');
+        try { fs.fsyncSync(fd); } catch (e2) { /* 不支持时忽略 */ }
+      } finally { try { fs.closeSync(fd); } catch (e2) { /* ignore */ } }
       fs.renameSync(tmp, this._file(id));
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch (e2) { /* ignore */ }
@@ -124,7 +139,8 @@ class EvidenceStore {
       items.push(rec);
     }
     items.sort((a, b) => (b.eventTs - a.eventTs) || (b.createdAt - a.createdAt));
-    return { ok: true, total: items.length, items: items.slice(0, limit).map(summarize) };
+    const withText = o.text === true;
+    return { ok: true, total: items.length, items: items.slice(0, limit).map(rec => summarize(rec, withText)) };
   }
 
   /** 读一份完整取证（含命令全文）；id 非法或不存在返回 {ok:false}。 */
@@ -134,7 +150,7 @@ class EvidenceStore {
     try {
       const rec = JSON.parse(fs.readFileSync(this._file(s), 'utf8'));
       if (!rec || rec.v !== FILE_VERSION || rec.id !== s) return { ok: false, error: '取证文件损坏' };
-      return { ok: true, item: summarize(rec) };
+      return { ok: true, item: summarize(rec, true) };
     } catch (e) {
       return { ok: false, error: '取证不存在或已损坏' };
     }

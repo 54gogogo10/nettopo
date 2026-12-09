@@ -97,7 +97,13 @@ pub_snmp()   { echo $((PUB_SNMP_BASE + ${1#r} - 1)); }
 # 宿主机 FORWARD 默认 DROP（Docker 设的）：不放行则测试机访问不到任何设备管理面
 # （上一轮实验室正是在这里翻车——「管理面全闭」）。规则带 nettopo-lab 注释便于精确回收。
 forward_allow() {
-  [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" = "1" ] || sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1
+  # 记录宿主机原值：teardown 还原，不把实验机的转发开关永久打开（自建自拆，不动系统策略）
+  local cur origf
+  origf="$LAB_ROOT/ip_forward.orig"
+  cur=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo 0)
+  mkdir -p "$LAB_ROOT" 2>/dev/null || true
+  [ -f "$origf" ] || echo "$cur" > "$origf" 2>/dev/null || true
+  [ "$cur" = "1" ] || sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1
   local a b
   for pair in "10.99.0.0/16|$CLIENT_NET" "$CLIENT_NET|10.99.0.0/16"; do
     a=${pair%%|*}; b=${pair##*|}
@@ -106,8 +112,20 @@ forward_allow() {
   done
 }
 forward_deny() {
-  while iptables -D FORWARD -s 10.99.0.0/16 -d "$CLIENT_NET" -m comment --comment nettopo-lab -j ACCEPT 2>/dev/null; do :; done
-  while iptables -D FORWARD -s "$CLIENT_NET" -d 10.99.0.0/16 -m comment --comment nettopo-lab -j ACCEPT 2>/dev/null; do :; done
+  # 按行号删除全部带 nettopo-lab 注释的 FORWARD 规则：teardown 可能不带 CLIENT_NET
+  # （live.js 的 cleanup 就不传），只按当前 CLIENT_NET 删会漏掉部署时用别的网段创建的规则。
+  # 不能省略 -s/-d 用 `iptables -D ... -m comment ...`：iptables-nft 下规则规格必须完全匹配，删不掉。
+  for n in $(iptables -L FORWARD --line-numbers -n 2>/dev/null | awk '/nettopo-lab/ {print $1}' | sort -rn); do
+    iptables -D FORWARD "$n" 2>/dev/null || true
+  done
+  # 还原 ip_forward 原值（此前只置 1 不还原，实验机重启前一直保持转发）
+  local origf v
+  origf="$LAB_ROOT/ip_forward.orig"
+  if [ -f "$origf" ]; then
+    v=$(cat "$origf" 2>/dev/null)
+    if [ "$v" = "0" ] || [ "$v" = "1" ]; then sysctl -w net.ipv4.ip_forward="$v" >/dev/null 2>&1; fi
+    rm -f "$origf" 2>/dev/null
+  fi
 }
 # 管理面发布：宿主机:高位端口 → 设备管理 IP（DNAT）；设备主动外联（Syslog/Trap/TFTP/FTP）
 # 经 MASQUERADE 出网卡，测试机侧看到的来源统一为宿主机 IP（便于测试机侧防火墙只放行一个地址）。
@@ -136,6 +154,13 @@ publish_deny() {
     p=$(pub_snmp "$id");   while iptables -t nat -D PREROUTING -d "$LAB_PUBLIC_IP" -p udp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:161" 2>/dev/null; do :; done
   done
   [ -n "$UPLINK_IF" ] && while iptables -t nat -D POSTROUTING -s 10.99.0.0/16 -o "$UPLINK_IF" -m comment --comment nettopo-lab -j MASQUERADE 2>/dev/null; do :; done
+  # 按行号兜底：部署时 LAB_PUBLIC_IP 与 teardown 时探测值不一致（DHCP/换网卡）也不会残留
+  for n in $(iptables -t nat -L PREROUTING --line-numbers -n 2>/dev/null | awk '/nettopo-lab/ {print $1}' | sort -rn); do
+    iptables -t nat -D PREROUTING "$n" 2>/dev/null || true
+  done
+  for n in $(iptables -t nat -L POSTROUTING --line-numbers -n 2>/dev/null | awk '/nettopo-lab/ {print $1}' | sort -rn); do
+    iptables -t nat -D POSTROUTING "$n" 2>/dev/null || true
+  done
 }
 # 管理口放开 rp_filter：测试机与设备之间是「经宿主机转发」的非对称路径，严格模式会丢包。
 # 只动本脚本自己创建的 veth（其生命周期与实验一致，无需还原）。

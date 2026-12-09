@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 统一凭据库 —— 设备访问凭据的集中管理（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 经 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  *
@@ -21,7 +22,9 @@ const FORMAT = 1;
 const MAX_ENTRIES = 50;      // 凭据条目上限（超出报错，不静默丢弃）
 const MAX_NAME = 40;
 const MAX_USER = 128;
-const MAX_SECRET = 512;
+/** 机密字段长度上限（按字段区分）：私钥 PEM/OpenSSH 动辄数 KB，统一按 512 截断会让保存"成功"
+ *  但公钥认证必然失败；与 monitor._validate 的限长口径一致（口令 1024 / 私钥 65536）。 */
+const SECRET_LIMITS = { password: 1024, privateKey: 65536, keyPassphrase: 1024 };
 const MAX_PRECMD = 256;
 const MAX_VENDOR = 24;
 const MAX_NOTE = 200;
@@ -124,7 +127,13 @@ class CredentialStore {
       fs.mkdirSync(this.baseDir, { recursive: true });
       try { if (fs.lstatSync(this.file).isSymbolicLink()) return { ok: false, error: '凭据库文件异常（符号链接），已拒绝写入' }; }
       catch (e) { /* 不存在则照常创建 */ }
-      fs.writeFileSync(tmp, JSON.stringify({ format: FORMAT, entries }, null, 2), { encoding: 'utf8', mode: 0o600 });
+      // fsync 后再 rename：只 rename 不落盘时，掉电/强杀可能留下 0 字节的正式文件
+      //（凭据库会因此进入只读，所有凭据不可用）
+      const fd = fs.openSync(tmp, 'w', 0o600);
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ format: FORMAT, entries }, null, 2), 'utf8');
+        try { fs.fsyncSync(fd); } catch (e) { /* 文件系统不支持时忽略 */ }
+      } finally { try { fs.closeSync(fd); } catch (e) { /* ignore */ } }
       fs.renameSync(tmp, this.file);
       try { fs.chmodSync(this.file, 0o600); } catch (e) { /* Windows 上忽略 */ }
       return { ok: true };
@@ -210,10 +219,12 @@ class CredentialStore {
       if (!Object.prototype.hasOwnProperty.call(p, inKey) || p[inKey] === undefined || p[inKey] === null) continue;
       const val = String(p[inKey]);
       if (!val) { entry[storeKey] = ''; continue; }
+      const maxLen = SECRET_LIMITS[inKey] || 1024;
+      if (val.length > maxLen) return { ok: false, error: inKey === 'privateKey' ? '私钥过长（超过 ' + maxLen + ' 字符）' : '口令过长（超过 ' + maxLen + ' 字符）' };
       let c = '';
       if (this.encrypt) {
         try {
-          const cipher = this.encrypt(val.slice(0, MAX_SECRET));
+          const cipher = this.encrypt(val);
           c = String(cipher == null ? '' : cipher);
         } catch (err) { c = ''; /* 适配器异常视同加密失败，不上抛 */ }
       }

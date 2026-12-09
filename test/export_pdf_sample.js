@@ -1,3 +1,4 @@
+// @ts-check
 // 浏览器完整流程导出 PDF 并保存样本
 'use strict';
 const puppeteer = require('puppeteer-core');
@@ -5,7 +6,7 @@ const puppeteer = require('puppeteer-core');
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    headless: 'new', args: ['--disable-gpu', '--no-sandbox']
+    headless: true, args: ['--disable-gpu', '--no-sandbox']
   });
   const page = await browser.newPage();
   const fs = require('fs');

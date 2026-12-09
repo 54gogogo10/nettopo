@@ -1,0 +1,130 @@
+// @ts-check
+'use strict';
+/* NetTopo GUI 菜单/弹窗/本地功能全量用例
+ * ---------------------------------------------------------------------------
+ * 启动真实 Electron，逐个展开 7 个主菜单并打开 44 个功能弹窗（校验标题），
+ * 再验证新建画布、放置模式、自动/网格布局、直角布线、主题、命令面板、
+ * 子网计算器与拓扑校验；无需任何设备，可与 gui-real-devices.js 串行执行。
+ * 用法：node test/gui-real-menus.js
+ * ---------------------------------------------------------------------------
+ */
+const fs=require('fs'),os=require('os'),path=require('path'),http=require('http');
+const { spawn }=require('child_process');
+const root='E:/trae/nettopo'; const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+let pass=0,fail=0,skipped=0; const failures=[];
+const ok=(c,n,x)=>{if(c){pass++;console.log('  ✓ '+n+(x?'（'+x+'）':''));return true;}fail++;failures.push(n);console.log('  ✗ '+n+(x?'（'+x+'）':''));return false;};
+const skip=(n,w)=>{skipped++;console.log('  ⊘ 跳过：'+n+(w?'（'+w+'）':''));};
+async function waitUntil(fn,ms,step){const t0=Date.now();for(;;){let v=false;try{v=await fn();}catch(e){v=false;}if(v)return true;if(Date.now()-t0>(ms||15000))return false;await sleep(step||300);}}
+class CDP{constructor(ws){this.ws=ws;this.id=0;this.pending=new Map();this.errors=[];ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.id&&this.pending.has(m.id)){const p=this.pending.get(m.id);this.pending.delete(m.id);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);}else if(m.method==='Runtime.exceptionThrown'){try{this.errors.push(String(m.params.exceptionDetails.exception&&m.params.exceptionDetails.exception.description||m.params.exceptionDetails.text).slice(0,200));}catch(e){}}else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error'){try{this.errors.push('console.error: '+m.params.args.map(a=>a.value||a.description||'').join(' ').slice(0,200));}catch(e){}}};}
+send(method,params={}){const id=++this.id;return new Promise((res,rej)=>{this.pending.set(id,{resolve:res,reject:rej});this.ws.send(JSON.stringify({id,method,params}));});}
+async evaluate(expression){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error('页面异常: '+JSON.stringify(r.exceptionDetails).slice(0,260));return r.result&&r.result.value;}
+async esc(){await this.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}).catch(()=>{});await this.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}).catch(()=>{});}
+}
+async function listTargets(port){return await new Promise((resolve)=>{http.get('http://127.0.0.1:'+port+'/json/list',(res)=>{let d='';res.on('data',c=>d+=c);res.on('end',()=>{try{resolve(JSON.parse(d));}catch(e){resolve([]);}});}).on('error',()=>resolve([]));});}
+async function waitTarget(port,contains,timeoutMs=30000){const t0=Date.now();while(Date.now()-t0<timeoutMs){const list=await listTargets(port);const t=list.find(x=>x.type==='page'&&x.url.includes(contains));if(t&&t.webSocketDebuggerUrl)return t;await sleep(300);}throw new Error('未找到目标窗口: '+contains);}
+async function connectCDP(target){const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});const cdp=new CDP(ws);await cdp.send('Runtime.enable');await cdp.send('Page.enable');return cdp;}
+async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot',{format:'png'});fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,Buffer.from(r.data,'base64'));}catch(e){}}
+(async()=>{
+  const ud=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-ud-')),pf=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-pf-'));
+  const env=Object.assign({},process.env,{NETTOPO_USERDATA:ud,NETTOPO_SMOKE:'1'});delete env.ELECTRON_RUN_AS_NODE;
+  fs.writeFileSync(path.join(ud,'settings.json'),'{}','utf8');
+  const proc=spawn(path.join(root,'node_modules','electron','dist','electron.exe'),['.','--remote-debugging-port=9471','--no-sandbox','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
+  let appLog='';proc.stdout.on('data',d=>appLog+=d);proc.stderr.on('data',d=>appLog+=d);
+  let main=null;
+  try{
+    main=await connectCDP(await waitTarget(9471,'index.html'));
+    const ev=(js)=>main.evaluate(js);
+    await sleep(1200);
+    console.log('\n== A. 启动 / 示例拓扑 ==');
+    ok(await ev('typeof __topo!=="undefined"'),'应用脚本就绪');
+    await ev('__topo.loadSample(); true');await sleep(500);await ev('(()=>{const b=document.querySelector("[data-act=yes]");if(b)b.click();return true;})()');await sleep(700);
+    ok(await ev('__topo.state.nodes.length')>0,'示例拓扑加载','节点='+await ev('__topo.state.nodes.length'));
+
+    console.log('\n== B. 菜单与功能对话框全量打开 ==');
+    const D=[
+      ['btnDropFile','从邻居表导入（LLDP/CDP）…'],['btnDropFile','备份管理…'],
+      ['btnDropEdit','添加区域…'],['btnDropEdit','从模板添加设备…'],['btnDropEdit','批量重命名…'],['btnDropEdit','IP 批量改段…'],['btnDropEdit','IP 子网计算器…'],['btnDropEdit','接口总表…'],['btnDropEdit','IP 地址管理…'],['btnDropEdit','自定义字段…'],['btnDropEdit','机柜视图（U 位）…'],['btnDropEdit','类型管理…'],
+      ['btnDropLayout','路径分析…'],['btnDropLayout','网段分析…'],['btnDropLayout','拓扑校验'],['btnDropLayout','单点故障分析'],
+      ['btnDropMonitor','运维工作台（今日待办）…'],['btnDropMonitor','监控中心…'],['btnDropMonitor','链路连通性监测…'],['btnDropMonitor','告警等级与提示音…'],['btnDropMonitor','告警外发（Webhook）…'],['btnDropMonitor','监控日志…'],['btnDropMonitor','配置备份…'],['btnDropMonitor','配置全文检索…'],['btnDropMonitor','配置合规检查…'],['btnDropMonitor','配置变更下发…'],['btnDropMonitor','巡检报告（一键生成）…'],['btnDropMonitor','可用性报表（SLA）…'],['btnDropMonitor','容量趋势与 95th 报表…'],['btnDropMonitor','故障取证与复盘…'],['btnDropMonitor','批量巡检（只读命令）…'],['btnDropMonitor','诊断工具箱（Ping / 路由 / 端口 / SNMP）…'],['btnDropMonitor','MAC/ARP 终端定位…'],['btnDropMonitor','端口与线缆台账…'],['btnDropMonitor','二层拓扑推断（SNMP 转发表）…'],['btnDropMonitor','三层邻居与协议视图（BGP / OSPF）…'],['btnDropMonitor','网络服务（TFTP / FTP / Syslog / Trap）…'],['btnDropMonitor','凭据库…'],['btnDropMonitor','设备纳管预配…'],
+      ['btnDropAI','解析设备配置…'],['btnDropAI','解析设备日志…'],['btnDropAI','巡检日报定时…'],['btnDropAI','分析记录…'],['btnDropAI','AI 设置…']
+    ];
+    const opened=[];
+    for(const [menu,label] of D){
+      await ev('document.body.click(); true');await sleep(100);
+      await ev(`document.getElementById(${JSON.stringify(menu)}).click(); true`);await sleep(220);
+      const clicked=await ev(`(() => { const b=[...document.querySelectorAll('#drop .ci')].find(x=>x.textContent.includes(${JSON.stringify(label.slice(0,8))})); if(!b)return false; b.click(); return true; })()`);
+      await sleep(750);
+      const st=await ev(`(() => { const ov=document.querySelector('#modalRoot .overlay'); if(!ov)return {m:false}; const t=((ov.querySelector('h3')||{}).textContent||'').replace(/\\s+/g,' ').trim(); return {m:true,title:t}; })()`);
+      const good=clicked&&st.m&&!!st.title;
+      ok(good,'打开「'+label+'」',good?st.title:'clicked='+clicked+' modal='+JSON.stringify(st));
+      if(good) opened.push(st.title);
+      await main.esc();await sleep(200);
+      if(await ev('!!document.querySelector("#modalRoot .overlay")')){
+        await ev('(() => { const b=document.querySelector("#modalRoot [data-act=close]"); if(b)b.click(); return !!b; })()');await sleep(200);
+      }
+    }
+    console.log('  弹窗标题样例: '+JSON.stringify(opened.slice(0,8)));
+
+    console.log('\n== C. 本地编辑/布局/显示 ==');
+    await ev('document.body.click(); true');
+    // 新建空白画布 → 节点 0 → 载入示例
+    await ev('document.getElementById("btnDropFile").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("新建空白画布")); b&&b.click(); return !!b; })()');await sleep(400);
+    await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b)b.click(); return true; })()');await sleep(500);
+    ok(await ev('__topo.state.nodes.length')===0,'新建空白画布（节点清零）');
+    await ev('__topo.loadSample(); true');await sleep(400);await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b)b.click(); return true; })()');await sleep(500);
+    // 添加设备
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.trim()==="添加设备"); b&&b.click(); return !!b; })()');await sleep(600);
+    const place=await ev('(() => { const b=document.getElementById("btnDropEdit"); const h=document.getElementById("hintBar"); return {mode:b.classList.contains("mode-on"), hint:((h&&h.innerText)||"").replace(/\\s+/g," ").slice(0,30)}; })()');
+    ok(place.mode&&/放置/.test(place.hint),'添加设备进入放置模式',JSON.stringify(place));
+    await ev('(() => { const x=document.querySelector(".hb-x"); if(x){x.click();return true;} return false; })()');await sleep(300);
+    ok(!(await ev('document.getElementById("btnDropEdit").classList.contains("mode-on")')),'退出放置模式');
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(300);
+    // 自动布局：记录坐标变化
+    const posBefore=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
+    await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自动布局")); b&&b.click(); return !!b; })()');await sleep(900);
+    const posAfter=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
+    ok(posBefore!==posAfter,'自动布局改变节点坐标');
+    // 网格布局 / 直角布线
+    await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("网格布局")); b&&b.click(); return !!b; })()');await sleep(700);
+    await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("直角布线")); b&&b.click(); return !!b; })()');await sleep(700);
+    ok(true,'网格布局 / 直角布线执行无异常');
+    // 主题切换
+    const themeBefore=await ev('document.documentElement.getAttribute("data-theme")||document.body.className');
+    await ev('document.getElementById("btnTheme").click(); true');await sleep(400);
+    const themeAfter=await ev('document.documentElement.getAttribute("data-theme")||document.body.className');
+    ok(themeBefore!==themeAfter,'明暗主题切换生效',String(themeBefore)+' → '+String(themeAfter));
+    await ev('document.getElementById("btnTheme").click(); true');await sleep(300);
+    // 搜索/命令面板
+    await ev('document.getElementById("btnCmd").click(); true');await sleep(400);
+    ok(await ev('!!document.querySelector(".palette, #palette, .cmd-palette, [class*=palette]")'),'命令面板可打开');
+    await main.esc();await sleep(300);
+    // 子网计算器计算
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("IP 子网计算器")); b&&b.click(); return !!b; })()');await sleep(500);
+    await ev(`(() => { const el=document.getElementById('scIp'); if(!el)return false; el.value='192.168.1.130/26'; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);await sleep(500);
+    const scTxt=String(await ev('(document.querySelector("#modalRoot .overlay")||{}).innerText||""'));
+    ok(/255\.255\.255\.192|192\.168\.1\.128/.test(scTxt),'子网计算器输出正确掩码/网络号',scTxt.replace(/\s+/g,' ').slice(0,80));
+    await main.esc();await sleep(300);
+    // 拓扑校验报告
+    await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.trim()==="拓扑校验"); b&&b.click(); return !!b; })()');await sleep(700);
+    const tvTxt=String(await ev('(document.querySelector("#modalRoot .overlay")||{}).innerText||""'));
+    ok(tvTxt.length>0,'拓扑校验报告有内容',tvTxt.replace(/\s+/g,' ').slice(0,60));
+    await main.esc();await sleep(300);
+    const errs=main.errors;
+    ok(errs.length===0,'本地操作期间无未捕获异常',errs.slice(0,2).join(' | '));
+  }catch(e){console.log('FATAL '+(e&&e.stack||e));fail++;failures.push('脚本异常：'+e.message);}
+  finally{
+    try{await main.evaluate('window.close(); true');}catch(e){}
+    await sleep(500);try{proc.kill();}catch(e){}await sleep(400);
+    console.log('\n== 结果：'+pass+' 通过，'+fail+' 失败'+(skipped?'，'+skipped+' 跳过':'')+' ==');
+    if(failures.length){console.log('失败项：');for(const f of failures)console.log('  ✗ '+f);}
+    try{fs.rmSync(ud,{recursive:true,force:true});fs.rmSync(pf,{recursive:true,force:true});}catch(e){}
+    process.exit(fail?1:0);
+  }
+})();

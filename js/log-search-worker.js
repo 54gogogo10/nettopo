@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 日志检索工作线程 —— 主进程纯 Node（不依赖 Electron），由 js/log-search.js 按次拉起。
  * 把「目录遍历 + 逐文件读取 + 关键字匹配」从主进程移到工作线程：此前 monitor:logs-search
  * 同步扫描最多 300 文件、syslog 检索遍历全部主机/日期，大目录下一次检索会冻结主进程数秒

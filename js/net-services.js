@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 网络服务管理器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 汇聚 TFTP / FTP / Syslog 三个内置服务器：
  *   - 配置归一化（端口钳制、账号/开关校验）与应用（按需启动/停止/热更新，不无谓重启）
@@ -139,6 +140,11 @@ function normalizeConfig(cfg) {
     privProto: String(tv.privProto).toLowerCase() === 'des' ? 'des' : 'aes',
     privPass: cleanCred(tv.privPass, '')
   };
+  // 配置了 v3 用户却没有认证口令（典型来源：DPAPI/密钥环失效导致密文解不开，解密函数返回空串）：
+  // 绝不能带着这个残缺配置去启动 TrapServer——normalizeV3User 会把它归成 level:'noAuth'，
+  // 于是「本该 authPriv 的 v3 接收」静默退化成无认证，0.0.0.0 监听时任意主机可用该用户名伪造 Trap。
+  // 这里显式标记，applyConfig 据此禁用 v3 用户（不静默降级，配置面板仍能看到用户名并提示重填口令）。
+  out.trap.v3Broken = !!(out.trap.v3.user && !out.trap.v3.authPass);
   const nf = cfg.netflow && typeof cfg.netflow === 'object' ? cfg.netflow : {};
   out.netflow.enabled = clampB(nf.enabled, dft.netflow.enabled);
   out.netflow.port = clampPort(nf.port, dft.netflow.port);
@@ -149,7 +155,7 @@ function normalizeConfig(cfg) {
 }
 
 class NetServices extends EventEmitter {
-  /** @param opts { baseDir, configBackup }（configBackup 可空：仅收文件不提供导入） */
+  /** @param {Record<string, any>} opts （configBackup 可空：仅收文件不提供导入） */
   constructor(opts) {
     super();
     opts = opts || {};
@@ -299,7 +305,11 @@ class NetServices extends EventEmitter {
       const v3sig = JSON.stringify(n.trap.v3) + '|' + n.trap.community;
       if (!this.applied.trap || this.applied.trap.port !== n.trap.port || this.applied.trap.v3sig !== v3sig || this.applied.trap.listenSig !== listenSig) {
         await this.trap.stop();
-        this.trap = new TrapServer({ baseDir: this.trapDir, v3Users: n.trap.v3.user ? [n.trap.v3] : [], communities: n.trap.community ? n.trap.community.split(',') : [] });
+        // v3 用户只在「用户名 + 认证口令」齐备时才登记：残缺配置（解密失败/被手改）不得
+        // 降级成 noAuth 用户——那等于把 v3 接收静默变成无认证（见 normalizeConfig 的 v3Broken 注释）
+        const v3Users = (n.trap.v3.user && n.trap.v3.authPass) ? [n.trap.v3] : [];
+        if (n.trap.v3Broken) console.warn('[net-services] SNMPv3 Trap 用户「' + n.trap.v3.user + '」缺少认证口令（可能是密文解密失败），已禁用 v3 接收，请在面板重新填写口令');
+        this.trap = new TrapServer({ baseDir: this.trapDir, v3Users, communities: n.trap.community ? n.trap.community.split(',') : [] });
         this.trap.on('trap', (t) => this.emit('trap', t));
         const r = await this.trap.start(n.trap.port, n.listen);
         this.applied.trap = (r && r.ok) ? { port: n.trap.port, v3sig, listenSig } : null;

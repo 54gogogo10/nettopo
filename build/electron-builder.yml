@@ -12,7 +12,11 @@ files:
   - webview.html
   - electron-main.js
   - preload.js
+  - preload-shell.js
+  - preload-webview.js
   - package.json
+  - LICENSE
+  - THIRD-PARTY-NOTICES.md
   - icon.ico
   - icon.png
   - css/**/*

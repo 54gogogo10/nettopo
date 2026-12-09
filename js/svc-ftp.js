@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 FTP 服务器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备执行 copy running-config ftp://<用户名>:<密码>@<本机IP>/<文件名> 时接收配置文件落盘，
  *       或供运维下载（RETR）/浏览（LIST）已接收的文件。
@@ -16,6 +17,7 @@ const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const { DiskQuota } = require('./disk-quota.js');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DATA_CONN_TIMEOUT_MS = 30000; // 数据通道建立等待上限
@@ -36,6 +38,8 @@ const AUTH_FAIL_BAN_AFTER = 15;     // 窗口内失败达到该次数即封禁�
 const BAN_MS = 10 * 60 * 1000;      // 封禁时长
 const MAX_BANS = 500;               // 封禁表上限（防海量伪造源 IP 撑表）
 const MAX_FAILS = 1000;             // 认证失败计数表上限（同上，按插入序淘汰最旧）
+const MAX_CONNS_PER_IP = 2;         // 单来源并发控制连接上限（防一台主机占满全部会话槽位）
+const DEFAULT_FTP_QUOTA_BYTES = 1024 * 1024 * 1024; // 收件目录总字节配额（与 Syslog/Trap 同口径：默认 1GB）
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -100,10 +104,13 @@ class FtpConnection {
 
   _bumpIdle() {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    // 未认证连接用更短的独立超时：默认 10 分钟空闲窗口下，任意 LAN 主机开满会话槽位后
+    // 什么都不发就能长期占位，真实设备的 copy 命令持续被 421 拒绝
+    const ms = this.authed ? this.server.idleTimeoutMs : Math.min(30000, this.server.idleTimeoutMs);
     this.idleTimer = setTimeout(() => {
       this.reply('421 空闲超时，连接关闭。');
       this.destroy();
-    }, this.server.idleTimeoutMs);
+    }, ms);
     this.idleTimer.unref();
   }
 
@@ -298,6 +305,10 @@ class FtpConnection {
     });
     const tryListen = (port) => new Promise((resolve) => {
       if (this.closed) return resolve(false);
+      // 每次尝试前清掉上一轮的监听器：onErr 分支不移除 once('listening', onOk)，
+      // 端口冲突时同一个 server 上会累积 onOk，成功后再叠加持久 error 监听（MaxListeners 警告 + 重复 closePasv）
+      srv.removeAllListeners('listening');
+      srv.removeAllListeners('error');
       const onErr = () => resolve(false);
       const onOk = () => {
         srv.removeListener('error', onErr);
@@ -316,9 +327,9 @@ class FtpConnection {
     const range = this.server.pasvRange();
     return (async () => {
       for (let i = 0; i < range.count; i++) {
-        if (await tryListen(range.min + ((range.next + i) % range.count))) return srv.address() ? srv.address().port : null;
+        if (await tryListen(range.min + ((range.next + i) % range.count))) { const a = srv.address(); return a && typeof a === 'object' ? a.port : null; }
       }
-      if (await tryListen(0)) return srv.address() ? srv.address().port : null;
+      if (await tryListen(0)) { const a = srv.address(); return a && typeof a === 'object' ? a.port : null; }
       this._closePasv();
       return null;
     })();
@@ -472,11 +483,20 @@ class FtpConnection {
           if (this.closed) { try { fs.unlinkSync(tmp); } catch (e) { /* ignore */ } this.busy = false; return; }
           // 覆盖语义复核：存在性检查在 STOR 时执行，rename 无条件覆盖——传输窗口内被并发
           // 创建的同名文件会被静默顶替。复核不能消除 TOCTOU，但把窗口缩到毫秒级
+          let oldSize = 0;
+          try { const st0 = fs.lstatSync(full); if (st0.isFile()) oldSize = st0.size || 0; } catch (e) { /* 不存在 */ }
           if (!this.server.overwrite) {
             try { fs.lstatSync(full); bail(550, '文件已存在（未开启覆盖）。'); return; }
             catch (e) { /* 不存在：继续 rename */ }
           }
+          // 全库字节配额（实扫+增量记账）：覆盖同名文件时只计增量
+          if (this.server.quota.usedBytes + size - oldSize > this.server.quota.maxBytes) {
+            bail(552, '服务端收件目录容量配额已满，传输中止（请清理旧文件）。');
+            return;
+          }
           try { fs.renameSync(tmp, full); } catch (e) { bail(451, '写入目标文件失败。'); return; }
+          this.server.quota.release(oldSize);
+          this.server.quota.check(size);
           this.server.stats.rxFiles++;
           this.server.stats.rxBytes += size;
           this.reply('226 传输完成（' + size + ' 字节）。');
@@ -605,13 +625,14 @@ class FtpConnection {
       const st = fs.lstatSync(full);
       if (!st.isFile() || st.isSymbolicLink()) throw new Error();
       fs.unlinkSync(full);
+      this.server.quota.release(st.size || 0);
       this.reply('250 文件已删除。');
     } catch (e) { this.reply('550 删除失败：文件不存在或被占用。'); }
   }
 }
 
 class FtpServer extends EventEmitter {
-  /** @param opts { rootDir, username, password, maxFileSize, maxSessions, idleTimeoutMs, pasvMin, pasvMax, overwrite } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};
@@ -620,6 +641,10 @@ class FtpServer extends EventEmitter {
     this.password = String(opts.password == null ? 'nettopo' : opts.password);
     this.maxFileSize = Math.max(1024, Math.floor(Number(opts.maxFileSize) || 64 * 1024 * 1024));
     this.maxSessions = Math.max(1, Math.floor(Number(opts.maxSessions) || 4));
+    // 收件目录总字节配额：五个内置服务里此前只有 FTP 没有全库上限，认证用户（口令与设备共享、
+    // 可能泄露）可反复 STOR 大文件把 userData 所在盘写满。启动实扫校准，之后增删增量记账
+    this.quota = new DiskQuota({ maxBytes: Math.max(1024 * 1024, Math.floor(Number(opts.maxTotalBytes) || DEFAULT_FTP_QUOTA_BYTES)) });
+    try { this.quota.scan(this.rootDir); } catch (e) { /* 目录不存在时从 0 起算 */ }
     this.idleTimeoutMs = Math.max(10000, Math.floor(Number(opts.idleTimeoutMs) || 10 * 60 * 1000));
     this.overwrite = opts.overwrite !== false;
     this.pasvMin = Math.floor(Number(opts.pasvMin) || 0);
@@ -725,7 +750,7 @@ class FtpServer extends EventEmitter {
           if (settled) return;
           settled = true;
           srv.removeListener('error', onErr);
-          if (!realPort) realPort = srv.address().port; // port=0 时后续地址跟随首个实际端口
+          if (!realPort) { const a = srv.address(); realPort = a && typeof a === 'object' ? a.port : realPort; } // port=0 时后续地址跟随首个实际端口
           srv.on('connection', (socket) => {
             const peerIp = (socket.remoteAddress || '').replace(/^::ffff:/, '');
             if (this._isBanned(peerIp)) {
@@ -738,6 +763,17 @@ class FtpServer extends EventEmitter {
               try { socket.end('421 连接数已达上限。\r\n'); } catch (e) { /* ignore */ }
               return;
             }
+            // 单来源并发上限：不设的话一台主机开满全部会话槽位即可饿死真实设备
+            let sameIp = 0;
+            for (const c of this.conns) {
+              const ip = (c.sock && c.sock.remoteAddress || '').replace(/^::ffff:/, '');
+              if (ip && ip === peerIp) sameIp++;
+            }
+            if (sameIp >= MAX_CONNS_PER_IP) {
+              this.stats.denied++;
+              try { socket.end('421 同一来源连接数过多，请稍后重试。\r\n'); } catch (e) { /* ignore */ }
+              return;
+            }
             const conn = new FtpConnection(this, socket);
             this.conns.add(conn);
             conn.start();
@@ -746,7 +782,7 @@ class FtpServer extends EventEmitter {
           // 服务的管理；只记错误，等连接自然回收后自愈
           srv.on('error', (err) => {
             this.lastError = String(err && err.message || err);
-            const code = err && err.code;
+            const code = err && /** @type {any} */ (err).code;
             if (code === 'EMFILE' || code === 'ENFILE') return;
             this._dropSrv(srv);
           });
@@ -776,8 +812,14 @@ class FtpServer extends EventEmitter {
   async stop() {
     this.running = false;
     for (const c of [...this.conns]) { try { c.destroy(); } catch (e) { /* ignore */ } }
-    for (const s of this.srvs) { try { s.close(); } catch (e) { /* ignore */ } }
+    // 等待各 server 真正关闭（端口释放）再返回：只调 close() 不等待时，改监听配置后立刻
+    // start() 在同一端口上可能 EADDRINUSE（Windows 上尤其明显）
+    const waits = this.srvs.map((s) => new Promise((resolve) => {
+      try { s.close(() => resolve()); } catch (e) { resolve(); }
+      setTimeout(resolve, 1000).unref(); // 兜底：close 回调异常时不无限等待
+    }));
     this.srvs = [];
+    try { await Promise.all(waits); } catch (e) { /* ignore */ }
   }
 
   _connClosed(conn) { this.conns.delete(conn); }

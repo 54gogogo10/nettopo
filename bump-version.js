@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 构建前自动升级版本号
  *
  * 版本规则：U.APP_VERSION = v<YYYYMMDD><字母>（如 v20260813c）
@@ -15,7 +16,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const FILES = ['js/util.js', 'index.html', 'shell.html', 'webview.html'];
+// test/e2e.html 是 gen-e2e.js 从 index.html 复制出来的挂具（含 ?v=缓存参数），CI 会跑
+// `node test/gen-e2e.js && git diff --exit-code -- test/e2e.html` 校验同步。这里必须一起替换：
+// 否则每次 npm run build 升版本后挂具仍是旧戳，CI 立刻变红。
+const FILES = ['js/util.js', 'index.html', 'shell.html', 'webview.html', 'test/e2e.html'];
 const PKG_FILE = 'package.json';   // 构建产物文件名依赖其 version 字段（electron-builder ${version}）
 const PKG_VERSION = '1.0.0';       // 固定的主版本基座；build 版本号以 semver 预发布形式附加（1.0.0-20260814f）
 const dry = process.argv.includes('--dry-run');

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 设备配置备份库 —— 定时抓取的设备 running-config 本地存储（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 通过 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  *
@@ -57,6 +58,11 @@ function normalizeIgnoreRules(list) {
     if (!raw.trim()) continue;
     if (raw.length > MAX_IGNORE_RULE_LEN) return { ok: false, error: '第 ' + (i + 1) + ' 条规则超过 ' + MAX_IGNORE_RULE_LEN + ' 字符' };
     if (/[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, error: '第 ' + (i + 1) + ' 条规则含控制字符' };
+    // 灾难性回溯静态过滤（与 monitor.compileComplianceRules / util.cleanComplianceRules 同口径）：
+    // 忽略规则由 applyIgnoreRules 在主进程**同步逐行**执行，没有任何工作线程/超时兜底——
+    // 一条 (a+)+$ 就能在配置备份时挂死主进程（UI/IPC/监控全部停摆）。宁可整批拒绝并指明第几条。
+    if (/\([^()]*[+*?{|][^()]*\)[+*{]/.test(raw)) return { ok: false, error: '第 ' + (i + 1) + ' 条规则疑似灾难性回溯（嵌套量词），请改写为线性模式' };
+    if ((raw.match(/\.\s*[+*]/g) || []).length >= 3) return { ok: false, error: '第 ' + (i + 1) + ' 条规则疑似灾难性回溯（链式 .* / .+），请改写为线性模式' };
     try { new RegExp(raw, 'i'); } catch (e) { return { ok: false, error: '第 ' + (i + 1) + ' 条正则无法编译：' + ((e && e.message) || e) }; }
     if (seen.has(raw)) continue;   // 重复规则无意义，静默去重（不算错误）
     seen.add(raw);
@@ -70,12 +76,18 @@ function applyIgnoreRules(text, rules) {
   const src = String(text == null ? '' : text).replace(/\r\n/g, '\n');
   const list = (Array.isArray(rules) ? rules : []).map(r => (r instanceof RegExp ? r : new RegExp(String(r), 'i')));
   if (!list.length) return src;
-  return src.split('\n').filter(line => !list.some(re => { try { return re.test(line); } catch (e) { return false; } })).join('\n');
+  // 单行限长：设备 banner/压缩异常可能产生超长行，逐行同步正则的代价随行长非线性上升；
+  // 判定只用截断后的行，返回仍是原文（过滤只决定取舍，不改变内容）。
+  const cap = (line) => (line.length > 10000 ? line.slice(0, 10000) : line);
+  return src.split('\n').filter(line => { const t = cap(line); return !list.some(re => { try { return re.test(t); } catch (e) { return false; } }); }).join('\n');
 }
 
-/** 过滤后两份配置是否等价（「无变化不新增备份」必须用过滤后的口径，否则时钟行一变就多一份文件） */
+/** 过滤后两份配置是否等价（「无变化不新增备份」必须用过滤后的口径，否则时钟行一变就多一份文件）。
+ *  末尾空白需归一：设备把易变注释追加在**最后一行**时，该行被过滤后会留下一个尾部换行，
+ *  与上一份（没有该注释）逐字节比较就成了「有变化」→ 每次备份都多存一份，滚动窗被挤掉。 */
 function sameAfterIgnore(aText, bText, rules) {
-  return applyIgnoreRules(aText, rules) === applyIgnoreRules(bText, rules);
+  const norm = (t) => applyIgnoreRules(t, rules).replace(/[\s\uFEFF]+$/, '');
+  return norm(aText) === norm(bText);
 }
 
 /** 文件名/目录名安全化（与 monitor.js 一致）：白名单外的字符替换外，剔除穿越成分与首尾点号 */
@@ -106,7 +118,10 @@ class ConfigBackupStore {
     this.baseDir = baseDir;
     opts = opts || {};
     this.quota = new DiskQuota({ maxBytes: opts.maxTotalBytes > 0 ? opts.maxTotalBytes : DEFAULT_QUOTA_BYTES });
-    this.quota.scan(baseDir); // 启动实扫校准；此后 save/remove/trim 增量记账
+    // 启动实扫校准；此后 save/remove/trim 增量记账。生产入口推迟到下一个事件循环（deferScan），
+    // 避免上千份配置的同步遍历卡住窗口首帧；未校准期间记账从 0 起，写满前每个 save 会按需再扫一次。
+    if (opts.deferScan) setImmediate(() => { try { this.quota.scan(this.baseDir); } catch (e) { /* ignore */ } });
+    else this.quota.scan(baseDir);
   }
 
   _hostDir(device, host) {
@@ -140,15 +155,22 @@ class ConfigBackupStore {
       if (bytes > this.quota.maxBytes) {
         return { ok: false, error: '单份备份（' + Math.round(bytes / 1024) + 'KB）超过备份库配额上限（' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：请调大配额' };
       }
+      // 写入前的最近一份（用于 diff 与 first 判定）必须在淘汰**之前**取：
+      // 淘汰可能把它删掉，之后 latest() 为空，diff 退化成「与上次有变化」误报
+      const prevBefore = this.latest(device, host);
+      const protect = prevBefore ? path.resolve(dir, prevBefore) : '';
+      // 记账可能因用户在资源管理器删备份、或换过备份目录而偏大：拒绝前先实扫校准一次，
+      // 避免「明明有空间却一直拒写」且提示无处可循。
+      // 注意 quota.check 成功即记账，这里必须用纯比较判断「是否放不下」，不能先调一次 check 再调一次
+      if (this.quota.usedBytes + bytes > this.quota.maxBytes) { try { this.quota.scan(this.baseDir); } catch (e) { /* ignore */ } }
       if (!this.quota.check(bytes)) {
         const need = bytes - (this.quota.maxBytes - this.quota.usedBytes);
-        const ev = this._evictOldestGlobal(need);
+        const ev = this._evictOldestGlobal(need, protect);
         if (!this.quota.check(bytes)) {
-          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库或调大配额' };
+          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库，或在 settings.json 调整 configBackupQuotaMB' };
         }
       }
       fs.mkdirSync(dir, { recursive: true });
-      const prevBefore = this.latest(device, host); // 写入前的最近一份（用于 diff 与 first 判定）
       let name = 'cfg_' + ts() + '.cfg';
       let seq = 0;
       while (fs.existsSync(path.join(dir, name))) {
@@ -388,8 +410,9 @@ class ConfigBackupStore {
   }
 
   /** 全库淘汰最旧备份（跨设备/主机，按文件名字典序=时间戳序），直到释放 needBytes 或删完。
-   *  供字节配额超限时腾空间；返回 {count, freedBytes}。删除失败跳过该份继续尝试下一份。 */
-  _evictOldestGlobal(needBytes) {
+   *  protectPath：本次写入设备的上一份备份（绝对路径）——不参与淘汰，否则 diff 基线被删、
+   *  变更判定退化为「有变化」。返回 {count, freedBytes}。删除失败跳过该份继续尝试下一份。 */
+  _evictOldestGlobal(needBytes, protectPath) {
     const all = [];
     let devs = [];
     try { devs = fs.readdirSync(this.baseDir); } catch (e) { return { count: 0, freedBytes: 0 }; }
@@ -423,6 +446,7 @@ class ConfigBackupStore {
     let freed = 0, count = 0;
     for (const it of all) {
       if (freed >= needBytes) break;
+      if (protectPath && path.resolve(it.full) === protectPath) continue;
       try {
         fs.unlinkSync(it.full);
         freed += it.size;

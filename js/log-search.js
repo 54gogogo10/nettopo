@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 日志检索调度器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 把检索放进工作线程（js/log-search-worker.js）按次拉起、用完即弃：主进程事件循环不再被
  * 大目录的同步扫描（readdir + 逐文件读取 + 匹配）阻塞。检索是用户低频触发的操作，

@@ -1,0 +1,37 @@
+# NetTopo 麒麟 v10（Linux x86_64）构建配置 —— 临时产物，不提交（build/* 已 gitignore）
+# 用法：ELECTRON_MIRROR=... ELECTRON_BUILDER_BINARIES_MIRROR=... npx electron-builder --config build/electron-builder-linux.yml
+appId: com.nettopo.app
+productName: 网络拓扑管理软件
+directories:
+  output: dist/linux
+  buildResources: build
+# 打包后烧录 Electron fuses（与 win 配置共用钩子）
+afterPack: build/afterPack.cjs
+files:
+  - index.html
+  - shell.html
+  - webview.html
+  - electron-main.js
+  - preload.js
+  - preload-shell.js
+  - preload-webview.js
+  - package.json
+  - LICENSE
+  - THIRD-PARTY-NOTICES.md
+  - icon.png
+  - css/**/*
+  - js/**/*
+  - lib/**/*
+linux:
+  icon: icon.png
+  category: Utility
+  maintainer: NetTopo <noreply@nettopo.local>
+  synopsis: 网络拓扑设计与后台监控管理软件
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: dir
+      arch:
+        - x64
+npmRebuild: false

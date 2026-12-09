@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 告警依赖抑制 —— 上游设备失联时归并下游离线通知（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 经 IPC 接收渲染层推送的拓扑邻接表后使用；也可在 Node 测试中直接调用。
  *
@@ -33,6 +34,7 @@
 const DEFAULTS = {
   maxChain: 32,                 // 连通分量扩散的跳数上限（防病态拓扑拖死）
   failTieMs: 5000,              // 失败时刻相差在此容差内视为同一轮齐掉（毫秒级先后不定序）
+  causeWindowMs: 15 * 60 * 1000, // 因果时间窗：根因必须在下游失败前这段时间内失联才归并，超窗按独立故障各自通知
   graceMs: 10 * 60 * 1000,      // 根因恢复后的归并宽限期（超期的下游恢复各自通知）
   staleMs: 24 * 60 * 60 * 1000, // 抑制登记的兜底清理时长
   maxKeys: 2000                 // 状态/登记表的条目上限（防无界增长）
@@ -45,6 +47,10 @@ class AlertDeps {
     this.now = typeof o.now === 'function' ? o.now : Date.now;
     this.maxChain = Math.max(1, Math.min(256, parseInt(o.maxChain, 10) || DEFAULTS.maxChain));
     this.failTieMs = Math.max(0, parseInt(o.failTieMs, 10) || (o.failTieMs === 0 ? 0 : DEFAULTS.failTieMs));
+    // 因果时间窗（默认 15 分钟）：上游已离线数小时后再发生的独立故障不应被归并成「下游」。
+    // 没有这个窗口时 componentRoot 只看「当前都离线 + failAt 最早」——核心挂了一天，接入层任意设备
+    // 后来独立故障都会被永久静默（与模块自述的「宁可多报也不误静默」相反）。
+    this.causeWindowMs = Math.max(this.failTieMs, parseInt(o.causeWindowMs, 10) || DEFAULTS.causeWindowMs);
     this.graceMs = Math.max(1000, parseInt(o.graceMs, 10) || DEFAULTS.graceMs);
     this.staleMs = Math.max(this.graceMs, parseInt(o.staleMs, 10) || DEFAULTS.staleMs);
     this.maxKeys = Math.max(16, parseInt(o.maxKeys, 10) || DEFAULTS.maxKeys);
@@ -201,6 +207,13 @@ class AlertDeps {
     if (!root || root.key === start) return { suppress: false };
     const nodes = this.component(start);
     const self = nodes.find(n => n.key === start);
+    // 因果时间窗：根因失联必须发生在下游失联之前、且在窗口内。超窗按独立故障各自通知
+    // （事件时间线两种口径都记录，这里只决定系统通知是否归并）。
+    const rootAt = Number(root.failAt) || 0;
+    const selfAt = self ? (Number(self.failAt) || 0) : 0;
+    if (rootAt && selfAt && (selfAt - rootAt > this.causeWindowMs)) {
+      return { suppress: false, reason: 'cause-window-expired', rootKey: root.key, rootName: this.nameOf(root.key) };
+    }
     return {
       suppress: true,
       rootKey: root.key,
@@ -244,7 +257,8 @@ class AlertDeps {
       if (set && set.size) {
         const keys = [...set];
         const online = keys.filter(x => this.isOnline(x));
-        const stillDown = keys.filter(x => !this.isOnline(x));
+        // 只对「仍在监控」的下游补发：已停监控的键不该出现在恢复播报里
+        const stillDown = keys.filter(x => this.isMonitored(x) && !this.isOnline(x));
         out.aggregate = {
           rootKey: k, rootName: this.nameOf(k),
           keys, names: keys.map(x => this.nameOf(x)), count: keys.length,
@@ -265,6 +279,25 @@ class AlertDeps {
       out.push({ rootKey, rootName: this.nameOf(rootKey), keys: [...set], names: [...set].map(k => this.nameOf(k)) });
     }
     return out;
+  }
+
+  /** 设备停止监控/被移除：清掉它的归并登记与探测状态。
+   *  否则根因恢复时仍会把已停设备列进「仍未恢复」并补发离线通知（凭空告警）。 */
+  forget(key) {
+    const k = String(key == null ? '' : key);
+    if (!k) return;
+    this._dropSuppressed(k);
+    this.states.delete(k);
+    this.failAt.delete(k);
+    // 它作为根因时，下游归并一并解除（下游若仍在监控，会按自身探测重新判定）
+    const set = this.byRoot.get(k);
+    if (set) { for (const x of [...set]) this._dropSuppressed(x); this.byRoot.delete(k); }
+  }
+  forgetAll() {
+    this.suppressed.clear();
+    this.byRoot.clear();
+    this.states.clear();
+    this.failAt.clear();
   }
 
   /** 规模统计（界面/测试排查「邻接表到底推没推上来」） */

@@ -1,14 +1,18 @@
 # NetTopo CI：每次 push/PR 自动回归
-# - unit：纯 Node 单元测试（2572 项，含 SSH/TFTP/FTP/Syslog mock server），双平台
+# - unit：纯 Node 单元测试（约 2900 项，含 SSH/TFTP/FTP/Syslog mock server），双平台
 # - e2e：无头 Chrome 跑界面与跨模块集成回归（ubuntu runner 预装 google-chrome-stable）
 # - live：真机集成测试的「CI 安全」自检（未指定 NETTOPO_LAB_HOST 时只打印说明并以 0 退出）
-# 冒烟测试（smoke-*.js，需 Electron 桌面环境）与真机集成测试（live.js，需实验室设备）不在 CI 跑。
+# 冒烟测试（smoke-*.js，需 Electron 桌面环境）属于本机脚本（.gitignore 排除），不在 CI 跑。
 name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, v2]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit:
@@ -17,15 +21,32 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1' # 单测不需要 Electron 二进制，跳过下载提速
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # electron 43 / @electron/fuses 2 的 engines 都是 >=22.12.0（require(ESM) 依赖该版本起的行为）
+          node-version: 22
       - name: 安装依赖
         run: npm ci
+      # typecheck 覆盖 test/ 下的 e2e/GUI 脚本，它们 require('puppeteer-core')：
+      # 该依赖只声明在 test/package.json，不装会让 tsc 报 TS2307（CI 在干净 checkout 上必红）。
+      - name: 安装测试依赖（e2e/GUI 脚本类型检查用）
+        run: npm ci
+        working-directory: test
+      - name: 语法检查（覆盖全部主进程/渲染层/测试脚本）
+        shell: bash
+        run: |
+          fail=0
+          for f in electron-main.js preload.js preload-shell.js preload-webview.js cli.js bump-version.js $(git ls-files ':(glob)js/**/*.js' ':(glob)test/**/*.js'); do
+            node --check "$f" || { echo "语法错误: $f"; fail=1; }
+          done
+          exit $fail
+      - name: 类型检查（JSDoc/tsc，双配置）
+        run: npm run typecheck
       - name: 安装 Python 校验依赖（VSDX/PDF/VDX 二进制校验用）
         shell: bash
         run: |
@@ -36,18 +57,21 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: 安装依赖
         run: npm ci
       - name: 安装 e2e 依赖
         run: npm ci
         working-directory: test
+      - name: 校验 e2e 挂具与 index.html 同步
+        run: node test/gen-e2e.js && git diff --exit-code -- test/e2e.html
       - name: e2e 集成测试
         run: node test/e2e.js
       # 真机集成测试需要实验室设备，CI 里只做「无实验机时不误报」的自检：未设 NETTOPO_LAB_HOST

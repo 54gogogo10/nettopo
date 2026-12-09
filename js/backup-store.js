@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 备份库 —— 工程 .nettopo 备份的本地存储管理（主进程，纯 Node，不依赖 Electron）
  * 由 electron-main.js 通过 IPC 桥接给渲染层；也可在 Node 测试中直接使用。
  *
@@ -29,7 +30,10 @@ class BackupStore {
     this.maxBytes = opts.maxBytes || MAX_CONTENT_BYTES; // 单份内容上限（测试可调小）
     // 全库字节配额（与 config-backup 同款三件套）：启动实扫校准，此后 save/remove/trim 增量记账
     this.quota = new DiskQuota({ maxBytes: opts.maxTotalBytes > 0 ? opts.maxTotalBytes : DEFAULT_QUOTA_BYTES });
-    this.quota.scan(this.dir);
+    // 启动实扫校准可能遍历上万文件（主进程同步 IO 会挡住窗口首帧与全部 IPC）；
+    // 生产入口传 deferScan=true 推迟到下一个事件循环，测试/CLI 保持构造即校准的确定性语义。
+    if (opts.deferScan) setImmediate(() => { try { this.quota.scan(this.dir); } catch (e) { /* ignore */ } });
+    else this.quota.scan(this.dir);
   }
 
   /** 文件名白名单校验：格式合法、不含路径成分、非 Windows 保留设备名 */
@@ -65,13 +69,16 @@ class BackupStore {
       // 更硬的约束；淘汰与滚动清理同口径——按修改时间最旧优先，份数滚动 _trim 仍照常生效）
       const bytes = Buffer.byteLength(content, 'utf8');
       if (bytes > this.quota.maxBytes) {
-        return { ok: false, error: '单份备份（' + Math.round(bytes / 1024 / 1024) + 'MB）超过备份库字节配额（' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：请调大配额' };
+        return { ok: false, error: '单份备份（' + Math.round(bytes / 1024 / 1024) + 'MB）超过备份库字节配额（' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：请在 settings.json 调整 projectBackupQuotaMB' };
       }
+      // 记账可能因外部删除/换目录而偏大：拒绝前实扫校准一次。
+      // 注意 quota.check 成功即记账：这里必须用纯比较判断「是否放不下」，否则会二次记账
+      if (this.quota.usedBytes + bytes > this.quota.maxBytes) { try { this.quota.scan(this.dir); } catch (e) { /* ignore */ } }
       if (!this.quota.check(bytes)) {
         const need = bytes - (this.quota.maxBytes - this.quota.usedBytes);
         const ev = this._evictOldest(need);
         if (!this.quota.check(bytes)) {
-          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库或调大配额' };
+          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库，或在 settings.json 调整 projectBackupQuotaMB' };
         }
       }
       // 同秒多次备份时追加序号，避免覆盖

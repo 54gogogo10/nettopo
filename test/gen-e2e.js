@@ -1,3 +1,4 @@
+// @ts-check
 /* 从 index.html 生成 e2e 挂具 test/e2e.html——防止挂具随 index.html 演进漂移（历史上曾停留旧版本导致 e2e 启动即抛错）。
  * 变换：①剥离 CSP（挂具需内联固定主题脚本；仅挂具页允许，正式入口 CSP 不受影响）
  *      ②本地资源相对路径加 ../ 前缀（本文件位于 test/ 下）
@@ -40,7 +41,7 @@ const checks = [
   [html.includes('<title>NetTopo e2e 测试页</title>'), '标题已替换'],
   [html.includes('href="../css/'), 'css 前缀 ../'],
   [html.includes('src="../js/'), 'js 前缀 ../'],
-  [html.includes('data-act') || true, 'body 完整'],
+  [html.includes('id="svg"') && html.includes('id="listWrap"'), 'body 关键节点完整'],
   [(html.match(/<script/g) || []).length === (src.match(/<script/g) || []).length + 1, 'script 数量 = index + 1（内联主题）'],
   [html.includes('_closeHint'), 'hintBar 钩子已插入']
 ];

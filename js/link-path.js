@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 端到端链路连通性监测 —— 路径构建、探测判定与状态机（主进程/渲染层共用，纯逻辑，不依赖 Electron）
  *
  * 解决什么问题：现有的「在线探测」只回答「本机 → 设备管理地址」通不通——设备管理口在线不等于
@@ -227,7 +228,7 @@ function taskBase(kind, name, segments, opts) {
     port: clampInt(o.port, LIMITS.port[0], LIMITS.port[1], DEFAULTS.port),
     intervalSec: clampInt(o.intervalSec, LIMITS.intervalSec[0], LIMITS.intervalSec[1], DEFAULTS.intervalSec),
     timeoutMs: clampInt(o.timeoutMs, LIMITS.timeoutMs[0], LIMITS.timeoutMs[1], DEFAULTS.timeoutMs),
-    vendor: VENDOR_PING[o.vendor] ? o.vendor : DEFAULT_VENDOR,
+    vendor: Object.prototype.hasOwnProperty.call(VENDOR_PING, o.vendor) ? o.vendor : DEFAULT_VENDOR, // hasOwnProperty：'__proto__'/'constructor' 不能命中原型链
     failThreshold: clampInt(o.failThreshold, LIMITS.failThreshold[0], LIMITS.failThreshold[1], LIMITS.failThresholdDft),
     okThreshold: clampInt(o.okThreshold, LIMITS.okThreshold[0], LIMITS.okThreshold[1], LIMITS.okThresholdDft),
     baselineFirst: o.baselineFirst !== false,
@@ -327,7 +328,7 @@ function normSegment(raw, i) {
       preCmd: String(from.preCmd || '').slice(0, 256),
       credId: String(from.credId || '').slice(0, 64),
       expectFp: String(from.expectFp || '').slice(0, 128),
-      vendor: VENDOR_PING[from.vendor] ? from.vendor : ''
+      vendor: Object.prototype.hasOwnProperty.call(VENDOR_PING, from.vendor) ? from.vendor : ''
     }
   };
   return out;
@@ -396,7 +397,10 @@ function probeCommand(vendor, target, opts) {
   const t = normHost(target);
   if (!t) return '';
   const o = opts || {};
-  const fn = VENDOR_PING[vendor] || VENDOR_PING.linux;
+  // 查表必须用 hasOwnProperty：'__proto__' / 'constructor' 会命中原型链（前者得到非函数直接抛错，
+  // 后者把 Object 构造函数当命令生成器）——渲染层提交的任务载荷属不可信输入
+  const fn = Object.prototype.hasOwnProperty.call(VENDOR_PING, vendor) ? VENDOR_PING[vendor] : VENDOR_PING.linux;
+  if (typeof fn !== 'function') return '';
   const count = clampInt(o.count, 1, 5, LIMITS.count);
   const timeoutSec = Math.max(1, Math.min(10, Math.round((clampInt(o.timeoutMs, LIMITS.timeoutMs[0], LIMITS.timeoutMs[1], DEFAULTS.timeoutMs)) / 1000)));
   return fn(t, { count: count, timeoutSec: timeoutSec });
@@ -414,7 +418,9 @@ function localTargets(task) {
 }
 
 /* ---------- 结论与状态机 ---------- */
-/** 段结果 → 端到端结论：全通=up；有明确失败=down（并定位到第一段失败处）；全无法判定=unknown */
+/** 段结果 → 端到端结论：全段通=up；有明确失败=down（并定位到第一段失败处）；其余（含「部分通、部分判不出」）=unknown。
+ *  不能把「有一段通、其余判不出」判成 up——设备模式常返回 ok=null（会话失败/命令不认/输出格式不匹配），
+ *  那样断链会被假绿灯掩盖，并被基线记成 up，之后只有翻转才告警。 */
 function evaluateSegments(segResults) {
   const list = Array.isArray(segResults) ? segResults : [];
   let up = 0, down = 0, unknown = 0, brokenAt = null, latency = 0, hasLatency = false;
@@ -426,7 +432,7 @@ function evaluateSegments(segResults) {
     } else if (v === false) { down++; if (brokenAt == null) brokenAt = Number(r.index) || 0; }
     else unknown++;
   }
-  const state = down > 0 ? 'down' : (up > 0 ? 'up' : 'unknown');
+  const state = down > 0 ? 'down' : (up > 0 && unknown === 0 && up === list.length ? 'up' : 'unknown');
   return { state: state, up: up, down: down, unknown: unknown, brokenAt: brokenAt, latencyMs: hasLatency ? Math.round(latency) : null };
 }
 /** 状态机：连续 N 次失败才判中断、连续 M 次成功才判恢复（单次抖动不改状态）；

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo preload —— 向渲染层暴露 Web Shell IPC 桥（contextIsolation 下安全通信） */
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');

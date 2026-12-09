@@ -367,7 +367,7 @@ Three steps to a diagram:
 
 ### Linux (Kylin / servers)
 
-Build artifact: `dist/linux/nettopo-<version>-linux-x64.tar.gz` (cross-packed locally via `build/electron-builder-linux.yml`, `npmRebuild=false`, artifacts not committed).
+Build artifact: `dist/linux/网络拓扑管理软件-<version>.AppImage` plus `dist/linux/linux-unpacked/` (cross-packed locally via `build/electron-builder-linux.yml`, `npmRebuild=false`, artifacts not committed; no tar.gz is produced).
 
 - **root / sudo**: built-in fallback — the main process appends `--no-sandbox` automatically on Linux when `getuid()===0`; no manual flag needed.
 - **SUID sandbox error for normal users** (`chrome-sandbox is not configured correctly`): after unpacking run
@@ -515,14 +515,17 @@ nettopo/
 ├── shell.html         # Web Shell window (multi-tab terminal)
 ├── webview.html       # Device web-page window (multi-tab embedded browser)
 ├── electron-main.js   # Electron main process: windows, IPC bridges, event queue, tray
-├── preload.js         # Renderer↔main secure bridge (contextBridge)
+├── preload.js         # Main window secure bridge (contextBridge, full API)
+├── preload-shell.js   # Web Shell window bridge (shell session / secret crypto / AI helper only)
+├── preload-webview.js # Device page host window bridge (topoWeb only)
 ├── bump-version.js    # Unified version replacement (U.APP_VERSION → three HTMLs / package.json)
 ├── css/
 │   ├── style.css      # Main UI styles (light/dark)
 │   ├── shell.css      # Web Shell window styles
 │   └── webview.css    # Device web-page window styles
 ├── js/
-│   ├── util.js                   # Utilities, CSV, geometry, icons, types, neighbor parsing
+│   ├── util.js                   # Core utils: CSV, geometry, formatting, bandwidth, node geometry
+│   ├── util-*.js                 # Domain utils: types/icons, fields/rack, compliance/config, net/IP, discovery, deploy, IPAM, proto, planning, analysis
 │   ├── model.js                  # Header mapping, table<->graph, topology validation
 │   ├── layout.js                 # Force layout + rectangle collision (zero overlap)
 │   ├── render.js                 # SVG rendering, viewport, interactions, resize handles
@@ -530,7 +533,11 @@ nettopo/
 │   ├── pdf.js                    # PDF export (SVG rendering + hand-written generator)
 │   ├── i18n.js                   # UI language layer: zh/EN dictionaries (renderer)
 │   ├── shell.js                  # SSH/Telnet sessions, one-shot commands (main, pure Node)
+│   ├── shell-utils.js            # Shell pure utils: deploy gates/log names/SFTP paths/decoder
+│   ├── shell-sftp-methods.js     # ShellManager SFTP channel methods (prototype mixin)
+│   ├── shell-transports.js       # ShellManager SSH (ssh2) & Telnet (NAWS) transports (mixins)
 │   ├── monitor.js                # Device monitoring & collection (main, pure Node)
+│   ├── monitor-*.js              # Monitoring split: SNMP client, pure parsers, manager lifecycle/metrics/cycle/backup
 │   ├── maintenance.js            # Alert silence / maintenance windows (main, pure Node)
 │   ├── alert-deps.js             # Alert dependency suppression (main, pure Node)
 │   ├── alert-level.js            # Alert levels & graded sounds (shared, pure Node)
@@ -564,6 +571,9 @@ nettopo/
 │   ├── net-services.js           # Network services manager (main, pure Node)
 │   ├── ai-llm.js                 # AI analysis: LLM calls, SSE, history (main, pure Node)
 │   ├── shell-ui.js               # Web Shell window tabs/terminal logic
+│   ├── shell-pure.js             # Web Shell pure helpers: recording, diff, bookmarks, fuzzy match
+│   ├── shell-sftp.js             # Web Shell SFTP file panel (factory with session/tools ctx)
+│   ├── shell-ai.js               # Web Shell AI command assistant (NL → commands → mode)
 │   ├── webview-ui.js             # Device web-page window tabs/browser logic
 │   └── app.js                    # Main logic: UI, dialogs, undo, panels, import/export
 ├── lib/               # Bundled offline third-party libs: xlsx (SheetJS), xterm

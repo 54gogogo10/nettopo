@@ -1,3 +1,4 @@
+// @ts-check
 // 验证 electron-builder portable 单文件 exe 的功能
 'use strict';
 const puppeteer = require('puppeteer-core');

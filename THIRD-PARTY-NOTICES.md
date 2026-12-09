@@ -11,19 +11,23 @@
 | @xterm/xterm | 6.0.0 | MIT | Web Shell 终端 | `lib/LICENSE.xterm.txt` |
 | @xterm/addon-fit | 0.11.0 | MIT | 终端自适应尺寸 | `lib/LICENSE.xterm.txt` |
 | @xterm/addon-search | 手工内置 | MIT | 终端搜索 | `lib/LICENSE.addon-search.txt` |
-| Electron | 43.3.0 | MIT | 桌面运行时 | 产物内 `LICENSE.electron.txt` |
+| Electron | 43.9.1 | MIT | 桌面运行时 | 产物内 `LICENSE.electron.txt` |
 | Chromium 及其捆绑组件 | 随 Electron | BSD-3/Apache-2.0/MPL 等宽松许可 | 渲染引擎 | 产物内 `LICENSES.chromium.html` |
 | ssh2 | 1.17.0 | MIT | SSH/Telnet（Telnet 为本模块自实现） | `node_modules/ssh2/package.json`（licenses 字段） |
 | asn1（ssh2 依赖） | 0.2.x | MIT | SSH ASN.1 解析 | 随源分发 |
 | bcrypt-pbkdf（ssh2 依赖） | 1.x | BSD-3-Clause | SSH 密钥口令派生 | 随源分发 |
 | nan / cpu-features（ssh2 可选依赖） | — | MIT | 原生加速（可选，缺失时回落 JS 实现） | 随源分发 |
+| tweetnacl（ssh2 依赖，打包进 asar） | 0.14.5 | Unlicense | SSH 加密原语（Ed25519 等） | `node_modules/tweetnacl/package.json` |
+| safer-buffer（ssh2 依赖，打包进 asar） | 2.1.2 | MIT | Buffer API 兼容层 | `node_modules/safer-buffer/package.json` |
 
 ## 二、构建与开发依赖（不进入发行产物）
 
 | 组件 | 版本 | 许可证 | 用途 |
 |---|---|---|---|
-| electron-builder | 26.15.3 | MIT | 便携版打包（其捆绑的 NSIS/7-Zip/app-builder 等工具均为 zlib、MIT、Unlicense 类宽松许可） |
+| electron-builder | 26.18.0 | MIT | 便携版打包（其捆绑的 NSIS/7-Zip/app-builder 等工具均为 zlib、MIT、Unlicense 类宽松许可） |
 | @electron/fuses | 2.1.3 | MIT | Electron 运行时特性开关 |
+| TypeScript | 5.9.3 | Apache-2.0 | JSDoc/tsc 类型检查（不进入发行产物） |
+| @types/node | 22.20.7 | MIT | Node 类型声明（不进入发行产物） |
 | @xterm/xterm / @xterm/addon-fit（npm 源） | 6.0.0 / 0.11.0 | MIT | `lib/` 内置副本的升级来源 |
 
 ## 三、测试依赖（不进入发行产物）

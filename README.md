@@ -367,7 +367,7 @@
 
 ### Linux（麒麟/服务器）运行
 
-构建产物：`dist/linux/nettopo-<版本>-linux-x64.tar.gz`（本地用 `build/electron-builder-linux.yml` 交叉打包，`npmRebuild=false`，产物不入库）。
+构建产物：`dist/linux/网络拓扑管理软件-<版本>.AppImage` 与 `dist/linux/linux-unpacked/`（本地用 `build/electron-builder-linux.yml` 交叉打包，`npmRebuild=false`，产物不入库；不再生成 tar.gz）。
 
 - **root / sudo 运行**：已内置自动兜底——主进程检测到 Linux 且 `getuid()===0` 时自动追加 `--no-sandbox`，无需手动传参即可启动。
 - **普通用户启动报 SUID 沙箱错误**（`chrome-sandbox is not configured correctly`）：解包后执行
@@ -515,14 +515,17 @@ nettopo/
 ├── shell.html         # Web Shell 独立窗口（多标签终端）
 ├── webview.html       # 设备管理 Web 页窗口（多标签内嵌浏览器）
 ├── electron-main.js   # Electron 主进程（窗口管理、Shell/Web/监控 IPC、事件队列、托盘）
-├── preload.js         # 渲染层↔主进程安全桥（contextBridge）
+├── preload.js         # 主窗安全桥（contextBridge，全量 API）
+├── preload-shell.js   # Web Shell 窗安全桥（仅 Shell 会话 / 机密加解密 / 命令助手）
+├── preload-webview.js # 设备管理页宿主窗安全桥（仅 topoWeb 消息）
 ├── bump-version.js    # 版本号统一替换（U.APP_VERSION → 三份 HTML / package.json）
 ├── css/
 │   ├── style.css      # 主界面样式（明暗双主题）
 │   ├── shell.css      # Web Shell 窗口样式
 │   └── webview.css    # 设备管理页窗口样式
 ├── js/
-│   ├── util.js                 # 工具、CSV、几何、图标、类型注册表、数据清洗、邻居表解析、合规引擎
+│   ├── util.js                 # 通用工具核心：CSV、几何、格式化、带宽、节点几何、URL/克隆
+│   ├── util-*.js               # 分域工具：类型/图标、设备字段/机柜、合规/配置、网络/IP、发现/邻居、下发、IPAM、协议、规划、分析
 │   ├── model.js                  # 表头映射、表格⇄图转换、拓扑校验
 │   ├── layout.js                 # 力导向布局 + 矩形碰撞分离（零遮挡）
 │   ├── render.js                 # SVG 渲染、视口、交互、节点缩放手柄、定位脉冲
@@ -530,7 +533,11 @@ nettopo/
 │   ├── pdf.js                    # PDF 导出（SVG 渲染 + 手写 PDF 生成器）
 │   ├── i18n.js                   # 界面语言层（中英词典、回落、语言包导出导入，渲染层）
 │   ├── shell.js                  # SSH/Telnet 会话管理、一次性命令执行（主进程，纯 Node）
+│   ├── shell-utils.js            # Web Shell 纯工具：危险命令闸门/日志命名/SFTP 路径/编码器
+│   ├── shell-sftp-methods.js     # ShellManager 的 SFTP 通道方法（原型混入）
+│   ├── shell-transports.js       # ShellManager 的 SSH（ssh2）与 Telnet（NAWS）传输（原型混入）
 │   ├── monitor.js                # 后台监控：采集/探测/告警/备份/SNMP/温度/指标（主进程，纯 Node）
+│   ├── monitor-*.js              # 监控分域：SNMP 客户端/纯函数解析/MonitorManager 生命周期·指标·循环·备份
 │   ├── maintenance.js            # 告警静默 / 维护窗口（主进程，纯 Node）
 │   ├── alert-deps.js             # 告警依赖抑制（根因裁决与下游归并，主进程，纯 Node）
 │   ├── alert-level.js            # 告警等级与分级提示音（主进程/渲染层共用，纯 Node）
@@ -564,6 +571,9 @@ nettopo/
 │   ├── net-services.js           # 网络服务管理器（启停/编目/导入备份库，主进程，纯 Node）
 │   ├── ai-llm.js                 # AI 解析（LLM 调用/SSE 流式/提示词/分析记录，主进程，纯 Node）
 │   ├── shell-ui.js               # Web Shell 窗口标签/终端逻辑
+│   ├── shell-pure.js             # Web Shell 纯函数：录像解析/群发对比/书签清洗/模糊匹配
+│   ├── shell-sftp.js             # Web Shell SFTP 文件面板（工厂注入会话与工具）
+│   ├── shell-ai.js               # Web Shell AI 命令助手（自然语言 → 命令 → 权限模式执行）
 │   ├── webview-ui.js             # 设备管理页窗口标签/内嵌浏览器逻辑
 │   └── app.js                    # 主逻辑（UI、弹窗、撤销、面板、导入导出、监控配置）
 ├── lib/               # 内置离线第三方库：xlsx（SheetJS）、xterm + fit/search 插件（终端模拟器）

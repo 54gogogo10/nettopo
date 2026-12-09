@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 端口/线缆台账与 VLAN 一致性 —— 纯逻辑（渲染层经 globalThis.TopoPortLedger 使用，Node 测试直接 require）
  *
  * 数据来源：设备配置备份（description / link-type / access VLAN / trunk allowed VLAN / IP / shutdown）
@@ -59,8 +60,44 @@ function parseConfig(text, vendor) {
   const vlans = new Set();
   const stats = { interfaces: 0, lines: lines.length, ignoredVlanTokens: 0, vlanDefs: 0, l2: 0, l3: 0, shutdown: 0 };
   let cur = null;
-  const push = () => { if (cur) { interfaces.push(cur); stats.interfaces++; if (cur.shutdown) stats.shutdown++; if (cur.ip) stats.l3++; else if (cur.mode) stats.l2++; cur = null; } };
+  const push = () => {
+    if (cur) {
+      // 默认放行语义：trunk/hybrid 口**从未写过 allowed 列表**时，Cisco/H3C 默认放行全部 VLAN。
+      // 此前 trunkVlans 为空 + trunkAll=false 会被 checkVlans 当成「一个 VLAN 都不放行」，
+      // 与对端显式 allowed 10,20 比较就必然误报「缺少 10、20」。
+      if ((cur.mode === 'trunk' || cur.mode === 'hybrid') && !cur.trunkSpecified && !cur.trunkVlans.length && !cur.trunkAll) cur.trunkAll = true;
+      interfaces.push(cur); stats.interfaces++; if (cur.shutdown) stats.shutdown++; if (cur.ip) stats.l3++; else if (cur.mode) stats.l2++; cur = null;
+    }
+  };
   const isVendor = String(vendor || '').toLowerCase();
+  /** 应用一条 trunk 放行 VLAN 规格（华为 allow-pass / 思科 allowed vlan 共用）。
+   *  正确区分四种语义：无操作符=替换基线、add=并集、remove=差集、except=全集取补。
+   *  旧实现把 add|remove|except 三个词从 token 里直接删掉再当普通列表处理：
+   *  `allowed vlan 10,20,30` 后跟 `allowed vlan remove 20` 会得到 [20]（应为 10,30），
+   *  `except 20` 会得到 [20]（语义完全反转），进而触发 VLAN 一致性误报。 */
+  const applyVlanSpec = (text, fullLine) => {
+    if (!cur) return;
+    const parsed = parseVlanList(text);
+    stats.ignoredVlanTokens += parsed.invalid;
+    cur.trunkSpecified = true;
+    const opm = /\b(add|remove|except)\b/i.exec(String(fullLine));
+    const op = opm ? opm[1].toLowerCase() : '';
+    if (parsed.all) { cur.trunkAll = true; cur.trunkVlans = []; cur.trunkExcept = []; cur.trunkBase = true; return; }
+    if (op === 'except') { cur.trunkAll = true; cur.trunkVlans = []; cur.trunkExcept = parsed.list.slice(); cur.trunkBase = true; return; }
+    if (op === 'remove') {
+      // 基线是「全部」时 remove 记进例外表；否则从显式列表里剔除
+      if (!cur.trunkBase || cur.trunkAll) {
+        cur.trunkAll = true; cur.trunkBase = true;
+        for (const v of parsed.list) if (cur.trunkExcept.indexOf(v) < 0) cur.trunkExcept.push(v);
+        return;
+      }
+      cur.trunkVlans = cur.trunkVlans.filter(v => parsed.list.indexOf(v) < 0);
+      return;
+    }
+    if (!op) { cur.trunkVlans = []; cur.trunkExcept = []; cur.trunkAll = false; }
+    for (const v of parsed.list) if (cur.trunkVlans.indexOf(v) < 0) cur.trunkVlans.push(v);
+    cur.trunkBase = true;
+  };
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/\s+$/, '');
@@ -73,7 +110,7 @@ function parseConfig(text, vendor) {
       if (mi) {
         push();
         const name = mi[1].trim();
-        cur = { name, desc: '', mode: '', accessVlan: null, trunkVlans: [], trunkAll: false, nativeVlan: null, ip: '', mask: '', shutdown: false, rawLines: 0 };
+        cur = { name, desc: '', mode: '', accessVlan: null, trunkVlans: [], trunkAll: false, trunkExcept: [], trunkSpecified: false, nativeVlan: null, ip: '', mask: '', shutdown: false, rawLines: 0 };
         if (/^vlan-?if/i.test(name) || /^vlan\s*\d+/i.test(name)) cur.mode = 'routed';
         continue;
       }
@@ -102,23 +139,22 @@ function parseConfig(text, vendor) {
       cur.accessVlan = Number(m[1]); if (!cur.mode) cur.mode = 'access'; continue;
     }
     if ((m = /^port\s+trunk\s+(?:allow-pass|permit)\s+vlan\s+(.+)$/i.exec(t))) {
-      const p = parseVlanList(m[1]); cur.trunkAll = cur.trunkAll || p.all;
-      for (const v of p.list) if (cur.trunkVlans.indexOf(v) < 0) cur.trunkVlans.push(v);
-      stats.ignoredVlanTokens += p.invalid; if (!cur.mode) cur.mode = 'trunk'; continue;
+      applyVlanSpec(m[1], t);
+      if (!cur.mode) cur.mode = 'trunk';
+      continue;
     }
     if ((m = /^port\s+trunk\s+pvid\s+vlan\s+(\d+)$/i.exec(t))) { cur.nativeVlan = Number(m[1]); continue; }
     if ((m = /^port\s+hybrid\s+vlan\s+(.+)$/i.exec(t))) {
-      const p = parseVlanList(m[1]); cur.trunkAll = cur.trunkAll || p.all;
-      for (const v of p.list) if (cur.trunkVlans.indexOf(v) < 0) cur.trunkVlans.push(v);
-      if (!cur.mode) cur.mode = 'hybrid'; continue;
+      applyVlanSpec(m[1], t);
+      if (!cur.mode) cur.mode = 'hybrid';
+      continue;
     }
     if ((m = /^switchport\s+mode\s+(access|trunk)$/i.exec(t))) { cur.mode = m[1].toLowerCase(); continue; }
     if ((m = /^switchport\s+access\s+vlan\s+(\d+)$/i.exec(t))) { cur.accessVlan = Number(m[1]); if (!cur.mode) cur.mode = 'access'; continue; }
     if ((m = /^switchport\s+trunk\s+allowed\s+vlan\s+(.+)$/i.exec(t))) {
-      const p = parseVlanList(m[1]); cur.trunkAll = cur.trunkAll || p.all;
-      if (!/\badd\b/i.test(t)) cur.trunkVlans = [];
-      for (const v of p.list) if (cur.trunkVlans.indexOf(v) < 0) cur.trunkVlans.push(v);
-      stats.ignoredVlanTokens += p.invalid; if (!cur.mode) cur.mode = 'trunk'; continue;
+      applyVlanSpec(m[1], t);
+      if (!cur.mode) cur.mode = 'trunk';
+      continue;
     }
     if ((m = /^switchport\s+trunk\s+native\s+vlan\s+(\d+)$/i.exec(t))) { cur.nativeVlan = Number(m[1]); continue; }
     if (/^no\s+switchport$/i.test(t)) { cur.mode = 'routed'; continue; }
@@ -141,6 +177,7 @@ function parseConfig(text, vendor) {
 /** 接口名规范化（与 U.canonIfname 同口径的轻量版；模块不依赖 util，避免 Node 测试载入 DOM 依赖） */
 function canon(name) {
   const t = String(name == null ? '' : name).trim().toLowerCase().replace(/[\s_]/g, '');
+  /** @type {Array<[RegExp, string]>} */
   const M = [
     [/^tengigabitethernet/, 'xge'], [/^xgigabitethernet/, 'xge'], [/^10gigabitethernet/, 'xge'], [/^xge/, 'xge'], [/^te(?=\d)/, 'xge'],
     [/^fortygigabitethernet/, 'fge'], [/^40ge(?=\d)/, 'fge'], [/^fo(?=\d)/, 'fge'],
@@ -190,14 +227,24 @@ function checkVlans(devices, links) {
     const ai = (A.interfaces || []).find(x => canon(x.name) === canon(link.aIf));
     const bi = (B.interfaces || []).find(x => canon(x.name) === canon(link.bIf));
     if (!ai || !bi) continue;
-    // ② 两端 trunk allowed VLAN 不一致
-    if ((ai.mode === 'trunk' || ai.mode === 'hybrid') && (bi.mode === 'trunk' || bi.mode === 'hybrid')) {
-      if (!ai.trunkAll && !bi.trunkAll && (ai.trunkVlans.length || bi.trunkVlans.length)) {
-        const missA = bi.trunkVlans.filter(v => ai.trunkVlans.indexOf(v) < 0);
-        const missB = ai.trunkVlans.filter(v => bi.trunkVlans.indexOf(v) < 0);
+    // ② 两端 trunk allowed VLAN 不一致（尊重 all / except 语义：默认全放行的一侧不会「缺少」任何 VLAN）
+    const trunkLike = (it) => it && (it.mode === 'trunk' || it.mode === 'hybrid');
+    const trunkAllows = (it, v) => it.trunkAll ? !(Array.isArray(it.trunkExcept) && it.trunkExcept.indexOf(Number(v)) >= 0) : (Array.isArray(it.trunkVlans) && it.trunkVlans.indexOf(Number(v)) >= 0);
+    const hasVlanSpec = (it) => !!(it && (it.trunkAll || (Array.isArray(it.trunkVlans) && it.trunkVlans.length)));
+    if (trunkLike(ai) && trunkLike(bi)) {
+      if (hasVlanSpec(ai) && hasVlanSpec(bi) && !ai.trunkAll && !bi.trunkAll) {
+        const missA = bi.trunkVlans.filter(v => !trunkAllows(ai, v));
+        const missB = ai.trunkVlans.filter(v => !trunkAllows(bi, v));
         if (missA.length || missB.length) {
           add({ kind: 'trunk-mismatch', device: A.name, peer: B.name, ifName: ai.name, detail: A.name + ' ' + ai.name + ' 缺少 ' + (missA.length ? missA.slice(0, 10).join('、') : '无') + '；' + B.name + ' ' + bi.name + ' 缺少 ' + (missB.length ? missB.slice(0, 10).join('、') : '无') });
         }
+      }
+      // 拓扑登记的服务 VLAN：两端 trunk 都必须放行（含默认全放行与 except 例外）
+      if (link.aVlan && hasVlanSpec(ai) && !trunkAllows(ai, link.aVlan)) {
+        add({ kind: 'trunk-mismatch', device: A.name, peer: B.name, ifName: ai.name, detail: A.name + ' ' + ai.name + ' 未放行拓扑登记 VLAN ' + link.aVlan });
+      }
+      if (link.bVlan && hasVlanSpec(bi) && !trunkAllows(bi, link.bVlan)) {
+        add({ kind: 'trunk-mismatch', device: B.name, peer: A.name, ifName: bi.name, detail: B.name + ' ' + bi.name + ' 未放行拓扑登记 VLAN ' + link.bVlan });
       }
     }
     // ③ 拓扑登记 VLAN vs 配置 access VLAN
@@ -208,10 +255,10 @@ function checkVlans(devices, links) {
       add({ kind: 'topo-vlan', device: B.name, peer: A.name, ifName: bi.name, detail: '拓扑登记 VLAN ' + link.bVlan + '，设备配置为 access VLAN ' + bi.accessVlan });
     }
     // access 一侧的 VLAN 必须在 trunk 一侧放行
-    if (ai.accessVlan && (bi.mode === 'trunk' || bi.mode === 'hybrid') && !bi.trunkAll && bi.trunkVlans.length && bi.trunkVlans.indexOf(ai.accessVlan) < 0) {
+    if (ai.accessVlan && trunkLike(bi) && hasVlanSpec(bi) && !trunkAllows(bi, ai.accessVlan)) {
       add({ kind: 'access-not-allowed', device: B.name, peer: A.name, ifName: bi.name, detail: '对端 ' + A.name + ' ' + ai.name + ' 的 access VLAN ' + ai.accessVlan + ' 不在本端口 trunk 放行列表里' });
     }
-    if (bi.accessVlan && (ai.mode === 'trunk' || ai.mode === 'hybrid') && !ai.trunkAll && ai.trunkVlans.length && ai.trunkVlans.indexOf(bi.accessVlan) < 0) {
+    if (bi.accessVlan && trunkLike(ai) && hasVlanSpec(ai) && !trunkAllows(ai, bi.accessVlan)) {
       add({ kind: 'access-not-allowed', device: A.name, peer: B.name, ifName: ai.name, detail: '对端 ' + B.name + ' ' + bi.name + ' 的 access VLAN ' + bi.accessVlan + ' 不在本端口 trunk 放行列表里' });
     }
   }

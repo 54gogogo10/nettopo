@@ -1,6 +1,7 @@
+// @ts-check
 const puppeteer = require('puppeteer-core');
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', args: ['--disable-gpu', '--no-sandbox'] });
+  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-gpu', '--no-sandbox'] });
   const page = await browser.newPage();
   await page.goto('file:///D:/pi/top/nettopo/test/e2e.html', { waitUntil: 'load' });
   await new Promise(r => setTimeout(r, 300));

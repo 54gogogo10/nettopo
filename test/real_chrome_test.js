@@ -1,3 +1,4 @@
+// @ts-check
 // 真实可见 Chrome 窗口测试：file:// 与 http:// 两种方式
 'use strict';
 const puppeteer = require('puppeteer-core');

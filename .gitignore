@@ -5,11 +5,20 @@ dist/
 # 构建/诊断产物（保留打包配置）
 build/*
 !build/electron-builder.yml
+!build/electron-builder-linux.yml
 !build/afterPack.cjs
+!build/ensure-electron.cjs
 
 # 测试临时产物（保留脚本与用例）；smoke-*.js 为需桌面环境的本机冒烟诊断脚本（CI 不使用），不入库
 test/_chrome_profile/
 test/node_modules/
+test/_shots/
+test/_e2e-*.csv
+test/_e2e-*.json
+test/_e2e-*/
+/.trae-html-share-packages/
+# DSH 运行期生成的临时 REPL 脚本（不是项目文件）
+/.ptc-repl-*.js
 test/smoke-*.js
 test/*.png
 test/*.jpg

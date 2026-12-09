@@ -1,3 +1,4 @@
+// @ts-check
 /* ============================================================
  * NetTopo render.js —— SVG 渲染与交互（缩放/平移/拖拽/选中/命中）
  * ============================================================ */
@@ -38,6 +39,12 @@ class Renderer {
     this._panning = false;
     this.showLabels = true;      // 链路标注显示开关
     this.showSubnets = false;    // 子网分组显示开关
+    /** @type {any} 规划态视图（all | plan | actual，由 app 注入） */
+    this.planView = undefined;
+    /** @type {any} 直角布线开关（由 app 注入） */
+    this.orthoLinks = undefined;
+    /** @type {any} 每次 update 完成后的回调（由 app 注入） */
+    this.onAfterUpdate = undefined;
     this.subnetNames = {};       // 子网 -> 自定义名称
     this.downLinks = new Set();  // 故障链路 id 集合（模拟断链）
     this.linkStates = new Map(); // 链路连通性监测状态：linkId -> 'up'|'down'|'unknown'
@@ -65,92 +72,6 @@ class Renderer {
     this._bind();
     this.applyView();
   }
-
-
-
-  /* ---------- 视口 ---------- */
-  applyView() {
-    // 平移范围钳制，避免把画布拖丢后找不到图
-    this.pan.x = Math.max(-200000, Math.min(200000, this.pan.x));
-    this.pan.y = Math.max(-200000, Math.min(200000, this.pan.y));
-    const { x, y } = this.pan;
-    this.world.setAttribute('transform', `translate(${x} ${y}) scale(${this.zoom})`);
-    if (this.cb.onView) this.cb.onView(this.zoom);
-  }
-
-  toWorld(clientX, clientY) {
-    const r = this.svg.getBoundingClientRect();
-    return {
-      x: (clientX - r.left - this.pan.x) / this.zoom,
-      y: (clientY - r.top - this.pan.y) / this.zoom
-    };
-  }
-
-  setView(pan, zoom) {
-    this.pan = pan;
-    this.zoom = U.clamp(zoom, 0.12, 4); // 与 zoomBy 同一缩放范围（工程文件/本地存储可能含异常 zoom）
-    this.applyView();
-    this.update();
-  }
-
-  zoomBy(factor, cx, cy, soon) {
-    const r = this.svg.getBoundingClientRect();
-    // px/py 是 svg 本地坐标（pan 相对 svg 左上角）：显式传入时减 r.left 归一，缺省取画布中心
-    const px = cx != null ? cx - r.left : r.width / 2;
-    const py = cy != null ? cy - r.top : r.height / 2;
-    const nz = U.clamp(this.zoom * factor, 0.12, 4);
-    const k = nz / this.zoom;
-    this.pan.x = px - (px - this.pan.x) * k;
-    this.pan.y = py - (py - this.pan.y) * k;
-    this.zoom = nz;
-    this.applyView();
-    // 滚轮为指针级高频事件：视图变换即时生效，重绘合并到下一帧的几何档；
-    // 停滚 240ms 后跑一次全量档（区域层描边/标题随缩放重建等收尾；标注已与缩放解耦无需重排）
-    if (soon) {
-      this.updateSoon('geom');
-      clearTimeout(this._zoomSettle);
-      this._zoomSettle = setTimeout(() => { this._zoomSettle = null; this.updateSoon(); }, 240);
-    } else this.update();
-  }
-
-  fit() {
-    const b = this.bbox();
-    const r = this.svg.getBoundingClientRect();
-    if (!b) { this.setView({ x: 0, y: 0 }, 1); return; }
-    const m = 90;
-    const w = Math.max(b.w + m * 2, 200);
-    const h = Math.max(b.h + m * 2, 200);
-    const z = U.clamp(Math.min(r.width / w, r.height / h), 0.12, 1.4);
-    this.setView({
-      x: r.width / 2 - (b.x + b.w / 2) * z,
-      y: r.height / 2 - (b.y + b.h / 2) * z
-    }, z);
-  }
-
-  bbox() {
-    // 区域容器与文本框纳入外框（适应视图 / 导出取景都包含区域；文本框与导出链同口径）
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of this.nodes) {
-      if (this.isNodeHidden(n)) continue; // 隐藏终端不参与取景：适应视图不应为不可见节点缩出去
-      x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
-      x1 = Math.max(x1, n.x + n.w); y1 = Math.max(y1, n.y + n.h);
-    }
-    for (const r of this.regions || []) {
-      x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
-      x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
-    }
-    for (const t of this.texts || []) {
-      const tw = t.w || 160, th = t.h || 40;
-      x0 = Math.min(x0, t.x); y0 = Math.min(y0, t.y);
-      x1 = Math.max(x1, t.x + tw); y1 = Math.max(y1, t.y + th);
-    }
-    if (!this.nodes.length && !this.regions.length && !this.texts.length) return null;
-    if (x0 === Infinity) return null;
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }
-
-  /* ---------- 数据 ---------- */
-  /* ---------- defs（内置 + 自定义类型渐变） ---------- */
   _buildDefs() {
     const defs = U.$('#defs', this.svg);
     if (!defs) return;
@@ -189,6 +110,9 @@ class Renderer {
     this.sel = { kind: null, id: null };
     this.selIds = new Set();
     this.selLinkIds = new Set();
+    // 高亮类随旧元素消失：同步清空记录，否则菜单仍显示「已高亮」且拖动节点时单个高亮会"复活"
+    this.pathHl = null;
+    this.impactHl = null;
     this._buildDefs(); // 同步自定义类型的渐变
     // 平行链路分组（标注垂直错开）
     this._pairIdx = new Map();
@@ -470,7 +394,8 @@ class Renderer {
   }
   _renderUnderlay() {
     const u = this.underlay;
-    const sig = u ? [u.visible ? 1 : 0, u.x, u.y, u.w, u.h, u.opacity, u.locked ? 1 : 0, u.adjust ? 1 : 0, String(u.dataUrl || '').length, u.name].join('|') : '';
+    // 签名含 zoom：调整手柄尺寸按 12/zoom 折算，缩放后必须重建才能保持屏幕视觉大小稳定
+    const sig = u ? [u.visible ? 1 : 0, u.x, u.y, u.w, u.h, u.opacity, u.locked ? 1 : 0, u.adjust ? 1 : 0, String(u.dataUrl || '').length, u.name, this.zoom].join('|') : '';
     if (sig === this._underlaySig) return;
     this._underlaySig = sig;
     const layer = this.underlayLayer;
@@ -482,8 +407,10 @@ class Renderer {
       class: 'underlay' + (u.adjust && !u.locked ? ' adjust' : ''),
       x: u.x, y: u.y, width: Math.max(1, u.w), height: Math.max(1, u.h),
       opacity: Math.max(0.02, Math.min(1, u.opacity == null ? 1 : u.opacity)),
-      preserveAspectRatio: 'none', href: u.dataUrl, 'xlink:href': u.dataUrl  // 双写：老 WebKit 只认 xlink
+      preserveAspectRatio: 'none', href: u.dataUrl
     }, layer);
+    // 老 WebKit 只认 xlink:href：必须用 setAttributeNS（el 内部走 setAttribute，双写不生效）
+    try { img.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', u.dataUrl); } catch (e) { /* ignore */ }
     if (!(u.adjust && !u.locked)) return;
     // 缩放手柄（右下角）：屏幕等效尺寸随缩放折算，视觉大小稳定
     const hs = 12 / this.zoom;
@@ -549,6 +476,16 @@ class Renderer {
       const g = this.textEls.get(t.id);
       if (g) g.setAttribute('transform', `translate(${t.x} ${t.y}) scale(${tz})`);
     }
+    // 标注缓存失效：节点几何（拖拽 / 区域整体移动 / 力导向布局 / 手动缩放节点框）变化后必须重排，
+    // 否则标注留在旧坐标与连线脱节。旧实现只在 setData / LOD / 开关变化时失效，拖拽后不刷新。
+    let gsig = 0;
+    for (const n of this.nodes) {
+      gsig = (gsig * 31 + Math.round(Number(n.x) || 0) * 73856093
+        + Math.round(Number(n.y) || 0) * 19349663
+        + Math.round(Number(n.w) || 0) * 83492791
+        + Math.round(Number(n.h) || 0) * 2654435) | 0;
+    }
+    if (gsig !== this._labelGeoSig) { this._labelGeoSig = gsig; this._labelDirty = true; }
     const geom = U.linkGeom(this.nodes, this.links, { ortho: !!this.orthoLinks });
     // ---- 标注布局（量宽 + 防碰撞求解）：重活按需执行，结果缓存供渲染段复用 ----
     const SIZE = 11;
@@ -698,493 +635,61 @@ class Renderer {
 
   /* 更新 pdf/vsdx 风格三行标注不再需要 _setLabel，删除 */
   /* ---------- 选中 ---------- */
-  _syncSelClass() {
-    for (const [nid, g] of this.nodeEls) g.classList.toggle('selected', this.selIds.has(nid));
-    for (const [lid, g] of this.linkEls) g.classList.toggle('selected', this.selLinkIds.has(lid));
-    for (const [tid, g] of this.textEls) g.classList.toggle('selected', this.sel.kind === 'text' && this.sel.id === tid);
-    this._updateResizeHandle(); // 选中集变化即刷新缩放手柄（setData 清空选中后恢复选中时不走 update）
-  }
-
-  select(kind, id, opts) {
-    opts = opts || {};
-    if (kind === 'text') {
-      this.selIds.clear();
-      this.selLinkIds.clear();
-      this.sel = { kind: 'text', id };
-      this._syncSelClass();
-      return this.sel;
-    }
-    if (kind === 'node') {
-      this.selLinkIds.clear();
-      if (opts.multi) { // Ctrl/Cmd 点选：切换
-        if (this.selIds.has(id)) this.selIds.delete(id);
-        else this.selIds.add(id);
-        this.sel = { kind: 'node', id: this.selIds.size ? id : null };
-      } else if (opts.extend) { // Shift 点选：追加
-        this.selIds.add(id);
-        this.sel = { kind: 'node', id };
-      } else {
-        // 普通点击：若该节点已在多选中，保留多选（便于整体拖动）；否则单选
-        if (!this.selIds.has(id)) this.selIds = new Set([id]);
-        this.sel = { kind: 'node', id };
-      }
-      this._syncSelClass();
-      return this.sel;
-    }
-    if (kind === 'link') {
-      this.selIds.clear();
-      if (opts.multi) { // Ctrl 点选：切换
-        if (this.selLinkIds.has(id)) this.selLinkIds.delete(id);
-        else this.selLinkIds.add(id);
-        this.sel = { kind: 'link', id: this.selLinkIds.size ? id : null };
-      } else if (opts.extend) {
-        this.selLinkIds.add(id);
-        this.sel = { kind: 'link', id };
-      } else {
-        this.selLinkIds = new Set([id]);
-        this.sel = { kind: 'link', id };
-      }
-      this._syncSelClass();
-      return this.sel;
-    }
-    // 取消选择：清空全部（_syncSelClass 已把所有 selected 类移除，无需再逐个摘旧 this.sel）
-    this.selIds.clear();
-    this.selLinkIds.clear();
-    this._syncSelClass();
-    this.sel = { kind: null, id: null };
-    return this.sel;
-  }
-
-  clearSelect() { this.select(null, null); }
-
-  selectedNodes() { return [...this.selIds]; }
-
-  selectedLinks() { return [...this.selLinkIds]; }
-
-  /* ---------- 路径高亮 ---------- */
-  highlightPath(nodeIds, linkIds) {
-    this.clearPath();
-    this.clearImpact();
-    this.pathHl = { nodeIds: nodeIds || [], linkIds: linkIds || [] };
-    for (const id of nodeIds || []) { const g = this.nodeEls.get(id); if (g) g.classList.add('path-hl'); }
-    for (const id of linkIds || []) { const g = this.linkEls.get(id); if (g) g.classList.add('path-hl'); }
-  }
-
-  clearPath() {
-    this.pathHl = null;
-    for (const g of this.nodeEls.values()) g.classList.remove('path-hl');
-    for (const g of this.linkEls.values()) g.classList.remove('path-hl');
-  }
-
-  /* ---------- 故障影响高亮（受影响设备红色标注，与路径高亮互斥） ---------- */
-  highlightImpact(nodeIds) {
-    this.clearImpact();
-    this.clearPath();
-    this.impactHl = nodeIds || [];
-    for (const id of this.impactHl) { const g = this.nodeEls.get(id); if (g) g.classList.add('impact-hl'); }
-  }
-
-  clearImpact() {
-    this.impactHl = null;
-    for (const g of this.nodeEls.values()) g.classList.remove('impact-hl');
-  }
-
-  flash(kind, id) {
-    const map = kind === 'node' ? this.nodeEls : this.linkEls;
-    const g = map.get(id);
-    if (!g) return;
-    if (kind === 'node') {
-      // 定位脉冲：金色扩散圆环
-      const n = this.nodes.find(x => x.id === id);
-      if (!n) return;
-      const r = el('rect', {
-        class: 'ping', x: 0, y: 0, width: n.w, height: n.h, rx: 12,
-        fill: 'none', stroke: '#fbbf24', 'stroke-width': 3.5
-      }, g);
-      setTimeout(() => r.remove(), 1000);
-    } else {
-      g.classList.add('hover');
-      setTimeout(() => g.classList.remove('hover'), 900);
-    }
-  }
-
-  /* ---------- 事件绑定 ---------- */
-  _bind() {
-    const svg = this.svg;
-
-    svg.addEventListener('pointerdown', (e) => {
-      if (this.cb.onBgDown) this.cb.onBgDown(); // 点击画布时先隐藏悬停提示
-      if (e.button === 1) { e.preventDefault(); this._startPan(e); return; }
-      // 右键等非主键不启动任何拖拽/平移：Windows 的 contextmenu 在 mouseup 才触发，
-      // 右键按下后稍有移动会把设备拖走并在菜单弹出前产生一次错误移动
-      if (e.button !== 0) return;
-      // 节点缩放手柄（uiLayer 直挂 svg，不在任何 .node 组内）：优先于节点拖拽/画布平移拦截
-      if (e.target && e.target.classList && e.target.classList.contains('node-resize-handle')) {
-        e.preventDefault();
-        if (this.allowDrag) this._startNodeResize(e);
-        return;
-      }
-      const target = e.target.closest ? e.target.closest('.node, .link, .ann, .region') : null;
-      if (target) {
-        const kind = target.classList.contains('node') ? 'node'
-          : (target.classList.contains('ann') ? 'text'
-            : (target.classList.contains('region') ? 'region' : 'link'));
-        const id = target.getAttribute('data-id');
-        if (this.cb.onDown && this.cb.onDown(e, kind, id) === false) return;
-        if (kind === 'node' && this.allowDrag) {
-          this._startDrag(e, id);
-        } else if (kind === 'text' && this.allowDrag) {
-          this._startTextDrag(e, id);
-        } else if (kind === 'region' && this.allowDrag) {
-          this._startRegionDrag(e, id);
-        } else if (kind === 'link') {
-          // 连线仅选中，不拖拽不平移
-        } else {
-          this._startPan(e);
-        }
-      } else {
-        if (this.cb.onDown && this.cb.onDown(e, 'bg', null) === false) return;
-        if (e.shiftKey) { this._startBoxSelect(e); }
-        else this._startPan(e);
-      }
-    });
-
-    svg.addEventListener('dblclick', (e) => {
-      const target = e.target.closest ? e.target.closest('.node, .link, .ann, .region') : null;
-      if (!target) return;
-      const kind = target.classList.contains('node') ? 'node'
-        : (target.classList.contains('ann') ? 'text'
-          : (target.classList.contains('region') ? 'region' : 'link'));
-      this.cb.onDbl && this.cb.onDbl(kind, target.getAttribute('data-id'));
-    });
-
-    svg.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      const target = e.target.closest ? e.target.closest('.node, .link, .ann, .region') : null;
-      const kind = target
-        ? (target.classList.contains('node') ? 'node'
-          : (target.classList.contains('ann') ? 'text'
-            : (target.classList.contains('region') ? 'region' : 'link')))
-        : 'bg';
-      const id = target ? target.getAttribute('data-id') : null;
-      this.cb.onCtx && this.cb.onCtx(e, kind, id);
-    });
-
-    svg.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      // deltaMode 归一到像素：Firefox 滚轮为行单位（deltaMode=1，deltaY≈±3），按像素系数
-      // 计算每格仅 ~0.5% 缩放（本项目支持浏览器直接打开 index.html，此路径真实可达）
-      const dy = e.deltaMode === 1 ? e.deltaY * 33 : (e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY);
-      const f = Math.exp(-dy * 0.0016);
-      this.zoomBy(f, e.clientX, e.clientY, true);
-    }, { passive: false });
-
-    // hover 提示
-    svg.addEventListener('pointerover', (e) => {
-      const target = e.target.closest ? e.target.closest('.node, .link') : null;
-      if (!target) return;
-      const kind = target.classList.contains('node') ? 'node' : 'link';
-      this.cb.onHover && this.cb.onHover(e, kind, target.getAttribute('data-id'));
-    });
-    svg.addEventListener('pointerout', (e) => {
-      const target = e.target.closest ? e.target.closest('.node, .link') : null;
-      if (!target) return;
-      const kind = target.classList.contains('node') ? 'node' : 'link';
-      this.cb.onHoverOut && this.cb.onHoverOut(e, kind, target.getAttribute('data-id'));
-    });
-  }
-
-  _startDrag(e, id) {
-    const ids = this.selIds.has(id) && this.selIds.size > 1 ? [...this.selIds] : [id];
-    const orig = {};
-    // id→节点引用映射：move 热路径每帧对每个被拖节点线性 find 是 O(N²)，几百台多选拖拽明显掉帧
-    const byId = new Map(this.nodes.map(n => [n.id, n]));
-    for (const i of ids) {
-      const nn = byId.get(i);
-      if (nn) orig[i] = { x: nn.x, y: nn.y };
-    }
-    const first = byId.get(id);
-    if (!first) return;
-    const w = this.toWorld(e.clientX, e.clientY);
-    this._drag = { ids, dx: w.x - first.x, dy: w.y - first.y, moved: false, orig };
-    try { this.svg.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无活动指针时忽略 */ }
-    const move = (ev) => {
-      if (!this._drag) return;
-      const w2 = this.toWorld(ev.clientX, ev.clientY);
-      for (const i of this._drag.ids) {
-        const nn = byId.get(i);
-        if (!nn) continue;
-        const o = this._drag.orig[i];
-        // 偏移基准必须与 dx/dy 一致取「被抓取节点」（id）：取 ids[0] 时抓非首个选中节点，
-        // 第一次 move 就把整组平移 (orig[id]−orig[ids[0]])，跳变坐标还会入撤销栈并被持久化
-        nn.x = w2.x - this._drag.dx + (o.x - this._drag.orig[id].x);
-        nn.y = w2.y - this._drag.dy + (o.y - this._drag.orig[id].y);
-      }
-      const f0 = byId.get(id);
-      if (f0 && (Math.abs(f0.x - this._drag.orig[id].x) > 2 || Math.abs(f0.y - this._drag.orig[id].y) > 2)) this._drag.moved = true;
-      this.updateSoon('geom'); // 拖拽帧走几何档：标注防碰撞在大规模下是百毫秒级重活，松手再精排
-      this.cb.onDrag && this.cb.onDrag(id, f0 && f0.x, f0 && f0.y);
-    };
-    const up = (ev) => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', cancel);
-      const d = this._drag;
-      this._drag = null;
-      if (d && d.moved) { this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); } // 全量档：标注重排/区域计数
-    };
-    // 系统取消指针（触控笔接管/窗口失焦等）：同 up 收尾但不带点击语义，防 _drag 悬挂
-    const cancel = () => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', cancel);
-      const d = this._drag;
-      this._drag = null;
-      if (d && d.moved) { this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); }
-    };
-    svgElAdd(this.svg, 'pointermove', move);
-    svgElAdd(this.svg, 'pointerup', up);
-    svgElAdd(this.svg, 'pointercancel', cancel);
-  }
-
-  _startTextDrag(e, id) {
-    const t = this.texts.find(x => x.id === id);
-    if (!t) return;
-    const orig = { x: t.x, y: t.y };
-    const w = this.toWorld(e.clientX, e.clientY);
-    this._drag = { ids: [id], dx: w.x - t.x, dy: w.y - t.y, moved: false, orig: { [id]: orig } };
-    try { this.svg.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无活动指针时忽略 */ }
-    const move = (ev) => {
-      if (!this._drag) return;
-      const w2 = this.toWorld(ev.clientX, ev.clientY);
-      t.x = w2.x - this._drag.dx;
-      t.y = w2.y - this._drag.dy;
-      if (Math.abs(t.x - orig.x) > 2 || Math.abs(t.y - orig.y) > 2) this._drag.moved = true;
-      this.updateSoon('geom');
-    };
-    const up = (ev) => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', cancel);
-      const d = this._drag;
-      this._drag = null;
-      if (d && d.moved) this.updateSoon();
-      if (d && d.moved) this.cb.onDragEnd && this.cb.onDragEnd(id, true);
-    };
-    const cancel = () => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', cancel);
-      const d = this._drag;
-      this._drag = null;
-      if (d && d.moved) this.updateSoon();
-      if (d && d.moved) this.cb.onDragEnd && this.cb.onDragEnd(id, true);
-    };
-    svgElAdd(this.svg, 'pointermove', move);
-    svgElAdd(this.svg, 'pointerup', up);
-    svgElAdd(this.svg, 'pointercancel', cancel);
-  }
-
-  /* ---------- 节点手动缩放 ---------- */
-  /** 尺寸变化后重建单个节点 DOM（shape/图标/文字布局全部依赖 w/h）。
-   *  保持元素在 nodeLayer 中的次序与选中/高亮等运行时 class，拖拽缩放每帧调用 */
-  _rebuildNode(n) {
-    const old = this.nodeEls.get(n.id);
-    if (!old) { this._buildNode(n); return; }
-    const next = old.nextSibling;
-    old.remove();
-    this._buildNode(n); // append 到 nodeLayer 末尾
-    const g = this.nodeEls.get(n.id);
-    if (!g) return;
-    if (next) this.nodeLayer.insertBefore(g, next);
-    if (this.selIds.has(n.id)) g.classList.add('selected');
-    if (this.pathHl && this.pathHl.nodeIds && this.pathHl.nodeIds.includes(n.id)) g.classList.add('path-hl');
-    if (this.impactHl && this.impactHl.includes(n.id)) g.classList.add('impact-hl');
-  }
-
-  /** 手柄可见性与定位：仅「单选节点 + 允许拖拽」时显示在节点右下角。
-   *  尺寸取屏幕等效（除以 zoom），缩放画布时视觉大小稳定；update 与选中变化时刷新 */
-  _updateResizeHandle() {
-    const h = this._rsHandle;
-    if (!h) return;
-    const nid = (this.sel.kind === 'node' && this.selIds.size === 1) ? [...this.selIds][0] : null;
-    const n = nid ? this.nodes.find(x => x.id === nid) : null;
-    if (!n || !this.allowDrag) { h.setAttribute('display', 'none'); this._rsNodeId = null; return; }
-    const hs = 11 / this.zoom;
-    h.setAttribute('display', '');
-    h.setAttribute('x', (n.x + n.w - hs / 2).toFixed(1));
-    h.setAttribute('y', (n.y + n.h - hs / 2).toFixed(1));
-    h.setAttribute('width', hs);
-    h.setAttribute('height', hs);
-    h.setAttribute('rx', hs / 4);
-    this._rsNodeId = n.id;
-  }
-
-  _startNodeResize(e) {
-    const id = this._rsNodeId;
-    const n = id ? this.nodes.find(x => x.id === id) : null;
-    if (!n) return;
-    this.cb.onNodeResizeStart && this.cb.onNodeResizeStart(id);
-    const start = this.toWorld(e.clientX, e.clientY);
-    const o = { w: Number(n.w) > 0 ? Number(n.w) : U.NODE_W, h: Number(n.h) > 0 ? Number(n.h) : U.NODE_H };
-    let moved = false;
-    try { this.svg.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无活动指针时忽略 */ }
-    const move = (ev) => {
-      const p = this.toWorld(ev.clientX, ev.clientY);
-      let w = o.w + (p.x - start.x), h = o.h + (p.y - start.y);
-      // Shift 等比：取宽高两侧中较大的缩放比例（向外扩优先），保证拖拽方向手感一致
-      if (ev.shiftKey && o.w > 0 && o.h > 0) {
-        const k = Math.max(w / o.w, h / o.h);
-        w = o.w * k; h = o.h * k;
-      }
-      // 下限与 sanitizeGraph 口径一致（40/24），上限防误拖出整屏巨框
-      w = U.clamp(Math.round(w), 40, 2000);
-      h = U.clamp(Math.round(h), 24, 2000);
-      if (w === n.w && h === n.h) return;
-      n.w = w; n.h = h;
-      n.sized = true; // 手动尺寸：此后改名/管理地址变化不再自动改写宽高
-      moved = true;
-      this._rebuildNode(n);
-      this.updateSoon('geom'); // 链路端点按节点矩形边计算，须随尺寸刷新（几何档；松手全量精排标注）
-      this.cb.onNodeResize && this.cb.onNodeResize(id, w, h);
-    };
-    const finish = () => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', finish);
-      svgElRemove(this.svg, 'pointercancel', finish);
-      if (moved) { this.updateSoon(); this.cb.onNodeResizeEnd && this.cb.onNodeResizeEnd(id, true); }
-    };
-    svgElAdd(this.svg, 'pointermove', move);
-    svgElAdd(this.svg, 'pointerup', finish);
-    svgElAdd(this.svg, 'pointercancel', finish);
-  }
-
-  /* ---------- 区域整体拖动（含框内设备/文本框，几何包含按拖拽开始时判定） ---------- */
-  _startRegionDrag(e, id) {
-    const r = this.regions.find(x => x.id === id);
-    if (!r) return;
-    const w0 = this.toWorld(e.clientX, e.clientY);
-    const insideN = this.nodes
-      .filter(n => n.x + n.w / 2 > r.x && n.x + n.w / 2 < r.x + r.w && n.y + n.h / 2 > r.y && n.y + n.h / 2 < r.y + r.h)
-      .map(n => ({ n, dx: n.x - r.x, dy: n.y - r.y }));
-    const insideT = (this.texts || [])
-      .filter(t => t.x > r.x && t.x < r.x + r.w && t.y > r.y && t.y < r.y + r.h)
-      .map(t => ({ t, dx: t.x - r.x, dy: t.y - r.y }));
-    const dx0 = w0.x - r.x, dy0 = w0.y - r.y;
-    const rx0 = r.x, ry0 = r.y; // 拖拽起点：moved 按累计位移判定（与节点拖动 orig 口径一致），慢速拖动不漏判
-    let moved = false;
-    try { this.svg.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无活动指针时忽略 */ }
-    const move = (ev) => {
-      const w2 = this.toWorld(ev.clientX, ev.clientY);
-      const nx = w2.x - dx0, ny = w2.y - dy0;
-      if (!moved && (Math.abs(nx - rx0) > 2 || Math.abs(ny - ry0) > 2)) moved = true;
-      r.x = nx; r.y = ny;
-      for (const it of insideN) { it.n.x = nx + it.dx; it.n.y = ny + it.dy; }
-      for (const it of insideT) { it.t.x = nx + it.dx; it.t.y = ny + it.dy; }
-      // 区域框本体直接改 transform 跟随（几何档跳过区域层重建，避免每帧 O(区域×节点) 的内点重算）
-      const rel = this.regionEls.get(id);
-      if (rel) rel.setAttribute('transform', `translate(${nx} ${ny})`);
-      this.updateSoon('geom');
-      this.cb.onDrag && this.cb.onDrag(id, r.x, r.y);
-    };
-    const up = (ev) => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', cancel);
-      if (moved) {
-        this.updateSoon(); // 全量档：区域层重建（内点计数/描边随缩放）与标注重排
-        this.cb.onDragEnd && this.cb.onDragEnd(id, true);
-      } else {
-        // 单击区域（未拖动）：等同点击空白，取消选中
-        this.cb.onBgClick && this.cb.onBgClick(this.toWorld(ev.clientX, ev.clientY), ev);
-      }
-    };
-    // pointercancel：只收尾（已产生的位移入撤销栈），不带单击语义
-    const cancel = () => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', cancel);
-      if (moved) { this.updateSoon(); this.cb.onDragEnd && this.cb.onDragEnd(id, true); }
-    };
-    svgElAdd(this.svg, 'pointermove', move);
-    svgElAdd(this.svg, 'pointerup', up);
-    svgElAdd(this.svg, 'pointercancel', cancel);
-  }
-
-  /* ---------- Shift 拖拽框选 ---------- */
-  _startBoxSelect(e) {
-    const w0 = this.toWorld(e.clientX, e.clientY);
-    if (!this._boxRect) {
-      this._boxRect = el('rect', { class: 'box-sel', x: 0, y: 0, width: 0, height: 0 }, this.world);
-    }
-    // capture：拖出窗口外松开时 svg 也能收到 pointerup/pointercancel，防框选矩形残留与监听器泄漏
-    try { this.svg.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无活动指针时忽略 */ }
-    const move = (ev) => {
-      const w1 = this.toWorld(ev.clientX, ev.clientY);
-      const x = Math.min(w0.x, w1.x), y = Math.min(w0.y, w1.y);
-      this._boxRect.setAttribute('x', x);
-      this._boxRect.setAttribute('y', y);
-      this._boxRect.setAttribute('width', Math.abs(w1.x - w0.x));
-      this._boxRect.setAttribute('height', Math.abs(w1.y - w0.y));
-    };
-    const stop = () => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', stop);
-      if (this._boxRect) { this._boxRect.remove(); this._boxRect = null; }
-    };
-    const up = (ev) => {
-      stop();
-      const w1 = this.toWorld(ev.clientX, ev.clientY);
-      const x0 = Math.min(w0.x, w1.x), y0 = Math.min(w0.y, w1.y);
-      const x1 = Math.max(w0.x, w1.x), y1 = Math.max(w0.y, w1.y);
-      if (Math.hypot(w1.x - w0.x, w1.y - w0.y) < 4) { this.cb.onBgClick && this.cb.onBgClick(w1, ev); return; }
-      const ids = this.nodes
-        .filter(n => !this.isNodeHidden(n) && n.x < x1 && n.x + n.w > x0 && n.y < y1 && n.y + n.h > y0)
-        .map(n => n.id);
-      if (!ids.length) { this.select(null, null); this.cb.onBoxSelect && this.cb.onBoxSelect([]); return; }
-      this.selLinkIds.clear(); // 与 select('node') 同口径：框选设备后旧连线高亮须清（否则高亮集与 Delete 目标不符）
-      this.selIds = new Set(ids);
-      this.sel = { kind: 'node', id: ids[ids.length - 1] };
-      this._syncSelClass();
-      this.cb.onBoxSelect && this.cb.onBoxSelect(ids);
-    };
-    svgElAdd(this.svg, 'pointermove', move);
-    svgElAdd(this.svg, 'pointerup', up);
-    svgElAdd(this.svg, 'pointercancel', stop);
-  }
-
-  _startPan(e) {
-    this._panning = true;
-    this.svg.classList.add('panning');
-    try { this.svg.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无活动指针时忽略 */ }
-    const sx = e.clientX, sy = e.clientY;
-    const ox = this.pan.x, oy = this.pan.y;
-    const move = (ev) => {
-      this.pan.x = ox + (ev.clientX - sx);
-      this.pan.y = oy + (ev.clientY - sy);
-      this.applyView();
-    };
-    const stop = () => {
-      svgElRemove(this.svg, 'pointermove', move);
-      svgElRemove(this.svg, 'pointerup', up);
-      svgElRemove(this.svg, 'pointercancel', stop);
-      this.svg.classList.remove('panning');
-      this._panning = false;
-    };
-    const up = (ev) => {
-      stop();
-      const moved = Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4;
-      if (!moved) this.cb.onBgClick && this.cb.onBgClick(this.toWorld(ev.clientX, ev.clientY), ev);
-    };
-    svgElAdd(this.svg, 'pointermove', move);
-    svgElAdd(this.svg, 'pointerup', up);
-    svgElAdd(this.svg, 'pointercancel', stop);
-  }
+  /** @returns {any} */
+  applyView(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  toWorld(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  setView(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  zoomBy(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  fit(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  bbox(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _syncSelClass(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  select(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  clearSelect(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  selectedNodes(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  selectedLinks(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  highlightPath(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  clearPath(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  highlightImpact(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  clearImpact(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  flash(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _bind(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _startDrag(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _startTextDrag(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _rebuildNode(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _updateResizeHandle(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _startNodeResize(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _startRegionDrag(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _startBoxSelect(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
+  /** @returns {any} */
+  _startPan(...args) { throw new Error('由 render-view.js / render-interact.js 注入'); }
 }
 
-function svgElAdd(svg, name, fn) { svg.addEventListener(name, fn); }
-function svgElRemove(svg, name, fn) { svg.removeEventListener(name, fn); }
+// 视口/选中与指针交互按域混入（脚本顺序见 index.html，工厂在实例化前完成装配）
+global.TopoRenderView(Renderer, { U, el });
+global.TopoRenderInteract(Renderer, { U, el });
 
 global.TopoRender = Renderer;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

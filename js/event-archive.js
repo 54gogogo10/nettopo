@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 监控事件时间线归档 —— 纯 Node（主进程使用，可单测；不依赖 Electron）
  *
  * 要解决的问题：事件时间线只存内存、主进程重启即丢——同链路的在线率（SLA）、容量趋势、
@@ -104,7 +105,11 @@ class EventArchive {
     const list = this.events.map(normalizeEvent).filter(Boolean).slice(-this.maxEvents);
     const tmp = this.file + '.tmp-' + process.pid;
     try {
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, events: list }), 'utf8');
+      const fd = fs.openSync(tmp, 'w');
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ v: 1, events: list }), 'utf8');
+        try { fs.fsyncSync(fd); } catch (e2) { /* 不支持时忽略 */ }
+      } finally { try { fs.closeSync(fd); } catch (e2) { /* ignore */ } }
       fs.renameSync(tmp, this.file);
       this._dirty = false;
       this._retryFails = 0;

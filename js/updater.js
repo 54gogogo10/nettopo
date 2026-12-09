@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 在线升级器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 升级源：GitHub Releases（54gogogo10/nettopo）。发布约定：
  *   - tag/版本：v1.0.0-<YYYYMMDD><字母>（与 package.json / U.APP_VERSION 同源）
@@ -128,8 +129,9 @@ function psQuote(s) {
 function _psStartRetry(exePath) {
   return [
     'Start-Sleep -Seconds 2',
+    '$started = $false',
     'foreach ($j in 1..10) {',
-    '  try { Start-Process -FilePath ' + psQuote(exePath) + ' -ErrorAction Stop; break }',
+    '  try { Start-Process -FilePath ' + psQuote(exePath) + ' -ErrorAction Stop; $started = $true; break }',
     '  catch { Start-Sleep -Seconds 1 }',
     '}'
   ];
@@ -151,7 +153,10 @@ function buildRestartScript(exePath, oldPath) {
     'if ($ready) {',
     ..._psStartRetry(exePath),
     '  Start-Sleep -Seconds 8',
-    '  Remove-Item -LiteralPath ' + psQuote(oldPath) + ' -Force',
+    // 只有新版真的起来了才删旧版备份：杀软/权限/依赖导致启动全失败时，旧 exe 是唯一可回滚资产，
+    // 无条件删除会让用户既没有运行中的程序、也没有旧版可恢复（此前正是无条件 Remove-Item）。
+    '  if ($started) { Remove-Item -LiteralPath ' + psQuote(oldPath) + ' -Force }',
+    '  else { Write-Output ("新版启动失败，已保留旧版本供回滚：" + ' + psQuote(oldPath) + ') }',
     '}'
   ].join('\n');
 }
@@ -183,7 +188,9 @@ function buildSwapScript(exePath, newPath, oldPath) {
     '  }',
     ..._psStartRetry(exePath),
     '  Start-Sleep -Seconds 8',
-    '  Remove-Item -LiteralPath ' + psQuote(oldPath) + ' -Force -ErrorAction SilentlyContinue',
+    // 同 restart 脚本：启动失败时保留旧版备份（可人工改名回滚），不静默删除
+    '  if ($started) { Remove-Item -LiteralPath ' + psQuote(oldPath) + ' -Force -ErrorAction SilentlyContinue }',
+    '  else { Write-Output ("新版启动失败，已保留旧版本供回滚：" + ' + psQuote(oldPath) + ') }',
     '} else {',
     '  Remove-Item -LiteralPath ' + psQuote(newPath) + ' -Force -ErrorAction SilentlyContinue',
     '}'
@@ -191,7 +198,7 @@ function buildSwapScript(exePath, newPath, oldPath) {
 }
 
 class Updater extends EventEmitter {
-  /** @param opts { repo, currentVersion, platform, updateDir, exePath, isPackaged } */
+  /** @param {Record<string, any>} opts */
   constructor(opts) {
     super();
     opts = opts || {};
@@ -419,6 +426,14 @@ class Updater extends EventEmitter {
     }
     const stamp = Date.now();
     const oldPath = exePath + '.old-' + stamp;
+    const newPath = exePath + '.new-' + stamp;
+    // 先把新包完整复制到同目录 .new（不触碰运行中的 exe）：复制中途崩溃/断电最多留下半个 .new，
+    // 旧 exe 与安装位置保持完好。旧快路径直接 copyFileSync 覆盖原路径，中途失败会留下无法启动的截断 exe。
+    try {
+      fs.copyFileSync(this.pendingFile, newPath);
+    } catch (e) {
+      return { ok: false, error: '程序目录不可写（' + String((e && e.code) || e) + '），请到发布页手动安装', manual: true };
+    }
     // 快路径：Windows 允许改名普通运行中映像（句柄随文件名）；便携版启动器会锁自身映像（EBUSY）
     let renamed = false;
     try {
@@ -427,11 +442,13 @@ class Updater extends EventEmitter {
     } catch (e) { /* 转慢路径 */ }
     if (renamed) {
       try {
-        fs.copyFileSync(this.pendingFile, exePath);
+        // 同卷改名 = 原子替换：新包要么完整就位，要么原样留在 .new，不存在「写了一半」的中间态
+        fs.renameSync(newPath, exePath);
       } catch (e) {
-        // 复制失败必须回滚改名，否则当前 exe“消失”
+        // 换入失败必须回滚改名，否则当前 exe“消失”
         try { fs.renameSync(oldPath, exePath); } catch (e2) { /* ignore */ }
-        return { ok: false, error: '升级包复制失败：' + String((e && e.code) || e), manual: true };
+        try { fs.unlinkSync(newPath); } catch (e2) { /* ignore */ }
+        return { ok: false, error: '升级包换入失败：' + String((e && e.code) || e), manual: true };
       }
       try {
         // 不用 detached：CREATE_NEW_PROCESS_GROUP 会让 powershell -Command 静默秒退（真机实测）；
@@ -445,13 +462,7 @@ class Updater extends EventEmitter {
       }
       return { ok: true, restart: true };
     }
-    // 慢路径：新包预置为同目录 .new-<stamp>（不触碰运行中的文件），退出后由辅助脚本换入
-    const newPath = exePath + '.new-' + stamp;
-    try {
-      fs.copyFileSync(this.pendingFile, newPath);
-    } catch (e) {
-      return { ok: false, error: '程序目录不可写（' + String((e && e.code) || e) + '），请到发布页手动安装', manual: true };
-    }
+    // 慢路径：.new 已预置（不触碰运行中的文件），退出后由辅助脚本轮询文件锁再换入
     try {
       // 同快路径：不用 detached（见上），防止辅助脚本静默秒退
       const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', buildSwapScript(exePath, newPath, oldPath)],

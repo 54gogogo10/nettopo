@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 全库字节配额 —— 纯 Node（主进程使用，可单测；不依赖 Electron）
  *
  * 要解决的问题：数据保留策略碎片化——Syslog/Trap 有全库字节配额（超限丢档计数），

@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 内置 NetFlow / IPFIX 收集器 —— 主进程纯 Node 模块（不依赖 Electron）
  * 用途：局域网设备配置 netflow 导出目标指向本机（华为/H3C ip netstream export、思科 ip flow-export
  *       destination、Linux softflowd/fprobe）后，接收流量记录回答「这条链路上的流量到底是谁发给谁」——
@@ -243,6 +244,7 @@ class NetflowServer extends EventEmitter {
     this.agg = new Map();            // "src>dst proto sport>dport" → {bytes, pkts, flows, first, last, exporter}
     this.stats = { pkts: 0, flows: 0, droppedFlows: 0, rateLimited: 0, badPkts: 0, templates: 0, exporters: 0 };
     this._winStart = 0; this._winCount = 0;
+    this._rateByIp = new Map(); // 来源 IP 独立限速窗口（防单源挤占全局配额）
   }
 
   /** 启动监听。hosts 为地址数组（同端口按地址各绑一个套接字；缺省全部网卡）。部分地址绑定
@@ -305,10 +307,15 @@ class NetflowServer extends EventEmitter {
 
   _onPacket(msg, rinfo) {
     if (!this.socks.length || !msg || msg.length > MAX_PKT) return;
-    // 简单滑窗限速：1 秒窗口内超过 maxPps 的包丢弃并计数
+    // 滑窗限速：全局窗口 + 按来源独立窗口（单个洪泛导出器不能挤掉其它设备的流记录）
     const now = Date.now();
+    const src = String((rinfo && rinfo.address) || '').replace(/^::ffff:/, '') || '?';
+    let rf = this._rateByIp.get(src);
+    if (!rf || now - rf.win >= 1000) { rf = { win: now, n: 0 }; this._rateByIp.set(src, rf); }
+    if (++rf.n > this.maxPps) { this.stats.rateLimited++; this.stats.rateLimitedByIp = (this.stats.rateLimitedByIp || 0) + 1; return; }
+    if (this._rateByIp.size > 2048) { for (const k of [...this._rateByIp.keys()].slice(0, 1024)) this._rateByIp.delete(k); }
     if (now - this._winStart >= 1000) { this._winStart = now; this._winCount = 0; }
-    if (++this._winCount > this.maxPps) { this.stats.rateLimited++; return; }
+    if (++this._winCount > this.maxPps * 10) { this.stats.rateLimited++; return; }
     const exporter = String((rinfo && rinfo.address) || '');
     let r;
     try { r = parseNetflowPacket(msg, exporter, this.tmpl); } catch (e) { this.stats.badPkts++; return; }
@@ -322,7 +329,9 @@ class NetflowServer extends EventEmitter {
       this.seq++;
       const item = Object.assign({ seq: this.seq, ts: now, exporter, version: r.version }, rec);
       this.ring.push(item);
-      if (this.ring.length > MAX_RING) this.ring.splice(0, this.ring.length - MAX_RING);
+      // 批量裁剪（每 500 条一次）：逐条 splice(0,1) 每次搬移 5000 个指针，默认 500 包/秒 × 200 记录
+      // 就是每秒十万次数组搬移；放宽到 MAX_RING+500 再一次性剪，摊销成本可忽略且内存仍有界
+      if (this.ring.length > MAX_RING + 500) this.ring.splice(0, this.ring.length - MAX_RING);
       // 五元组聚合（会话视图 / TopN）
       const key = rec.src + '>' + rec.dst + ' ' + protoName(rec.proto) + ' ' + (rec.sport || 0) + '>' + (rec.dport || 0);
       const cur = this.agg.get(key) || { src: rec.src, dst: rec.dst, proto: protoName(rec.proto), sport: rec.sport || 0, dport: rec.dport || 0, bytes: 0, pkts: 0, flows: 0, first: now, last: now, exporter };
@@ -333,8 +342,9 @@ class NetflowServer extends EventEmitter {
       this.agg.set(key, cur);
       exporters.add(exporter);
     }
-    if (this.agg.size > MAX_SESSIONS) {
-      // 超限清最旧 1/4（按 last 升序淘汰）：丢历史不丢语义
+    if (this.agg.size > MAX_SESSIONS + 2048) {
+      // 批量淘汰：超限 2048 条才排序一次，按 last 升序清最旧 1/4（丢历史不丢语义）。
+      // 逐条超限即全量排序（65536 项）在洪泛下是持续 CPU 税
       const entries = [...this.agg.entries()].sort((a, b) => a[1].last - b[1].last);
       for (let i = 0; i < Math.floor(entries.length / 4); i++) this.agg.delete(entries[i][0]);
     }

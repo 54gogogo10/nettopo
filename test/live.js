@@ -1,3 +1,4 @@
+// @ts-check
 /* NetTopo 真机集成测试（test/live.js）
  * ---------------------------------------------------------------------------
  * 与 test/run-tests.js（纯逻辑 + 协议级 mock）和 test/e2e.js（无头浏览器界面）互补：
@@ -46,6 +47,7 @@ const { ConfigBackupStore } = require('../js/config-backup.js');
 const { NetServices } = require('../js/net-services.js');
 const { scanPorts } = require('../js/diag.js');
 require('../js/util.js');
+for (const f of ['util-types', 'util-device', 'util-config', 'util-net', 'util-discover', 'util-deploy', 'util-ipam', 'util-proto', 'util-plan', 'util-analysis']) require('../js/' + f + '.js');
 const U = globalThis.TopoUtil;
 
 // ---------------------------------------------------------------- 参数
@@ -62,6 +64,7 @@ const CFG = {
   rootPass: process.env.NETTOPO_LAB_ROOT_PASS || process.env.NETTOPO_LAB_PASS || 'a',
   keep: hasFlag('keep') || !!process.env.NETTOPO_LAB_KEEP,
   skipSetup: hasFlag('skip-setup') || !!process.env.NETTOPO_LAB_SKIP_SETUP,
+  clientNet: argVal('client-net', process.env.NETTOPO_LAB_CLIENT_NET || ''),
   only: argVal('only', process.env.NETTOPO_LAB_ONLY || ''),
   timeoutMs: Number(argVal('timeout', '20000')),
   // 发布端口（与 test/live-lab.sh 的 PUB_* 基址一致，也与文档里的放行命令一致）
@@ -115,7 +118,7 @@ let inventory = null;
 async function provision(conn) {
   line('[lab] 部署实验环境（多台 FRR 设备 + sshd + snmpd + telnet vty）…');
   return lab.provision(conn, {
-    host: CFG.host, rootPass: CFG.rootPass, script: path.join(__dirname, 'live-lab.sh'),
+    host: CFG.host, rootPass: CFG.rootPass, clientNet: CFG.clientNet, script: path.join(__dirname, 'live-lab.sh'),
     onLine: (l) => line('      ' + l)
   });
 }
@@ -156,6 +159,8 @@ const ourAddress = (conn, hosts) => lab.ourAddress(conn, hosts);
 // 同样是 lab-lib 的薄封装：shell 在 main 里创建后再注入
 let shell = null;
 let devH = null;
+/** 控制通道与测试机地址（在 main 里赋值；供 hostRun 与 B7/D 使用） */
+let connGlobal = null, ourIpGlobal = '';
 const devRun = (dev, cmd, waitMs) => devH.devRun(dev, cmd, waitMs);
 const devCli = (dev, cmd, waitMs) => devH.devCli(dev, cmd, waitMs);
 /** 在实验宿主机上执行命令（控制通道；返回形态与 runOneShot 一致，便于复用 joined） */
@@ -487,6 +492,7 @@ async function groupMonitor(devs, d1, d2, monitor) {
   // B8 链路流量叠加：用真实 ifTable 两轮采样算利用率
   {
     // 速率要两次采样差值：挑一个「已带速率」的样本（waitUntil 只回布尔，样本自己存下来）
+    /** @type {any} 最近一轮 ifTable 样本（含接口速率） */
     let rate = null;
     await waitUntil(() => {
       const arr = events.iftraffic.filter(x => (x.ifs || []).some(f => f.in != null || f.out != null));
@@ -615,7 +621,11 @@ async function groupBackup(devs, d1, monitor, store) {
 async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound) {
   section(GROUPS[3][1]);
   const P = CFG.ports;
+  // 监听地址必须显式设为全部网卡：NetServices 默认只绑 127.0.0.1（安全默认），
+  // 设备在 netns/局域网里连 ourIp 的端口会永远收不到（此前 D 组用例即使防火墙放行也全红）。
+  // 本实验环境是一次性隔离的测试网段，显式暴露是测试意图。
   const applied = await netSvc.applyConfig({
+    listen: ['0.0.0.0'],
     tftp: { enabled: true, port: P.tftp },
     ftp: { enabled: true, port: P.ftp, username: 'labftp', password: 'LabPass123', pasvMin: P.ftpPasvMin, pasvMax: P.ftpPasvMax, overwrite: true },
     syslog: { enabled: true, port: P.syslog, tcp: true, alert: { enabled: true, severity: null, keywords: ['NETTOPO-LIVE-IF-DOWN'], cooldownSec: 3 } },
@@ -701,6 +711,7 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
   else {
     const newPort = P.syslog + 1;
     const a2 = await netSvc.applyConfig({
+      listen: ['0.0.0.0'],
       tftp: { enabled: true, port: P.tftp },
       ftp: { enabled: true, port: P.ftp, username: 'labftp', password: 'LabPass123', pasvMin: P.ftpPasvMin, pasvMax: P.ftpPasvMax, overwrite: true },
       syslog: { enabled: true, port: newPort, tcp: true, alert: { enabled: false, severity: null, keywords: [], cooldownSec: 3 } },
@@ -733,6 +744,4 @@ async function groupDiag(devs, d1) {
   ok(tcp.some(r => r.port === devs[1].sshPort && r.open), '第二台设备管理面独立可达（多设备场景）');
 }
 
-// 供 B7/D 使用：控制通道与测试机地址（在 main 里赋值）
-let connGlobal = null, ourIpGlobal = '';
 
