@@ -80,7 +80,14 @@ module.exports = async function run() {
   const coreSrc = fs.readFileSync(path.join(root, 'js/app-core.js'), 'utf8');
   ok(/defineFeature\s*\(/.test(coreSrc) && /features,\s*\n\s*defineFeature/.test(coreSrc), 'app-core 暴露 TopoApp.defineFeature');
 
-  // 另外两个页面的脚本清单同样不能丢文件
+  // 另外两个页面的脚本清单同样不能丢文件，且顺序固定（拆分脚本被误删时运行时才会缺模块）
+  const EXPECTED_SHELL_SCRIPTS = [
+    'js/shell-pure.js', 'js/shell-sftp.js', 'js/shell-replay.js', 'js/shell-connect.js',
+    'js/shell-bookmarks.js', 'js/shell-buttons.js', 'js/shell-cast.js', 'js/shell-palette.js',
+    'js/shell-ai.js', 'js/shell-ui.js'
+  ];
+  eq(htmlScripts('shell.html').join(','), EXPECTED_SHELL_SCRIPTS.join(','), 'shell.html 脚本清单与顺序符合契约');
+  eq(htmlScripts('webview.html').join(','), 'js/util.js,js/webview-ui.js', 'webview.html 脚本清单符合契约');
   for (const page of ['shell.html', 'webview.html']) {
     const scripts = htmlScripts(page);
     ok(scripts.length > 0 && scripts.every(f => fs.existsSync(path.join(root, f))), page + ' 脚本清单完整');

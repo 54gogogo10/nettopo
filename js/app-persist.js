@@ -59,15 +59,21 @@ saveGraph.flush = () => {
       // 底图必须落盘：单图纸工程没有 sheets，缺这一项刷新后底图就永久消失；
       // 多图纸工程活动页的底图在 sheets[sheetIdx].underlay（restoreGraph 优先取它），
       // 顶层再存一份会让单张 6MB 底图序列化两遍、白白撑爆 localStorage 配额
-      underlay: (state.sheets && state.sheets.length) ? null : state.underlay,
+      // 「调整底图」是临时编辑态：落盘前强制关闭，刷新/重开工程后底图不再吃画布指针事件
+      underlay: (state.sheets && state.sheets.length) ? null
+        : (state.underlay ? Object.assign({}, state.underlay, { adjust: false }) : null),
       pan: renderer.pan,
       zoom: renderer.zoom,
       // 活动页在 sheets 里的 nodes/links/texts/regions 用占位数组：顶层已是同一份数据的本体，
       // 原样写入会把整页数据序列化两遍（千节点级多页工程单次落盘多出约一倍字节）；
       // restoreGraph 恢复时会把顶层活动数据回填到活动页（act.nodes = state.nodes），语义等价
-      sheets: state.sheets.map((sp, i) => i === state.sheetIdx
-        ? Object.assign({}, sp, { nodes: [], links: [], texts: [], regions: [] })
-        : sp),
+      sheets: state.sheets.map((sp, i) => {
+        const out = i === state.sheetIdx
+          ? Object.assign({}, sp, { nodes: [], links: [], texts: [], regions: [] })
+          : Object.assign({}, sp);
+        if (out.underlay) out.underlay = Object.assign({}, out.underlay, { adjust: false });
+        return out;
+      }),
       sheetIdx: state.sheetIdx,
       sheetSeq: state.sheetSeq,
       orthoLinks: state.orthoLinks,
@@ -185,12 +191,15 @@ function restoreGraph() {
         act.nodes = state.nodes; act.links = state.links; act.texts = state.texts;
         act.regions = state.regions;
         // 底图取活动页那一份（多图纸各页独立；写回活动页与 switchSheet 同口径）
+        // 「调整底图」是临时编辑态：落盘/恢复时一律关闭，否则刷新后底图继续吃画布指针事件
         state.underlay = U.sanitizeUnderlay(act.underlay);
+        if (state.underlay) state.underlay.adjust = false;
         act.underlay = state.underlay;
       }
       refreshSheets(); // 页签栏须随 sheets 重建：启动序列的 refreshSheets 先于 restoreGraph 执行，此刻 sheets 仍为空——不补则刷新后页签栏隐藏、他页不可达（与 applyProjectData 同口径）
     } else {
       state.underlay = U.sanitizeUnderlay(d.underlay);   // 单图纸：取顶层（saveGraph 已写入）
+      if (state.underlay) state.underlay.adjust = false; // 调整模式不跨会话保留
     }
     renderer.showLabels = state.showLabels;
     renderer.hideTerminals = state.hideTerminals;

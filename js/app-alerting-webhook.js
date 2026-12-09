@@ -95,7 +95,10 @@ function openWebhookConfig() {
     // secret 三态：有输入 → 提交明文（落盘前主进程加密）；留空且已设置 → 不提交（保持不变）；点过「移除」→ 提交空串
     if (secretInput) webhook.secret = secretInput;
     else if (clearSecret) webhook.secret = '';
-    try { await bridge.setWebhook(webhook); } catch (e) { toast('保存失败：' + String((e && e.message) || e)); return; }
+    let saved = null;
+    try { saved = await bridge.setWebhook(webhook); } catch (e) { toast('保存失败：' + String((e && e.message) || e)); return; }
+    // 主进程在 safeStorage 不可用 / settings.json 写盘失败时返回 {ok:false}：不能提示“已保存”
+    if (!saved || saved.ok === false) { toast('保存失败：' + ((saved && saved.error) || '未知错误')); return; }
     close();
     toast(webhook.enabled ? '已保存：' + alertLevelName(webhook.minLevel) + '及以上告警将外发到 Webhook' : '已保存：告警外发已关闭');
   };

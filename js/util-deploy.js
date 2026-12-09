@@ -60,8 +60,14 @@ U.deploySegments = (line) => {
       let prev = '', guard = 0;
       while (prev !== seg && guard++ < 8) {
         prev = seg;
+        // 先剥包装命令，再剥选项：sudo 的带参选项（-u root / -g wheel / --user=root / -uroot）
+        // 必须连同参数一起剥掉，否则 `sudo -u root reboot` 会被归一成 `root reboot`，
+        // 禁止/告警清单按片段行首锚定就漏检了（选项表见 sudo(8)）。
         seg = seg.replace(/^(?:sudo|do|vtysh|nt-cli)\b\s*/i, '')        // 包装命令（可能叠加）
-          .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')      // -c / --command
+          .replace(/^--(?:user|group|prompt|close-from|login-class|role|type|other-user|chdir|chroot)(?:=\S+|\s+\S+)\s*/, '') // sudo 带参长选项
+          .replace(/^--[A-Za-z][A-Za-z0-9-]*(?:=\S+)?\s*/, '')       // --user=root / --command
+          .replace(/^-[ugpChtrUTDR](?:#\S+|\s*\S+)\s*/, '')        // sudo 带参短选项（含 -uroot）
+          .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')      // 其它无参短/长选项
           .replace(/^[^A-Za-z0-9/._-]+/, '')                          // $( ` ( { 等前缀
           .replace(/[^A-Za-z0-9/._-]+$/, '')                          // ) ` } 等后缀
           .trim();

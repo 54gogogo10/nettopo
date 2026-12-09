@@ -113,11 +113,16 @@
       s.term.write('\r\n\x1b[90m' + bannerText(info.text) + '\x1b[0m\r\n');
     }
     // 首次连接：弹出指纹确认（TOFU），用户确认后由主进程放行握手
-    if (state === 'fingerprint' && info.host) showFingerprintConfirm(info);
-    // 会话在确认框还开着时已失败（握手超时/连接中断）：关掉确认框，避免用户对着一个已死会话点「信任」
+    if (state === 'fingerprint' && info.host) showFingerprintConfirm(info, sid0(s));
+    // 会话在确认框还开着时已失败（握手超时/连接中断）：关掉该会话的确认框，避免用户对着一个已死会话点「信任」。
+    // 连接错误事件本身不带 host，必须用会话 meta 的 host:port/sid 归属判断——否则任一会话报错
+    // 都会误关另一台正在等待确认的主机（它的 trustFingerprint 永远不会被调用，只能等握手超时）。
     if (state === 'error') {
       const m = $('#fpModal');
-      if (m && (!info.host || m.dataset.host === String(info.host))) {
+      const host = String((s.meta && s.meta.host) || info.host || '');
+      const modalSid = m ? String(m.dataset.sid || '') : '';
+      const sameSession = !!m && (modalSid && sid0(s) ? modalSid === String(sid0(s)) : (!host || m.dataset.host === host));
+      if (sameSession) {
         const next = fpQueue.shift();
         m.remove();
         if (next) showFingerprintConfirm(next);
@@ -127,13 +132,15 @@
   // 并发首连（对多台新设备同时发起连接）时，第二个指纹事件到达时确认框还在——直接丢弃会让
   // 该会话在主进程侧永远等不到 trustFingerprint，直到 12s 握手超时失败。排队依次展示。
   const fpQueue = [];
-  function showFingerprintConfirm(info) {
+  function showFingerprintConfirm(info, sid) {
+    if (sid) info.__sid = sid; // 排队后仍能记住归属会话（错误事件关闭确认框时用）
     if ($('#fpModal')) { fpQueue.push(info); return; } // 已有确认框：排队，关闭后依次展示
     const root = $('#modalRoot');
     const ov = document.createElement('div');
     ov.id = 'fpModal';
     ov.className = 'overlay';
     ov.dataset.host = String(info.host || '');
+    ov.dataset.sid = String(info.__sid || '');
     ov.innerHTML = `
       <div class="modal sh-dialog" role="dialog" aria-modal="true">
         <h3>首次连接 · 确认主机指纹</h3>
@@ -162,7 +169,7 @@
       for (let i = fpQueue.length - 1; i >= 0; i--) {
         if (bookmarksApi.fpKeyOf(fpQueue[i].host, fpQueue[i].port) === bookmarksApi.fpKeyOf(info.host, info.port)) fpQueue.splice(i, 1);
       }
-      if (fpQueue.length) showFingerprintConfirm(fpQueue.shift());
+      if (fpQueue.length) { const next = fpQueue.shift(); showFingerprintConfirm(next, next.__sid); }
     }
   }
   function applyEnd(s, reason) {

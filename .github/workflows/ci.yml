@@ -32,6 +32,11 @@ jobs:
           node-version: 22
       - name: 安装依赖
         run: npm ci
+      # typecheck 覆盖 test/ 下的 e2e/GUI 脚本，它们 require('puppeteer-core')：
+      # 该依赖只声明在 test/package.json，不装会让 tsc 报 TS2307（CI 在干净 checkout 上必红）。
+      - name: 安装测试依赖（e2e/GUI 脚本类型检查用）
+        run: npm ci
+        working-directory: test
       - name: 语法检查（覆盖全部主进程/渲染层/测试脚本）
         shell: bash
         run: |

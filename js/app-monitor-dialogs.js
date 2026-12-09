@@ -582,15 +582,27 @@ function openMonitorConfig(id) {
     };
     const enabled = ov.querySelector('#monEnable').checked;
     const notify = ov.querySelector('#monNotify').checked;
-    if (bridge.setSettings) { try { await bridge.setSettings(notify); } catch (e) {} }
-    if (bridge.setTray) { try { await bridge.setTray(ov.querySelector('#monTray').checked); } catch (e) {} }
+    // 通知/托盘设置写盘失败会返回 {ok:false}：静默忽略会让用户以为已开启，重启后回默认
+    if (bridge.setSettings) {
+      let r = null;
+      try { r = await bridge.setSettings(notify); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+      if (r && r.ok === false) { toast('保存通知设置失败：' + (r.error || '未知错误')); return; }
+    }
+    if (bridge.setTray) {
+      let r = null;
+      try { r = await bridge.setTray(ov.querySelector('#monTray').checked); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+      if (r && r.ok === false) { toast('保存托盘设置失败：' + (r.error || '未知错误')); return; }
+    }
     // 维护窗口：勾选时校验时段格式后保存（保存失败不阻断监控配置）
     if (bridge.maintenanceSet) {
       const mwOn = ov.querySelector('#monMwOn').checked;
       const mwFrom = ov.querySelector('#monMwFrom').value;
       const mwTo = ov.querySelector('#monMwTo').value;
       if (mwOn && (!mwFrom || !mwTo)) { toast('维护窗口需填写起止时间（HH:MM）'); return; }
-      try { await bridge.maintenanceSet({ deviceId: id, window: { enabled: mwOn, from: mwFrom, to: mwTo } }); } catch (e) {}
+      try {
+        const r = await bridge.maintenanceSet({ deviceId: id, window: { enabled: mwOn, from: mwFrom, to: mwTo } });
+        if (r && r.ok === false) toast('维护窗口未保存：' + (r.error || '未知错误')); // 不阻断监控配置，但必须告知
+      } catch (e) { toast('维护窗口未保存：' + String((e && e.message) || e)); }
     }
     close();
     await applyMonitor(id, cfg, enabled);

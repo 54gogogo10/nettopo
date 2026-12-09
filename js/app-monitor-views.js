@@ -210,7 +210,13 @@ function openMonitorLogs(devicePreset) {
     dateSel.value = h.date;
     renderNav();
     rawContent = '';
-    try { const r = await bridge.logsRead(h.device, h.date, h.file); if (r && r.ok) { rawContent = r.content; rawTruncated = !!r.truncated; } } catch (e) { rawContent = ''; }
+    // 与文件点击同口径的竞态守卫：搜索命中读取期间用户又点了左侧文件时，旧响应不得覆盖新文件内容
+    const my = ++readJob;
+    try {
+      const r = await bridge.logsRead(h.device, h.date, h.file);
+      if (my !== readJob) return;
+      if (r && r.ok) { rawContent = r.content; rawTruncated = !!r.truncated; }
+    } catch (e) { if (my !== readJob) return; rawContent = ''; }
     renderFileWithTarget(h.line);
   };
   const jumpTo = (pos) => {

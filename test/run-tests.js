@@ -8,6 +8,8 @@
  * 共享沙箱、断言计数与助手见 test/unit/_harness.js。
  */
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const H = require('./unit/_harness');
 
 // 顺序与原 test/run-tests.js 的段落顺序保持一致（异步用例依赖前序模块状态）
@@ -36,6 +38,14 @@ const DOMAINS = [
 ];
 
 (async () => {
+  // 守卫：unit 目录下新增的 *.test.js 必须登记到 DOMAINS，否则该域从未执行却仍全绿
+  const listed = new Set(DOMAINS.map(d => d.replace('./unit/', '')));
+  const onDisk = fs.readdirSync(path.join(__dirname, 'unit')).filter(f => f.endsWith('.test.js'));
+  const unlisted = onDisk.filter(f => !listed.has(f));
+  if (unlisted.length) {
+    console.error('！！以下测试域未登记到 test/run-tests.js 的 DOMAINS：' + unlisted.join('、') + ' ！！');
+    process.exit(1);
+  }
   for (const f of DOMAINS) {
     try {
       await require(f)();

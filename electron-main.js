@@ -1402,6 +1402,9 @@ ipcMain.handle('shell:reconnect', (e, p) => {
   if (!shellSender(e)) return { ok: false, error: 'forbidden' };
   const sid = String((p && p.id) || '');
   if (!/^s\d+$/.test(sid)) return { ok: false, error: '无效会话' };
+  // 只允许重连 Web Shell 自己的 ui 会话：与 shell:data/resize/close 的归属校验同口径，
+  // 防被注入的窗口强制重连后台监控/采集会话（打断备份、重复 bootstrap）
+  if (!shellUiSession(sid)) return { ok: false, error: 'forbidden' };
   return shell.reconnect(sid);
 });
 /** IPC 的 shell:data/resize/close 只允许操作 Web Shell 窗口自己的 UI 会话。
@@ -1732,7 +1735,21 @@ ipcMain.handle('monitor:webhook-test', async (e, p) => {
 });
 /* 端到端链路连通性监测：任务载荷由渲染层（js/link-path.js）算好，主进程只调度探测并回推结果。
  * 状态与历史只存内存——链路任务是「运行态」，重启后由渲染层按工程配置重新下发（与监控任务同口径）。 */
-ipcMain.handle('link:start', (e, p) => monitorGuard(e) ? linkMon.start(p || {}) : { ok: false, error: 'forbidden' });
+ipcMain.handle('link:start', async (e, p) => {
+  if (!monitorGuard(e)) return { ok: false, error: 'forbidden' };
+  // 设备模式会从段起点设备执行 ping（复用统一凭据库的 credId 解出明文口令）：
+  // 与 monitor:start / shell:oneshot / deploy:run 同一道跨主机确认闸门，否则被注入的
+  // 渲染层可拿已存凭据向任意 host 发起 SSH，把口令送给对方。
+  const task = p || {};
+  const segs = Array.isArray(task.segments) ? task.segments : [];
+  for (const s of segs) {
+    const from = s && s.from;
+    if (!from || !from.credId) continue;
+    const gate = await ensureCredHost({ host: from.host, port: from.port, credId: from.credId }, '链路监测');
+    if (!gate.ok) return { ok: false, error: gate.error };
+  }
+  return linkMon.start(task);
+});
 ipcMain.handle('link:stop', (e, p) => monitorGuard(e) ? linkMon.stop((p && p.key) || p) : { ok: false, error: 'forbidden' });
 ipcMain.handle('link:stop-all', (e) => monitorGuard(e) ? linkMon.stopAll() : { ok: false, error: 'forbidden' });
 ipcMain.handle('link:status', (e) => monitorGuard(e) ? linkMon.status() : { ok: false, error: 'forbidden', items: [] });
@@ -1883,11 +1900,14 @@ ipcMain.handle('monitor:maintenance-set', (e, p) => {
   const w = (p && p.window && typeof p.window === 'object') ? p.window : { enabled: false };
   const r = maintenance.setWindow(deviceId, w);
   if (!r) return { ok: false, error: '时间格式无效（需 HH:MM）' };
-  // 全量持久化维护窗口配置（手动静默不落盘）
+  // 全量持久化维护窗口配置（手动静默不落盘）：写盘失败必须如实上报，
+  // 否则界面显示已保存、重启后静默期失效
   try {
     loadAppSettings().maintenanceWindows = maintenance.snapshotWindows();
-    saveAppSettings();
-  } catch (err) { /* 落盘失败不影响本次运行 */ }
+    if (!saveAppSettings()) return { ok: false, error: '维护窗口写入设置失败（磁盘只读或文件被占用），重启后不会保留', window: maintenance.getWindow(deviceId) };
+  } catch (err) {
+    return { ok: false, error: '维护窗口写入设置失败：' + String((err && err.message) || err), window: maintenance.getWindow(deviceId) };
+  }
   return { ok: true, window: maintenance.getWindow(deviceId) };
 });
 
@@ -2159,7 +2179,7 @@ function safeLogComponent(name, allowDate) {
   name = String(name || '');
   /* 同 net-services._resolveFile 口径拒 ':'（NTFS 交替数据流 / c: 跨盘形态）；纵深防御，
    * 后续还有 date 正则与 startsWith(resolve) 边界终判兜底 */
-  if (!name || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('..') >= 0 || name.indexOf(':') >= 0 || name.length > 120) return null;
+  if (!name || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('..') >= 0 || name.indexOf(':') >= 0 || name.length > 200) return null;
   if (allowDate && !LOG_DIR_RE.test(name)) return null;
   return name;
 }
@@ -2169,7 +2189,9 @@ ipcMain.handle('monitor:logs-tree', async (e) => {
   // （监控采集、托盘、全部 IPC 一起排队）。改用 fs.promises，语义与返回结构保持不变。
   const fsp = require('fs').promises;
   const base = monitor.logBaseDir;
-  const LOG_FILE_RE = /^(?:[\u4e00-\u9fa5A-Za-z0-9_.-]+)_(?:[\u4e00-\u9fa5A-Za-z0-9_.-]+)(?:_\d{8}_\d{6}(?:_\d+)?)?\.log$/;
+  // 与 monitor-parse.sanitizeFilename 的清洗口径对齐：设备名可含中文全角括号/间隔号等，
+  // 只要不含路径分隔符、':'、控制字符且以 .log 结尾即可（旧白名单过窄，这类日志永远列不出）
+  const LOG_FILE_RE = /^[^\\/:*?"<>|\u0000-\u001f\u007f]{1,200}\.log$/;
   const devices = [];
   let names = [];
   try { names = await fsp.readdir(base); } catch (err) { names = []; }
@@ -2213,7 +2235,7 @@ ipcMain.handle('monitor:logs-read', (e, p) => {
   const device = safeLogComponent(p && p.device, false);
   const date = safeLogComponent(p && p.date, true);
   const file = safeLogComponent(p && p.file, false);
-  if (!device || !date || !file || !/^[\u4e00-\u9fa5A-Za-z0-9_.-]+\.log$/.test(file)) return { ok: false, error: '非法的日志文件路径' };
+  if (!device || !date || !file || !/^[^\\/:*?"<>|\u0000-\u001f\u007f]{1,200}\.log$/.test(file)) return { ok: false, error: '非法的日志文件路径' };
   const fs = require('fs');
   const full = monitor.logBaseDir + path.sep + device + path.sep + date + path.sep + file;
   // 边界终判：device/date/file 均已过 safeLogComponent 白名单，纵深兜底拼接结果仍在日志库内

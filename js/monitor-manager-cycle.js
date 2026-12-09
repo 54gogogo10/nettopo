@@ -307,10 +307,14 @@ module.exports = (MonitorManager) => {
       let out = '';
       let finished = false;
       const fin = (ok) => { if (!finished) { finished = true; try { child.kill(); } catch (e) {} done(ok); } };
+      // Windows 会把路由器的「无法访问目标主机」回包算成收到回复并以 0 退出，只看退出码会误判在线；
+      // 与 diag.pingEvidenceAlive 同口径：明确失败文本优先，成功看 TTL/time/rtt 证据。
+      const FAIL_RE = /(?:unreachable|无法访问目标主机|目标主机不可达|Request\s+timed\s+out|请求超时|100%\s*(?:packet\s+)?loss|100%\s*丢失)/i;
+      const OK_RE = /(?:TTL=|ttl=|time[=<]|rtt)/i;
       const t2 = setTimeout(() => fin(false), 4000);
-      child.stdout.on('data', (d) => { out += d.toString(); if (/TTL=|ttl=|time=|time<|rtt/i.test(out)) fin(true); });
+      child.stdout.on('data', (d) => { out += d.toString(); if (OK_RE.test(out) && !FAIL_RE.test(out)) fin(true); });
       child.on('error', () => fin(false));
-      child.on('close', (code) => { clearTimeout(t2); fin(code === 0); });
+      child.on('close', (code) => { clearTimeout(t2); fin(code === 0 && !FAIL_RE.test(out)); });
       child.stdout.on('end', () => clearTimeout(t2));
       return;
     }

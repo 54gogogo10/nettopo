@@ -796,6 +796,9 @@ module.exports = async function run() {
             sock.write(cmd + '\r\nPassword is EchoSecret7 here\r\n<SW1>');
           } else if (cmd === 'page-cmd') {
             sock.write(cmd + '\r\nfirst page line\r\n---- More ----'); // 等空格翻页
+          } else if (cmd === 'flood-cmd') {
+            // 恶意/异常设备：长时间不输出换行，半行缓冲会无界增长（回归：按 256KB 强制断行）
+            sock.write(cmd + '\r\n' + 'X'.repeat(2 * 1024 * 1024) + '\r\n<SW1>');
           } else {
             sock.write('\r\n<SW1>');
           }
@@ -834,6 +837,14 @@ module.exports = async function run() {
         ok(rMask.ok === true && rMask.outputs.length === 1, 'runOneShot：打码用例采集成功');
         ok(!JSON.stringify(rMask.outputs).includes('EchoSecret7'), 'runOneShot：设备回显的口令已打码（明文不回渲染层）');
         ok(rMask.outputs[0].text.includes('******'), 'runOneShot：打码留痕为 ******');
+        // 半行缓冲上限：2MB 无换行输出必须被强制断行后仍能入捕获窗（旧实现整行超限直接丢弃）
+        const rFlood = await mgr.runOneShot({
+          protocol: 'telnet', host: '127.0.0.1', port, username: 'admin',
+          commands: ['flood-cmd'],
+          waitMs: 400, cmdTimeoutMs: 6000, readyTimeoutMs: 4000
+        });
+        ok(rFlood.ok === true && rFlood.outputs.length === 1, 'runOneShot：无换行超长输出采集不失败');
+        ok(rFlood.outputs[0].text.length > 100000, 'runOneShot：无换行超长输出按 256KB 断行后仍被捕获（' + rFlood.outputs[0].text.length + ' 字符）');
       } finally {
         for (const s of socks) s.destroy();
         await new Promise((res) => { server.close(res); setTimeout(res, 500); });
@@ -877,7 +888,10 @@ module.exports = async function run() {
       // 包装绕过：清单逐**片段**比对（do/sudo/分隔符/绝对路径/命令替换），见 U.deploySegments
       const DANGER_WRAP = ['do reload', 'sudo reboot', '/sbin/reboot', 'x; reload', 'a && reboot',
         'vtysh -c "write erase"', 'do erase startup-config', 'sudo rm -rf /etc', 'do write erase',
-        'do format flash:', 'do shutdown -h now', '`reboot`', '$(reboot)'];
+        'do format flash:', 'do shutdown -h now', '`reboot`', '$(reboot)',
+        // sudo 带参选项：选项参数必须连同选项一起剥掉，否则 `-u root reboot` 归一成 `root reboot` 漏检
+        'sudo -u root reboot', 'sudo -g wheel reload', 'sudo -uroot reboot', 'sudo --user=root reboot',
+        'sudo -n -u root reboot', 'sudo --user root reboot'];
       for (const bad of DANGER_WRAP) {
         const gb = U.checkChangeSet([bad]);
         ok(gb.ok === false && /禁止下发/.test(gb.error || ''), '闸门：包装写法硬拒绝——' + bad);
@@ -898,6 +912,7 @@ module.exports = async function run() {
         eq(mismatch, 0, '闸门：渲染层与主进程禁止清单口径一致（' + (DANGER_WRAP.length + LEGIT_KEEP.length + 3 + cs.length) + ' 条对照零分歧）');
       }
       eq(U.deploySegments('sudo vtysh -c "write erase" ; reload').join('|'), 'write erase|reload', '闸门：分段归一化（剥包装/引号/分隔符）');
+      eq(U.deploySegments('sudo -u root reboot').join('|'), 'reboot', '闸门：sudo 带参选项（-u root）归一化后仍命中禁止清单');
       // 多 -c 包装：第二个 -c 之后的危险命令同样要拆出来参与比对（旧实现只剥行首 -c，直接漏检）
       for (const bad of ['vtysh -c "configure terminal" -c "reload"', 'nt-cli -c "conf t" -c "write erase"',
         'sudo vtysh --command "configure terminal" --command "reboot"']) {

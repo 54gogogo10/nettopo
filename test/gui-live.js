@@ -199,7 +199,10 @@ async function waitTermSearch(cdp, q, ms) {
     const devRun = (dev, cmd, waitMs) => devH.devRun(dev, cmd, waitMs);
 
     // ---- 启动应用（独立 userData，避免污染真实配置） ----
-    const appExe = path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe');
+    // Electron 可执行文件名随平台不同：Windows 为 electron.exe，Linux/macOS 为 electron
+    // （macOS 实际在 Electron.app/Contents/MacOS 下，gui-live 目前只在 Windows/Linux 使用）。
+    const appExe = path.join(root, 'node_modules', 'electron', 'dist',
+      process.platform === 'win32' ? 'electron.exe' : 'electron');
     if (!fs.existsSync(appExe)) throw new Error('找不到 Electron：' + appExe + '（先 npm i）');
     fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({}), 'utf8');
     proc = spawn(appExe, ['.', '--remote-debugging-port=' + CFG.cdpPort, '--no-sandbox', '--user-data-dir=' + profileDir],

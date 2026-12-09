@@ -156,7 +156,10 @@ function runCommand(cmd, args, timeoutMs, maxChars) {
  *  回落为「无失败标记且 received>0 即存活」。 */
 function pingEvidenceAlive(output, stats, target) {
   const t = String(output == null ? '' : output);
-  if (/(?:Destination\s+(?:host\s+|net(?:work)?\s+)?unreachable|无法访问目标主机|目标主机不可达|请求超时|Request\s+timed\s+out|100%\s*(?:packet\s+)?loss|100%\s*丢失)/i.test(t)) return false;
+  // 先看明确失败证据：不可达 / 100% 丢失。
+  // 注意不能把单次「请求超时」直接判死：4 发 3 收的部分丢包输出里同时含成功回复与超时行，
+  // 只要目标自身有回复就应判存活（否则链路抖动会被误报为整机离线）。
+  if (/(?:Destination\s+(?:host\s+|net(?:work)?\s+)?unreachable|无法访问目标主机|目标主机不可达|100%\s*(?:packet\s+)?loss|100%\s*丢失)/i.test(t)) return false;
   const isIPv4 = typeof target === 'string' && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(target.trim());
   const fromBytes = /(?:Reply\s+from\s+\S+:\s*bytes=)|(?:\d+\s+bytes\s+from\s+\S+)/i.test(t);
   if (fromBytes) {

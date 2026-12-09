@@ -179,6 +179,7 @@ function switchSheet(idx) {
   state.nodes = s.nodes || []; state.links = s.links || []; state.texts = s.texts || [];
   state.regions = s.regions || [];
   state.underlay = U.sanitizeUnderlay(s.underlay);
+  if (state.underlay) state.underlay.adjust = false; // 调整模式只属于当前页的临时编辑态
   state.sel = { kind: null, id: null };
   // 载入目标页自己的撤销/重做栈：各页编辑历史互不干扰（快照里的 sheetIdx 与本页一致，
   // restore 的跨页分支不会误跳）；未编辑过的新页从空栈开始
@@ -241,6 +242,9 @@ async function removeSheet(idx) {
     delete state.monitorCfg[n.id];
   }
   saveMonitorCfg().catch(() => {});
+  // 该页链路已不存在：故障标记不能留成死 id（会污染图例计数与路径分析的排除集）
+  for (const l of (s.links || [])) state.downLinks.delete(l.id);
+  renderer.setDownLinks(state.downLinks);
   abortNudgeMerge(); // 微调合并定时器不能跨删页存活（索引位移已让按页分栈作废）
   state.sheets.splice(idx, 1);
   sheetUndoStore.clear(); // 页索引位移会让按页分栈错位：全部作废（与旧口径清全局栈一致保守）
@@ -381,7 +385,10 @@ async function buildProjectData() {
     underlay: state.underlay ? Object.assign({}, state.underlay, { adjust: false }) : null,
     pan: renderer.pan,
     zoom: renderer.zoom,
-    sheets: U.clone(state.sheets),
+    sheets: U.clone(state.sheets).map(sp => {
+      if (sp && sp.underlay) sp.underlay.adjust = false;
+      return sp;
+    }),
     sheetIdx: state.sheetIdx,
     orthoLinks: !!state.orthoLinks,
     customTypes: U.customTypes,
@@ -495,6 +502,7 @@ async function applyProjectData(data) {
   state.texts = cleaned.texts;
   state.regions = U.sanitizeRegions(data.regions);
   state.underlay = U.sanitizeUnderlay(data.underlay);
+  if (state.underlay) state.underlay.adjust = false; // 调整模式不随工程保存（避免重开后底图吃画布事件）
   state.sel = { kind: null, id: null };
   state.undoStack = [];
   state.redoStack = [];
@@ -506,6 +514,10 @@ async function applyProjectData(data) {
   if (data.subnetNames && typeof data.subnetNames === 'object') state.subnetNames = U.sanitizeSubnetNames(data.subnetNames);
   state.downLinks = new Set(Array.isArray(data.downLinks) ? data.downLinks : []);
   // 多图纸（v3）：恢复全部页；各页分别 sanitize 并推进全局 id 计数器，避免跨页 id/监控配置冲突
+  // 按页撤销栈存的是上一个工程的页快照：不清空的话，打开新工程后 Ctrl+Z 会把旧工程
+  // 的数据写回当前页并 saveGraph 落盘（跨工程数据污染）
+  abortNudgeMerge();
+  sheetUndoStore.clear();
   state.sheets = []; state.sheetIdx = 0; state.sheetSeq = 0;
   if (Array.isArray(data.sheets) && data.sheets.length) {
     data.sheets.forEach((sp, i) => {
@@ -516,7 +528,7 @@ async function applyProjectData(data) {
         name: typeof sp.name === 'string' ? sp.name.trim().slice(0, 64) : ('页面 ' + (state.sheets.length + 1)),
         nodes: c.nodes, links: c.links, texts: c.texts,
         regions: U.sanitizeRegions(sp.regions),
-          underlay: U.sanitizeUnderlay(sp.underlay),
+        underlay: (() => { const u = U.sanitizeUnderlay(sp.underlay); if (u) u.adjust = false; return u; })(),
         pan: (sp.pan && typeof sp.pan === 'object') ? { x: Number(sp.pan.x) || 0, y: Number(sp.pan.y) || 0 } : null,
         zoom: Number(sp.zoom) || null
       };
@@ -534,10 +546,12 @@ async function applyProjectData(data) {
       act.regions = state.regions;
       // 底图取活动页那一份（与 restoreGraph / switchSheet 同口径，老工程顶层缺 underlay 时也能取回）
       state.underlay = U.sanitizeUnderlay(act.underlay || state.underlay);
+      if (state.underlay) state.underlay.adjust = false;
       act.underlay = state.underlay;
     }
-    refreshSheets();
   }
+  // 无条件重建页签：旧版单页工程没有 sheets，必须把上一个工程残留的页签清掉
+  refreshSheets();
   renderer.showLabels = state.showLabels;
   renderer.hideTerminals = state.hideTerminals;
   renderer.showSubnets = state.showSubnets;
@@ -758,6 +772,10 @@ async function newGraph() {
   if (state.nodes.length && !(await confirmBox('新建将清空当前拓扑，是否继续？'))) return;
   setLayoutCancel(true);
   setMode('normal');
+  // 旧拓扑的静默监控不能留在后台：采集/备份/告警会继续跑，monitorCfg 还会被写进后续工程
+  for (const n of allSheetNodes()) stopMonitorForNode(n.id);
+  for (const k of Object.keys(state.monitorCfg)) delete state.monitorCfg[k];
+  saveMonitorCfg().catch(() => {});
   state.nodes = [];
   state.links = [];
   state.texts = []; // 空白画布不保留旧文本框
@@ -771,6 +789,7 @@ async function newGraph() {
   updateUndoBtns();
   renderer.setData(state.nodes, state.links, state.texts, state.regions);
   refreshAll();
+  reconcileMonitors();
   saveGraph();
   toast('已新建空白画布：点击「添加设备」或右键画布添加设备');
 }

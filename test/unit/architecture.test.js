@@ -57,25 +57,40 @@ module.exports = async function run() {
   const requireUsers = RENDERER_SCRIPTS.filter(f => /\brequire\s*\(/.test(read(f)));
   ok(requireUsers.length === 0, '渲染层脚本不使用 require' + (requireUsers.length ? '（' + requireUsers.join('、') + '）' : ''));
 
-  // 跨模块调用只经 TopoApp 命名空间：late 是过渡形态，当前基线为 0，不允许新增
+  // 跨模块调用只经 TopoApp 命名空间：late 是过渡形态（历史迁移遗留的解构点只减不增），
+  // 直接属性访问 `TopoApp.late.fn()` 一律禁止；新模块必须显式依赖 features。
   const jsFiles = fs.readdirSync(path.join(root, 'js')).filter(f => f.endsWith('.js'));
-  let lateRefs = 0;
+  let lateDirect = 0, lateDestructure = 0;
   for (const f of jsFiles) {
-    const m = read('js/' + f).match(/TopoApp\.late\./g);
-    if (m) lateRefs += m.length;
+    const src = read('js/' + f);
+    lateDirect += (src.match(/TopoApp\.late\./g) || []).length;
+    lateDestructure += (src.match(/=\s*TopoApp\.late\b/g) || []).length;
   }
-  eq(lateRefs, 0, 'TopoApp.late 调用点为 0（新模块必须显式依赖 features）');
+  eq(lateDirect, 0, 'TopoApp.late 直接属性访问为 0（新模块必须显式依赖 features）');
+  // 棘轮基线：2026-12 全量拆分后的 47 处解构（只减不增，迁移完成前防继续扩张）
+  ok(lateDestructure <= 47, 'TopoApp.late 解构点不超过基线 47（当前 ' + lateDestructure + '）');
 
-  // app.js 是唯一的 fns 聚合处，其它模块不得再向 fns 裸赋值
+  // fns 聚合只允许两种形态：app.js 一次聚合，或功能模块 Object.assign(TopoApp.fns, TopoApp.features.X)；
+  // 禁止向 TopoApp.fns.X 裸赋值（绕过功能域注册，拆分后容易出现静默覆盖）
   const fnsAssigners = jsFiles.filter(f => /TopoApp\.fns\.[A-Za-z0-9_]+\s*=(?!=)/.test(read('js/' + f)));
-  ok(fnsAssigners.length === 0, '没有模块绕过 app.js 向 TopoApp.fns 裸赋值' + (fnsAssigners.length ? '（' + fnsAssigners.join('、') + '）' : ''));
+  ok(fnsAssigners.length === 0, '没有模块向 TopoApp.fns 裸赋值' + (fnsAssigners.length ? '（' + fnsAssigners.join('、') + '）' : ''));
   ok((read('js/app.js').match(/Object\.assign\(\s*TopoApp\.fns/g) || []).length === 1, 'app.js 只做一次 TopoApp.fns 聚合');
 
-  // CSP 硬约束：三页 script-src 仅 self，且无 unsafe-eval
+  // CSP 硬约束：三页 script-src 恰好只有 'self'（不能追加 unsafe-inline/外域），且无 unsafe-eval
   for (const page of ['index.html', 'shell.html', 'webview.html']) {
     const html = read(page);
     const csp = (html.match(/Content-Security-Policy" content="([^"]+)"/) || [])[1] || '';
-    ok(csp.includes("script-src 'self'") && !/unsafe-eval/.test(csp), page + ' CSP 禁止 eval');
+    const scriptSrc = ((csp.match(/(?:^|;\s*)script-src\s+([^;]+)/) || [])[1] || '').trim();
+    eq(scriptSrc, "'self'", page + ' script-src 仅 self');
+    ok(!/unsafe-eval/.test(csp), page + ' CSP 禁止 eval');
+    ok(/object-src\s+'none'/.test(csp) && /base-uri\s+'none'/.test(csp), page + ' CSP 禁止 object/base-uri');
+  }
+
+  // 凭据库跨主机闸门：会建立远程连接且接受 credId 的 IPC 入口必须先过 ensureCredHost
+  const mainSrc = read('electron-main.js');
+  for (const channel of ['monitor:start', 'shell:oneshot', 'deploy:run', 'link:start']) {
+    const re = new RegExp("ipcMain\\.handle\\('" + channel + "', async[\\s\\S]{0,1200}?ensureCredHost\\(");
+    ok(re.test(mainSrc), channel + ' 入口先过凭据库跨主机确认闸门');
   }
 };
 

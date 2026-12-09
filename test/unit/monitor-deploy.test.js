@@ -120,7 +120,8 @@ module.exports = async function run() {
       }
       // 包装绕过（曾经 `do reload` / `sudo reboot` / `x; reload` 能过闸门：清单按整行行首锚定，
       // 而变更集是逐行进配置模式的，思科/H3C 的 do、FRR/Linux 的 sudo 都是合法前缀）
-      for (const bad of ['do reload', 'sudo reboot', 'x; reload', 'vtysh -c "write erase"', 'do erase startup-config']) {
+      for (const bad of ['do reload', 'sudo reboot', 'x; reload', 'vtysh -c "write erase"', 'do erase startup-config',
+        'sudo -u root reboot', 'sudo -uroot reboot']) {
         ok(/禁止下发清单/.test((await g({ lines: [bad] })).error || ''), 'runDeploy：包装写法命中禁止清单——' + bad);
       }
       // 前置命令同样过闸门（此前 preCmd 完全在闸门之外，一条 reload 即可绕过整批禁止清单）

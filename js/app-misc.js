@@ -551,7 +551,7 @@ function openAbout() {
   const aboutUpdate = ov.querySelector('#aboutUpdate');
   if (aboutUpdate && updateBridge()) {
     aboutUpdate.hidden = false;
-    aboutUpdate.onclick = () => runUpdateCheck(aboutUpdate);
+    aboutUpdate.onclick = () => runUpdateCheck(aboutUpdate, ov);
   }
 }
 
@@ -562,7 +562,7 @@ const updateBridge = () => window.topoUpdate || null;
 let updateBarEl = null, updateTextEl = null; // 下载进度条当前引用（升级弹窗存活时非空）
 
 /** 检查更新（关于弹窗按钮入口） */
-async function runUpdateCheck(btn) {
+async function runUpdateCheck(btn, aboutOv) {
   const bridge = updateBridge();
   if (!bridge) { toast('在线升级需要桌面版（Electron）环境'); return; }
   if (btn) { btn.disabled = true; btn.textContent = '检查中…'; }
@@ -571,8 +571,9 @@ async function runUpdateCheck(btn) {
   if (btn) { btn.disabled = false; btn.textContent = '检查更新'; }
   if (!r || !r.ok) { toast((r && r.error) || '检查更新失败'); return; }
   if (r.update) {
-    const aboutOv = $('#modalRoot').lastElementChild; // 关闭「关于」弹窗（如有）再展示升级弹窗
-    if (aboutOv) aboutOv.remove();
+    // 只关闭发起检查的那个「关于」弹窗：等待网络期间用户可能已关掉它并打开了别的弹窗，
+    // 按 lastElementChild 盲删会误关「使用帮助」等无关对话框
+    if (aboutOv && aboutOv.parentNode) aboutOv.remove();
     showUpdateDialog(r);
     return;
   }

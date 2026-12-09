@@ -6,7 +6,7 @@
 'use strict';
 const { maskSecrets: maskSecretLine, maskExactSecrets, stripAnsiOsc } = require('./config-deploy.js');
 const utils = require('./shell-utils.js');
-const { SHELL_LOG_MAX_BYTES, WEBLOG_KEEP_DAYS, MAX_UI_SESSIONS, forbiddenHit, warnHit, selfLockHit,
+const { SHELL_LOG_MAX_BYTES, WEBLOG_KEEP_DAYS, MAX_UI_SESSIONS, MAX_LINEBUF_CHARS, forbiddenHit, warnHit, selfLockHit,
         sanitizeLogName, fpQueueKeyOf, logStamp, logDateDir } = utils;
 
 module.exports = (ShellManager) => {
@@ -167,23 +167,31 @@ module.exports = (ShellManager) => {
         const tail = (lineBuf || '').trimEnd();
         if (MORE_RE.test(tail)) { lastMoreAt = now; try { this.write(sid, ' '); } catch (e) { /* ignore */ } }
       };
+      /** 一行输出入捕获窗（打码 + 4MB 上限标记）；超长半行也走同一口径 */
+      const consumeLine = (ln) => {
+        let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+        if (!t) return;
+        if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
+        t = maskExactSecrets(t, pwMasks);
+        if (curCap) {
+          if (curCap.chars + t.length + 1 <= 4 * 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
+          else curCap.truncated = true; // 超 4MB：标记输出被截断（备份基线不完整，不得当成功）
+        }
+      };
       const onOutput = (sid2, data) => {
         if (sid2 !== sid) return;
         let text = stripAnsiOsc(data).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '');
         text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         lineBuf += text;
+        // 设备长时间不输出换行（异常/恶意回显）时半行缓冲会无界增长：按上限强制断行，
+        // 与监控采集同口径（MAX_LINEBUF_CHARS）。
+        while (lineBuf.length > MAX_LINEBUF_CHARS) {
+          consumeLine(lineBuf.slice(0, MAX_LINEBUF_CHARS));
+          lineBuf = lineBuf.slice(MAX_LINEBUF_CHARS);
+        }
         const parts = lineBuf.split('\n');
         lineBuf = parts.pop();
-        for (const ln of parts) {
-          let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-          if (!t) continue;
-          if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
-          t = maskExactSecrets(t, pwMasks);
-          if (curCap) {
-            if (curCap.chars + t.length + 1 <= 4 * 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
-            else curCap.truncated = true; // 超 4MB：标记输出被截断（备份基线不完整，不得当成功）
-          }
-        }
+        for (const ln of parts) consumeLine(ln);
         maybeMore();
       };
       const onStatus = (sid2, info) => {
@@ -295,6 +303,8 @@ module.exports = (ShellManager) => {
           if (rb.err) backup.error = rb.err;
           else if (!backup.content.trim()) backup.error = '取当前运行配置为空（' + showCmd + '）';
           else if (rb.truncated) backup.error = '当前运行配置输出超过 4MB 上限被截断，回滚基线不完整';
+          // 设备未关分页且 More 应答没走完：内容停在分页提示处，不能当完整基线入库
+          else if (MORE_RE.test(backup.content.trimEnd())) backup.error = '当前运行配置仍在分页（More）未取完，回滚基线不完整';
           else if (be) backup.error = '取当前运行配置时设备报错：' + be;
           else backup.ok = true;
           if (settled) return;

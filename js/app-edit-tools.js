@@ -193,7 +193,7 @@ function openRename() {
   const prev = () => {
     const mode = ov.querySelector('#rnMode').value;
     const p = ov.querySelector('#rnPrefix').value, s = ov.querySelector('#rnSuffix').value;
-    const start = Number(ov.querySelector('#rnStart').value || 1), pad = Number(ov.querySelector('#rnPad').value || 0);
+    const start = Number(ov.querySelector('#rnStart').value || 1), pad = Math.max(0, Math.min(12, Math.floor(Number(ov.querySelector('#rnPad').value || 0))));
     ov.querySelector('#rnNumRow').style.display = mode === 'number' ? '' : 'none';
     const sample = [...nodes].sort((a, b) => a.name.localeCompare(b.name, 'zh')).slice(0, 4);
     const names = [];
@@ -213,7 +213,8 @@ function openRename() {
     const prefix = ov.querySelector('#rnPrefix').value.trim();
     const suffix = ov.querySelector('#rnSuffix').value.trim();
     const start = Number(ov.querySelector('#rnStart').value || 1);
-    const pad = Number(ov.querySelector('#rnPad').value || 0);
+    // 位数上限 12：超大值会让 padStart 抛 RangeError（Invalid string length）并卡死弹窗
+    const pad = Math.max(0, Math.min(12, Math.floor(Number(ov.querySelector('#rnPad').value || 0))));
     pushUndo();
     U.renameNodes(nodes, { mode, prefix, suffix, start, pad });
     // 名称变化 → 宽度自适应（保持中心不变；手动缩放过的节点保持用户尺寸）

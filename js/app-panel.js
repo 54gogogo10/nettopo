@@ -40,11 +40,13 @@ function typeSigOf() {
 function panelSigOf(q) {
   const tp = 'T\x01' + typeSigOf() + '\x02';
   const mon = Object.keys(state.monitorStatus).map(k => k + '\x03' + (state.monitorStatus[k] && state.monitorStatus[k].state || '')).join('\x04');
-  const lnk = linkTasks().filter(t => t.enabled).map(t => t.id).join(',');
+  // 链路徽标依赖 state.linkStatus：状态翻转必须进签名，否则 refreshPanel 提前返回、角标长期停在旧状态
+  const linkStateOf = (id) => { const s = state.linkStatus && state.linkStatus[id]; return s ? (s.state || '') : ''; };
+  const lnk = linkTasks().filter(t => t.enabled).map(t => t.id + ':' + linkStateOf(t.id)).join(',');
   if (state.tab === 'nodes') {
     return tp + 'N\x01' + q + '\x02' + state.nodes.map(n => n.id + '\x03' + n.name + '\x03' + (n.note || '') + '\x03' + (n.type || '')).join('\x04') + '\x05' + mon + '\x06' + lnk;
   }
-  return tp + 'L\x01' + q + '\x02' + state.links.map(l => l.id + '\x03' + (l.aIf || '') + '\x03' + (l.bIf || '') + '\x03' + (l.aIp || '') + '\x03' + (l.bIp || '') + '\x03' + (l.bw || '')).join('\x04') + '\x05' + mon;
+  return tp + 'L\x01' + q + '\x02' + state.links.map(l => l.id + '\x03' + (l.aIf || '') + '\x03' + (l.bIf || '') + '\x03' + (l.aIp || '') + '\x03' + (l.bIp || '') + '\x03' + (l.bw || '')).join('\x04') + '\x05' + mon + '\x06' + lnk;
 }
 function refreshPanel() {
   scheduleAlertTopology();   // 拓扑/监控配置变化后重推邻接表（防抖 + 去重，供主进程归并上游失联告警）

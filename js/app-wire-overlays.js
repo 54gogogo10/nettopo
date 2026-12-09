@@ -108,7 +108,9 @@ function wireOverlays() {
       for (const j of (o.jobs || [])) {
         const did = j.deviceId || deviceIdFromMonitorKey(j.key);
         if (!did) continue;
-        const ms = { state: null, text: '', perHost: {} };
+        // 同一设备可能有多个管理地址：按 host 合并到已有 perHost，不能整体覆盖成只剩最后一个地址
+        const ms = state.monitorStatus[did] || { state: null, text: '', perHost: {} };
+        if (!ms.perHost || typeof ms.perHost !== 'object') ms.perHost = {};
         ms.perHost[j.host || ''] = { state: j.state, text: j.text || '', since: j.since, probeOk: j.probeOk, alert: j.alert, backup: j.backup };
         ms.state = aggregateMonitorState(ms.perHost);
         state.monitorStatus[did] = ms;

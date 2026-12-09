@@ -112,6 +112,10 @@ module.exports = async function run() {
       const cb = /** @type {any} */ (require('../../js/config-backup.js'));
       const os = /** @type {any} */ (require('os'));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nettopo-cli-'));
+      // 默认目录必须是 Electron userData 的 productName 目录（旧实现用 name=nettopo，永远读不到 GUI 设置）
+      if (!process.env.NETTOPO_USERDATA) {
+        ok(cli.cliSettingsDir().endsWith(path.sep + '网络拓扑管理软件'), 'CLI 默认设置目录与 Electron userData（productName）一致');
+      }
       // 规则来源：与 GUI 同一份 settings.json configIgnoreRules（字符串正则数组）；缺失/损坏/非数组一律回落内置默认
       fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ configIgnoreRules: ['^clock \\d{2}:\\d{2}'] }), 'utf8');
       const r1 = cli.cliIgnoreRules({ settingsDir: dir });

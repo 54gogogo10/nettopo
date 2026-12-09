@@ -438,6 +438,8 @@ module.exports = async function run() {
       ok(pingEvidenceAlive('Reply from 10.0.0.3: bytes=32 time=2ms TTL=64', { sent: 1, received: 1 }, '10.0.0.9') === false,
         '存活判定：回复行来自别的地址（网关代答）不判为目标存活');
       ok(pingEvidenceAlive('Request timed out.', { sent: 1, received: 0, lostPct: 100 }, '10.0.0.9') === false, '存活判定：请求超时/100% 丢失不判存活');
+      ok(pingEvidenceAlive('Reply from 10.0.0.9: bytes=32 time=2ms TTL=64\nRequest timed out.\n\nPackets: Sent = 4, Received = 3, Lost = 1 (25% loss)', { sent: 4, received: 3, lostPct: 25 }, '10.0.0.9') === true,
+        '存活判定：部分丢包但目标有回复仍判存活（抖动不误报离线）');
       const psrv = http.createServer((req, res) => { res.writeHead(200); res.end('ok'); });
       await new Promise((res) => psrv.listen(0, '127.0.0.1', res));
       const pport = psrv.address().port;

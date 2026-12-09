@@ -14,6 +14,8 @@ const SHELL_LOG_MAX_BYTES = 32 * 1024 * 1024;
 const WEBLOG_KEEP_DAYS = 90;
 /** 交互式 Web Shell 会话数上限（后台监控/采集不占名额）：防群发或注入的渲染层无上限建连 */
 const MAX_UI_SESSIONS = 32;
+/** 半行缓冲上限（与 monitor-parse 同口径）：设备长时间不输出换行时强制断行，防主进程内存被撑爆 */
+const MAX_LINEBUF_CHARS = 256 * 1024;
 
 /* ---------- 配置下发：危险命令闸门（主进程独立实现） ---------- */
 /** 危险命令分段归一化：与渲染层 U.deploySegments **同口径、互不依赖**（两侧各有一份，
@@ -34,7 +36,13 @@ function deploySegments(line) {
       let prev = '', guard = 0;
       while (prev !== seg && guard++ < 8) {
         prev = seg;
+        // 先剥包装命令，再剥选项：sudo 的带参选项（-u root / -g wheel / --user=root / -uroot）
+        // 必须连同参数一起剥掉，否则 `sudo -u root reboot` 会被归一成 `root reboot`，
+        // 禁止/告警清单按片段行首锚定就漏检了（选项表见 sudo(8)）。
         seg = seg.replace(/^(?:sudo|do|vtysh|nt-cli)\b\s*/i, '')
+          .replace(/^--(?:user|group|prompt|close-from|login-class|role|type|other-user|chdir|chroot)(?:=\S+|\s+\S+)\s*/, '')
+          .replace(/^--[A-Za-z][A-Za-z0-9-]*(?:=\S+)?\s*/, '')
+          .replace(/^-[ugpChtrUTDR](?:#\S+|\s*\S+)\s*/, '')
           .replace(/^(?:-[A-Za-z]|--[A-Za-z][A-Za-z-]*)\s*/, '')
           .replace(/^[^A-Za-z0-9/._-]+/, '')
           .replace(/[^A-Za-z0-9/._-]+$/, '')
@@ -187,4 +195,4 @@ function makeDecoder(encoding) {
   return { encoding: 'utf8', write: (buf) => dec.write(buf), end: () => dec.end() };
 }
 
-module.exports = { SHELL_LOG_MAX_BYTES, WEBLOG_KEEP_DAYS, MAX_UI_SESSIONS, deploySegments, forbiddenHit, warnHit, selfLockHit, aiConfirmHit, sanitizeLogName, fpQueueKeyOf, logStamp, logDateDir, cleanSftpRemotePath, sftpRemoteJoin, fmtSftpSize, makeDecoder };
+module.exports = { SHELL_LOG_MAX_BYTES, WEBLOG_KEEP_DAYS, MAX_UI_SESSIONS, MAX_LINEBUF_CHARS, deploySegments, forbiddenHit, warnHit, selfLockHit, aiConfirmHit, sanitizeLogName, fpQueueKeyOf, logStamp, logDateDir, cleanSftpRemotePath, sftpRemoteJoin, fmtSftpSize, makeDecoder };

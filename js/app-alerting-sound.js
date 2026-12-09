@@ -209,10 +209,14 @@ function openAlertSoundConfig() {
     });
     const sound = { enabled: ov.querySelector('#asEnabled').checked, minLevel: ov.querySelector('#asMin').value, volume: curVolume(), escalateMin: Math.max(0, Math.min(1440, parseInt(ov.querySelector('#asEsc').value, 10) || 0)) };
     alertAudio.volume = sound.volume;
+    let rs = null, rl = null;
     try {
-      if (bridge.setSound) await bridge.setSound(sound);
-      if (bridge.setAlertLevels) await bridge.setAlertLevels(levels2);
+      if (bridge.setSound) rs = await bridge.setSound(sound);
+      if (bridge.setAlertLevels) rl = await bridge.setAlertLevels(levels2);
     } catch (e) { toast('保存失败：' + String((e && e.message) || e)); return; }
+    // 主进程写盘失败会返回 {ok:false}：等级/音量未落盘时不能提示“已保存”
+    const bad = [rs, rl].find(x => x && x.ok === false);
+    if (bad) { toast('保存失败：' + (bad.error || '未知错误')); return; }
     close();
     toast(sound.enabled
       ? '已保存：' + alertLevelName(sound.minLevel) + '及以上告警发声，音量 ' + Math.round(sound.volume * 100) + '%'

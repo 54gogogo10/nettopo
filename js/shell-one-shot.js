@@ -6,7 +6,7 @@
 'use strict';
 const { maskSecrets: maskSecretLine, maskExactSecrets, stripAnsiOsc } = require('./config-deploy.js');
 const utils = require('./shell-utils.js');
-const { SHELL_LOG_MAX_BYTES, WEBLOG_KEEP_DAYS, MAX_UI_SESSIONS, forbiddenHit, warnHit, selfLockHit,
+const { SHELL_LOG_MAX_BYTES, WEBLOG_KEEP_DAYS, MAX_UI_SESSIONS, MAX_LINEBUF_CHARS, forbiddenHit, warnHit, selfLockHit,
         sanitizeLogName, fpQueueKeyOf, logStamp, logDateDir } = utils;
 
 module.exports = (ShellManager) => {
@@ -130,23 +130,31 @@ module.exports = (ShellManager) => {
         const tail = (lineBuf || '').trimEnd();
         if (MORE_RE.test(tail)) { lastMoreAt = now; try { this.write(sid, ' '); } catch (e) { /* ignore */ } }
       };
+      /** 一行输出入捕获窗（打码 + 1MB 上限标记）；超长半行也走同一口径 */
+      const consumeLine = (ln) => {
+        let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+        if (!t) return;
+        if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
+        t = maskExactSecrets(t, pwMasks);
+        if (curCap) {
+          if (curCap.chars + t.length + 1 <= 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
+          else curCap.truncated = true; // 超上限：如实标记，调用方（巡检/采集）能看出输出不完整
+        }
+      };
       const onOutput = (sid2, data) => {
         if (sid2 !== sid) return;
         let text = stripAnsiOsc(data).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b[()][0-9A-B]/g, '');
         text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         lineBuf += text;
+        // 设备长时间不输出换行（异常/恶意回显）时半行缓冲会无界增长：按上限强制断行，
+        // 与监控采集同口径（MAX_LINEBUF_CHARS）。只截断捕获窗，不影响后续命令推进。
+        while (lineBuf.length > MAX_LINEBUF_CHARS) {
+          consumeLine(lineBuf.slice(0, MAX_LINEBUF_CHARS));
+          lineBuf = lineBuf.slice(MAX_LINEBUF_CHARS);
+        }
         const parts = lineBuf.split('\n');
         lineBuf = parts.pop(); // 半行留缓冲（More 提示/提示符常不带换行）
-        for (const ln of parts) {
-          let t = ln.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-          if (!t) continue;
-          if (!promptSeen && PROMPT_RE.test(t.trim())) promptSeen = true;
-          t = maskExactSecrets(t, pwMasks);
-          if (curCap) {
-            if (curCap.chars + t.length + 1 <= 1024 * 1024) { curCap.lines.push(t); curCap.chars += t.length + 1; }
-            else curCap.truncated = true; // 超上限：如实标记，调用方（巡检/采集）能看出输出不完整
-          }
-        }
+        for (const ln of parts) consumeLine(ln);
         maybeMore();
       };
       const onStatus = (sid2, info) => {
