@@ -2,7 +2,8 @@
 # - unit：纯 Node 单元测试（约 2900 项，含 SSH/TFTP/FTP/Syslog mock server），双平台
 # - e2e：无头 Chrome 跑界面与跨模块集成回归（ubuntu runner 预装 google-chrome-stable）
 # - live：真机集成测试的「CI 安全」自检（未指定 NETTOPO_LAB_HOST 时只打印说明并以 0 退出）
-# 冒烟测试（smoke-*.js，需 Electron 桌面环境）属于本机脚本（.gitignore 排除），不在 CI 跑。
+# - gui-smoke：xvfb 下启动真实 Electron，打开 7 个主菜单 / 44 个功能弹窗（无需设备）
+# 其余冒烟测试（smoke-*.js，需已装依赖的桌面环境）属于本机脚本（.gitignore 排除），不在 CI 跑。
 name: CI
 
 on:
@@ -80,3 +81,20 @@ jobs:
         run: node test/live.js
       - name: 真机 GUI 集成测试自检（无实验机应安全跳过）
         run: node test/gui-live.js
+
+  gui-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 安装依赖（含 Electron 二进制）
+        run: npm ci
+      - name: 安装 GUI 运行库
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2 libxss1 libgbm1 libnotify4 libxtst6
+      - name: 菜单/弹窗/本地功能 GUI 冒烟（xvfb）
+        run: xvfb-run -a node test/gui-real-menus.js

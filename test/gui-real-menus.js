@@ -10,7 +10,7 @@
  */
 const fs=require('fs'),os=require('os'),path=require('path'),http=require('http');
 const { spawn }=require('child_process');
-const root='E:/trae/nettopo'; const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const root=path.join(__dirname,'..'); const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 let pass=0,fail=0,skipped=0; const failures=[];
 const ok=(c,n,x)=>{if(c){pass++;console.log('  ✓ '+n+(x?'（'+x+'）':''));return true;}fail++;failures.push(n);console.log('  ✗ '+n+(x?'（'+x+'）':''));return false;};
 const skip=(n,w)=>{skipped++;console.log('  ⊘ 跳过：'+n+(w?'（'+w+'）':''));};
@@ -28,7 +28,8 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
   const ud=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-ud-')),pf=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-pf-'));
   const env=Object.assign({},process.env,{NETTOPO_USERDATA:ud,NETTOPO_SMOKE:'1'});delete env.ELECTRON_RUN_AS_NODE;
   fs.writeFileSync(path.join(ud,'settings.json'),'{}','utf8');
-  const proc=spawn(path.join(root,'node_modules','electron','dist','electron.exe'),['.','--remote-debugging-port=9471','--no-sandbox','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
+  const appExe=path.join(root,'node_modules','electron','dist',process.platform==='win32'?'electron.exe':'electron');
+  const proc=spawn(appExe,['.','--remote-debugging-port=9471','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
   let appLog='';proc.stdout.on('data',d=>appLog+=d);proc.stderr.on('data',d=>appLog+=d);
   let main=null;
   try{
@@ -80,7 +81,8 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(place.mode&&/放置/.test(place.hint),'添加设备进入放置模式',JSON.stringify(place));
     await ev('(() => { const x=document.querySelector(".hb-x"); if(x){x.click();return true;} return false; })()');await sleep(300);
     ok(!(await ev('document.getElementById("btnDropEdit").classList.contains("mode-on")')),'退出放置模式');
-    await ev('document.getElementById("btnUndo").click(); true');await sleep(300);
+    // 把首节点挪到一个非布局位置，确保自动布局必然产生可观测位移（避免示例图恰好已是布局结果）
+    await ev('(() => { const ns=__topo.state.nodes; if(ns.length){ns[0].x=17;ns[0].y=19;} __topo.renderer.update(); return ns.length; })()');await sleep(300);
     // 自动布局：记录坐标变化
     const posBefore=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
     await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
