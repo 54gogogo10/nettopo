@@ -68,7 +68,7 @@ const CFG = {
   only: argVal('only', process.env.NETTOPO_LAB_ONLY || ''),
   timeoutMs: Number(argVal('timeout', '20000')),
   // 发布端口（与 test/live-lab.sh 的 PUB_* 基址一致，也与文档里的放行命令一致）
-  ports: { syslog: 15514, trap: 15162, tftp: 15069, ftp: 15021, ftpPasvMin: 15500, ftpPasvMax: 15510 }
+  ports: { syslog: 15514, trap: 15162, tftp: 15069, ftp: 15021, ftpPasvMin: 15500, ftpPasvMax: 15510, netflow: 15516 }
 };
 const GROUPS = [
   ['conn', 'A. 连接层（Web Shell 底层 / 真实设备 CLI）'],
@@ -629,11 +629,12 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
     tftp: { enabled: true, port: P.tftp },
     ftp: { enabled: true, port: P.ftp, username: 'labftp', password: 'LabPass123', pasvMin: P.ftpPasvMin, pasvMax: P.ftpPasvMax, overwrite: true },
     syslog: { enabled: true, port: P.syslog, tcp: true, alert: { enabled: true, severity: null, keywords: ['NETTOPO-LIVE-IF-DOWN'], cooldownSec: 3 } },
-    trap: { enabled: true, port: P.trap, community: 'public' }
+    trap: { enabled: true, port: P.trap, community: 'public' },
+    netflow: { enabled: true, port: P.netflow, maxPps: 500 }
   });
-  ok(applied.syslog.running && applied.tftp.running && applied.ftp.running && applied.trap.running,
-    '四个内置服务全部启动（UDP/TCP 端口就绪）',
-    'syslog=' + applied.syslog.port + ' tftp=' + applied.tftp.port + ' ftp=' + applied.ftp.port + ' trap=' + applied.trap.port);
+  ok(applied.syslog.running && applied.tftp.running && applied.ftp.running && applied.trap.running && applied.netflow.running,
+    '五个内置服务全部启动（UDP/TCP 端口就绪）',
+    'syslog=' + applied.syslog.port + ' tftp=' + applied.tftp.port + ' ftp=' + applied.ftp.port + ' trap=' + applied.trap.port + ' netflow=' + applied.netflow.port);
 
   // D1 Syslog（设备真实发送，UDP + TCP）
   if (!inbound.udpOk) skip('设备真实 Syslog 报文入库（UDP）', '测试机未放行入站 UDP（见文件头放行命令）');
@@ -706,6 +707,43 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
     ok(!/NETTOPO-FTP-/.test(joined(authfail)), 'FTP 错误口令被拒（未取到文件内容）');
   }
 
+  // D4.5 NetFlow/IPFIX：从宿主机回环发真实 v5 报文（不走设备入站，避免 Windows 防火墙影响）
+  {
+    const NF_SRC = '10.99.99.1', NF_DST = '10.99.99.2';
+    const nf = Buffer.alloc(24 + 48);
+    nf.writeUInt16BE(5, 0); nf.writeUInt16BE(1, 2);
+    nf.writeUInt32BE(12345, 4); // sysUptime
+    nf.writeUInt32BE(Math.floor(Date.now() / 1000), 8);
+    nf.writeUInt32BE(1, 16); // flow_sequence
+    const putIp = (s, off) => { s.split('.').map(Number).forEach((x, k) => { nf[off + k] = x; }); };
+    const o = 24;
+    putIp(NF_SRC, o); putIp(NF_DST, o + 4);
+    nf.writeUInt32BE(100, o + 16); // packets
+    nf.writeUInt32BE(123456, o + 20); // bytes
+    nf.writeUInt32BE(0, o + 24); nf.writeUInt32BE(2500, o + 28);
+    nf.writeUInt16BE(12345, o + 32); nf.writeUInt16BE(443, o + 34);
+    nf[o + 38] = 6; // TCP
+    const sendErr = await new Promise((resolve) => {
+      const s = dgram.createSocket('udp4');
+      s.send(nf, 0, nf.length, P.netflow, '127.0.0.1', (e) => { s.close(); resolve(e); });
+    });
+    ok(!sendErr, 'NetFlow v5 报文发送成功', sendErr ? String(sendErr.message) : '');
+    const nfSeen = await waitUntil(() => netSvc.netflowSessions(10).items.length >= 1, 5000, 200);
+    ok(nfSeen, 'NetFlow v5 报文入库（UDP 收集器）');
+    if (nfSeen) {
+      const ns = netSvc.netflowSessions(10).items[0] || {};
+      ok(ns.src === NF_SRC && ns.dst === NF_DST && ns.bytes === 123456 && ns.pkts === 100 && /TCP/i.test(String(ns.proto)),
+        'NetFlow 会话五元组/字节数解析正确', JSON.stringify(ns).slice(0, 140));
+      const nfTail = netSvc.netflowTail(0);
+      ok((nfTail.items || []).some(x => x.src === NF_SRC && x.dst === NF_DST), 'NetFlow 明细可增量拉取');
+      const nfSnap = netSvc.snapshotNetflowHourly();
+      ok(nfSnap.ok && nfSnap.total >= 1, 'NetFlow 小时快照落盘');
+      const nfHourly = netSvc.netflowHourly(1);
+      ok(nfHourly.ok && nfHourly.items.length >= 1 && (nfHourly.items[0].top || []).some(x => x.src === NF_SRC),
+        'NetFlow 小时快照可查询');
+    }
+  }
+
   // D5 服务热更新：改 Syslog 端口后旧端口停、新端口收（真实设备再发一条）
   if (!inbound.udpOk) skip('服务配置热更新（改端口后旧停新收）', '测试机未放行入站 UDP');
   else {
@@ -715,7 +753,8 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
       tftp: { enabled: true, port: P.tftp },
       ftp: { enabled: true, port: P.ftp, username: 'labftp', password: 'LabPass123', pasvMin: P.ftpPasvMin, pasvMax: P.ftpPasvMax, overwrite: true },
       syslog: { enabled: true, port: newPort, tcp: true, alert: { enabled: false, severity: null, keywords: [], cooldownSec: 3 } },
-      trap: { enabled: true, port: P.trap, community: 'public' }
+      trap: { enabled: true, port: P.trap, community: 'public' },
+      netflow: { enabled: true, port: P.netflow, maxPps: 500 }
     });
     ok(a2.syslog.running && a2.syslog.port === newPort, 'Syslog 服务热更新到新端口 ' + newPort);
     const before = netSvc.syslogTail(0).msgs.length;
