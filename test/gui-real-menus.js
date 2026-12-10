@@ -86,9 +86,14 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     // 自动布局：记录坐标变化
     const posBefore=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
     await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
-    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自动布局")); b&&b.click(); return !!b; })()');await sleep(900);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自动布局")); b&&b.click(); return !!b; })()');
+    // 等坐标真正变化（固定 sleep 在 CI/覆盖率插桩较慢时会偶发误判）；最多 5s
+    const layoutChanged = await waitUntil(async () => {
+      const cur = await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
+      return cur !== posBefore;
+    }, 5000, 200);
     const posAfter=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
-    ok(posBefore!==posAfter,'自动布局改变节点坐标');
+    ok(layoutChanged && posBefore!==posAfter,'自动布局改变节点坐标');
     // 网格布局 / 直角布线
     await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
     await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("网格布局")); b&&b.click(); return !!b; })()');await sleep(700);
