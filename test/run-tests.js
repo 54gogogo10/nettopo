@@ -34,7 +34,10 @@ const DOMAINS = [
   './unit/features-review.test.js',
   './unit/features-ops.test.js',
   './unit/features-runtime.test.js',
-  './unit/misc.test.js'
+  './unit/misc.test.js',
+  './unit/monitor-scheduling.test.js',
+  './unit/updater-network.test.js',
+  './unit/ipc-contract.test.js'
 ];
 
 (async () => {
