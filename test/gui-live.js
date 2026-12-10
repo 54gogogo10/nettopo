@@ -794,7 +794,15 @@ async function caseServices(CFG, mainEval, conn, devRun, ourIp, d1) {
   // 这类环境限制明确跳过，避免把「网络单向可达」误判成服务缺陷（Syslog 真机端到端已由华为环境覆盖）
   const inb = await devRun(d1, `ping -c1 -W1 ${ourIp} >/dev/null 2>&1 && echo NT_INBOUND_OK`, 2500);
   const inbTxt = ((inb && inb.outputs) || []).map((x) => x.text || '').join('\n');
-  if (!/NT_INBOUND_OK/.test(inbTxt)) {
+  let inboundOk = /NT_INBOUND_OK/.test(inbTxt);
+  if (!inboundOk) {
+    // ICMP 常被 Windows 防火墙默认拦截，但 UDP 服务可能已放行：用一条唯一标记的真实 Syslog
+    // 探测替代 ping 门禁，避免把「ping 不通」误判成「设备→测试机不可达」而整段跳过。
+    const probe = 'NETTOPO-GUI-INBOUND-' + Date.now();
+    await devRun(d1, `printf '%s\\n' '<134>Sep 12 10:00:00 ${d1.name} nettopo-gui: ${probe}' | nc -u -w1 ${ourIp} ${CFG.ports.syslog}`, 1500);
+    inboundOk = await waitUntil(async () => String(await mainEval(`(document.getElementById('nsvLog') || {}).textContent || ''`)).includes(probe), 6000, 300);
+  }
+  if (!inboundOk) {
     skip('设备 → 测试机真实服务流量（Syslog/Trap/TFTP）', '实验宿主机无法反向访问测试机（NAT/AP 隔离）：服务启停与绑定已通过，真机 Syslog 已由华为环境覆盖');
     await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);
     await sleep(300);
