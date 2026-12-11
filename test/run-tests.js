@@ -36,6 +36,8 @@ const DOMAINS = [
   './unit/features-runtime.test.js',
   './unit/misc.test.js',
   './unit/monitor-scheduling.test.js',
+  './unit/monitor-coverage.test.js',
+  './unit/util-config-cov.test.js',
   './unit/updater-network.test.js',
   './unit/ipc-contract.test.js'
 ];
