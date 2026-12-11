@@ -334,6 +334,30 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(!!iftRestored && iftRestored.ip===(iftRow?iftRow.ip:''), '接口总表撤销恢复原 IP', JSON.stringify(iftRestored));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B16. 画布缩放/平移/节点拖拽 ==');
+    const cv=await ev(`(() => { const el=document.getElementById('svg')||document.querySelector('svg'); if(!el)return null; const r=el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; })()`);
+    const z0=await ev('__topo.renderer.zoom');
+    await main.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:cv.x+cv.w/2,y:cv.y+cv.h/2,deltaX:0,deltaY:-240});await sleep(400);
+    const z1=await ev('__topo.renderer.zoom');
+    ok(z1!==z0, '滚轮缩放画布', z0+' → '+z1);
+    const pan0=await ev('JSON.stringify(__topo.renderer.pan)');
+    await main.send('Input.dispatchMouseEvent',{type:'mousePressed',x:cv.x+30,y:cv.y+30,button:'left',buttons:1,clickCount:1});
+    await main.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:cv.x+110,y:cv.y+80,button:'left',buttons:1});await sleep(150);
+    await main.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:cv.x+110,y:cv.y+80,button:'left',buttons:0,clickCount:1});await sleep(350);
+    const pan1=await ev('JSON.stringify(__topo.renderer.pan)');
+    ok(pan0!==pan1, '拖拽空白平移画布');
+    const nd=await ev(`(() => { const el=document.querySelector('g.node[data-id]'); if(!el)return null; const r=el.getBoundingClientRect(); return {id:el.getAttribute('data-id'),x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+    const np0=nd?await ev(`(() => { const n=__topo.state.nodes.find(x=>x.id===${JSON.stringify(nd.id)}); return n?{x:n.x,y:n.y}:null; })()`):null;
+    if(nd){
+      await main.send('Input.dispatchMouseEvent',{type:'mousePressed',x:nd.x,y:nd.y,button:'left',buttons:1,clickCount:1});
+      await main.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:nd.x+90,y:nd.y+50,button:'left',buttons:1});await sleep(160);
+      await main.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:nd.x+90,y:nd.y+50,button:'left',buttons:0,clickCount:1});await sleep(400);
+    }
+    const np1=nd?await ev(`(() => { const n=__topo.state.nodes.find(x=>x.id===${JSON.stringify(nd.id)}); return n?{x:n.x,y:n.y}:null; })()`):null;
+    ok(!!nd && !!np0 && !!np1 && (Math.abs(np1.x-np0.x)>5 || Math.abs(np1.y-np0.y)>5), '拖拽节点改变坐标', JSON.stringify(np0)+' → '+JSON.stringify(np1));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(400);
+    await main.esc();await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
