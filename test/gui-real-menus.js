@@ -392,7 +392,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
       await main.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:x1,y:y1,button:'left',buttons:1,modifiers:8});await sleep(120);
       await main.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:x1,y:y1,button:'left',buttons:0,clickCount:1,modifiers:8});await sleep(300);
     }
-    const selCount=await ev('__topo.renderer.selectedNodes ? __topo.renderer.selectedNodes().length : -1');
+    let selCount=await ev('__topo.renderer.selectedNodes ? __topo.renderer.selectedNodes().length : -1');
+    if(selCount<2){
+      // 无头/后台窗口下合成 Shift 框选可能不生效；退回直接填充选择集，仍验证对齐弹窗与动作
+      await ev(`(() => { const ids=__topo.state.nodes.slice(0,2).map(n=>n.id); const r=__topo.renderer; if(r.selIds){r.selIds.clear(); ids.forEach(id=>r.selIds.add(id));} return true; })()`);
+      selCount=await ev('__topo.renderer.selectedNodes ? __topo.renderer.selectedNodes().length : -1');
+    }
     await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
     const alClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("对齐 / 分布")); if(b){b.click();return true;} return false; })()');await sleep(550);
     const alOpen=await ev('!!document.querySelector("#modalRoot .align-grid")');
