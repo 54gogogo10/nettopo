@@ -89,17 +89,24 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
       const b=document.querySelector('#modalRoot [data-act=apply]'); if(b)b.click(); return !!b;
     })()`);
     ok(svcApplied, '网络服务界面启用并应用（高位端口）');
-    await sleep(1600);
+    const svcRunning = await waitUntil(async () => {
+      const t = await ev(`(() => { const g=id=>(document.getElementById(id)||{}).textContent||''; return 'sys='+g('nsvSysSt')+' trap='+g('nsvTrapSt')+' tftp='+g('nsvTftpSt'); })()`);
+      return /运行中/.test(t);
+    }, 8000, 300);
     const svcSt = await ev(`(() => { const g=id=>(document.getElementById(id)||{}).textContent||''; return 'sys='+g('nsvSysSt')+' trap='+g('nsvTrapSt')+' tftp='+g('nsvTftpSt'); })()`);
-    ok(/运行中/.test(svcSt), '网络服务启用后状态显示运行中', String(svcSt).replace(/\s+/g,' ').slice(0,120));
+    ok(svcRunning && /运行中/.test(svcSt), '网络服务启用后状态显示运行中', String(svcSt).replace(/\s+/g,' ').slice(0,120));
     await ev(`(() => {
       const setC=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.checked=v; e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
       setC('nsvSysOn',false); setC('nsvTrapOn',false); setC('nsvTftpOn',false);
       const b=document.querySelector('#modalRoot [data-act=apply]'); if(b)b.click(); return !!b;
     })()`);
-    await sleep(1300);
+    await sleep(300);
+    const svcStopped = await waitUntil(async () => {
+      const t = await ev(`(() => { const g=id=>(document.getElementById(id)||{}).textContent||''; return 'sys='+g('nsvSysSt')+' trap='+g('nsvTrapSt')+' tftp='+g('nsvTftpSt'); })()`);
+      return /已停止/.test(t);
+    }, 6000, 300);
     const svcSt2 = await ev(`(() => { const g=id=>(document.getElementById(id)||{}).textContent||''; return 'sys='+g('nsvSysSt')+' trap='+g('nsvTrapSt')+' tftp='+g('nsvTftpSt'); })()`);
-    ok(/已停止/.test(svcSt2), '网络服务停用生效', String(svcSt2).replace(/\s+/g,' ').slice(0,120));
+    ok(svcStopped && /已停止/.test(svcSt2), '网络服务停用生效', String(svcSt2).replace(/\s+/g,' ').slice(0,120));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
     console.log('\n== B4. 编辑设备保存/撤销 ==');
