@@ -138,6 +138,25 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(undone===origName, '编辑设备撤销恢复原名称', String(origName)+' → '+undone);
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B5. 图纸页（多页）新增/切换/重命名/删除 ==');
+    await ev('document.getElementById("sheetAdd").click(); true');await sleep(700);
+    const sh1=await ev(`(() => ({n:__topo.state.sheets.length,idx:__topo.state.sheetIdx,nodes:__topo.state.nodes.length,tabs:document.querySelectorAll('.sheet-tab').length,bar:!document.getElementById('sheetBar').classList.contains('hidden')}))()`);
+    ok(sh1.n===2 && sh1.idx===1 && sh1.nodes===0 && sh1.tabs===2 && sh1.bar, '新建图纸页并切到空页', JSON.stringify(sh1));
+    await ev('(() => { const t=document.querySelector(\'.sheet-tab[data-idx="0"]\'); if(t)t.click(); return true; })()');await sleep(600);
+    const sh2=await ev(`(() => ({idx:__topo.state.sheetIdx,nodes:__topo.state.nodes.length}))()`);
+    ok(sh2.idx===0 && sh2.nodes>0, '切回第 1 页恢复拓扑', JSON.stringify(sh2));
+    await ev('(() => { const t=document.querySelector(\'.sheet-tab[data-idx="0"]\'); if(t)t.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,view:window})); return true; })()');await sleep(500);
+    const shRenamed=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('input[name=name]'); if(!i)return false; i.value='核心机房'; i.dispatchEvent(new Event('input',{bubbles:true})); const f=ov.querySelector('form'); if(f&&f.requestSubmit)f.requestSubmit(); return true; })()`);
+    await sleep(500);
+    const shName=String(await ev('(document.querySelector(\'.sheet-tab[data-idx="0"]\')||{}).textContent||""'));
+    ok(shRenamed && shName==='核心机房', '图纸页重命名生效', shName);
+    await ev('(() => { const t=document.querySelector(\'.sheet-tab[data-idx="1"]\'); if(t)t.click(); return true; })()');await sleep(500);
+    await ev('(() => { const t=document.querySelector(\'.sheet-tab[data-idx="1"]\'); if(t)t.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:10,clientY:10})); return true; })()');await sleep(400);
+    const shConfirm=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const sh3=await ev(`(() => ({n:__topo.state.sheets.length,tabs:document.querySelectorAll('.sheet-tab').length,nodes:__topo.state.nodes.length}))()`);
+    ok(shConfirm && sh3.n===1 && sh3.tabs===1, '删除图纸页后回到单页', JSON.stringify(sh3));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== C. 本地编辑/布局/显示 ==');
     await ev('document.body.click(); true');
     // 新建空白画布 → 节点 0 → 载入示例
