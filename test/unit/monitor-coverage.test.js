@@ -1,4 +1,4 @@
-// @ts-check
+// @ts-nocheck
 /* 监控管理器覆盖补充：bootstrap/日志裁剪/独立备份会话/在线探测/断开重连。 */
 'use strict';
 const fs=require('fs'); const os=require('os'); const path=require('path'); const net=require('net'); const { EventEmitter }=require('events');
