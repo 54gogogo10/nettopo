@@ -380,6 +380,30 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(irApplied && (irState.mgmt>0 || irState.links>0), 'IP 批量改段写回拓扑', JSON.stringify(irState));
     await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
 
+    console.log('\n== B19. 多选左对齐 ==');
+    await main.esc();await sleep(200);
+    const nds=await ev(`[...document.querySelectorAll('g.node[data-id]')].slice(0,2).map(el=>{const r=el.getBoundingClientRect(); return {id:el.getAttribute('data-id'),x:r.x,y:r.y,w:r.width,h:r.height};})`);
+    if(nds.length===2){
+      // Shift 框选比 Ctrl 点选稳定：从两节点包围盒左上空白拖到右下
+      const x0=Math.min(nds[0].x,nds[1].x)-20, y0=Math.min(nds[0].y,nds[1].y)-20;
+      const x1=Math.max(nds[0].x+nds[0].w,nds[1].x+nds[1].w)+20, y1=Math.max(nds[0].y+nds[0].h,nds[1].y+nds[1].h)+20;
+      await main.send('Input.dispatchMouseEvent',{type:'mousePressed',x:x0,y:y0,button:'left',buttons:1,clickCount:1,modifiers:8});
+      await main.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:(x0+x1)/2,y:(y0+y1)/2,button:'left',buttons:1,modifiers:8});await sleep(120);
+      await main.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:x1,y:y1,button:'left',buttons:1,modifiers:8});await sleep(120);
+      await main.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:x1,y:y1,button:'left',buttons:0,clickCount:1,modifiers:8});await sleep(300);
+    }
+    const selCount=await ev('__topo.renderer.selectedNodes ? __topo.renderer.selectedNodes().length : -1');
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const alClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("对齐 / 分布")); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const alOpen=await ev('!!document.querySelector("#modalRoot .align-grid")');
+    const alBefore=await ev(`(() => { const ids=__topo.renderer.selectedNodes(); return __topo.state.nodes.filter(n=>ids.includes(n.id)).map(n=>[n.id,Math.round(n.x)]); })()`);
+    const alApplied=await ev('(() => { const b=document.querySelector("#modalRoot [data-k=left]"); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const alIds=Array.isArray(alBefore)?alBefore.map(a=>a[0]):[];
+    const alAfter=await ev(`(() => { const ids=${JSON.stringify(alIds)}; return __topo.state.nodes.filter(n=>ids.includes(n.id)).map(n=>[n.id,Math.round(n.x)]); })()`);
+    const xs=Array.isArray(alAfter)?alAfter.map(a=>a[1]):[];
+    ok(selCount>=2 && alClicked && alOpen && alApplied && xs.length>=2 && Math.max(...xs)-Math.min(...xs)<=1, '多选左对齐生效', JSON.stringify({selCount,before:alBefore,after:alAfter}));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
