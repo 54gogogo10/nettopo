@@ -10,7 +10,7 @@
  */
 const fs=require('fs'),os=require('os'),path=require('path'),http=require('http');
 const { spawn }=require('child_process');
-const root='E:/trae/nettopo'; const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const root=path.join(__dirname,'..'); const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 let pass=0,fail=0,skipped=0; const failures=[];
 const ok=(c,n,x)=>{if(c){pass++;console.log('  ✓ '+n+(x?'（'+x+'）':''));return true;}fail++;failures.push(n);console.log('  ✗ '+n+(x?'（'+x+'）':''));return false;};
 const skip=(n,w)=>{skipped++;console.log('  ⊘ 跳过：'+n+(w?'（'+w+'）':''));};
@@ -28,7 +28,8 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
   const ud=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-ud-')),pf=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-pf-'));
   const env=Object.assign({},process.env,{NETTOPO_USERDATA:ud,NETTOPO_SMOKE:'1'});delete env.ELECTRON_RUN_AS_NODE;
   fs.writeFileSync(path.join(ud,'settings.json'),'{}','utf8');
-  const proc=spawn(path.join(root,'node_modules','electron','dist','electron.exe'),['.','--remote-debugging-port=9471','--no-sandbox','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
+  const appExe=path.join(root,'node_modules','electron','dist',process.platform==='win32'?'electron.exe':'electron');
+  const proc=spawn(appExe,['.','--remote-debugging-port=9471','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
   let appLog='';proc.stdout.on('data',d=>appLog+=d);proc.stderr.on('data',d=>appLog+=d);
   let main=null;
   try{
@@ -50,18 +51,17 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ];
     const opened=[];
     for(const [menu,label] of D){
-      await ev('document.body.click(); true');await sleep(100);
+      // 每轮先硬清理遮罩：仅靠 Esc 在慢机/焦点在输入框时会关不掉，后续弹窗会叠在前一个上（此前误判通过）
+      await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); document.body.click(); return true; })()');await sleep(100);
       await ev(`document.getElementById(${JSON.stringify(menu)}).click(); true`);await sleep(220);
       const clicked=await ev(`(() => { const b=[...document.querySelectorAll('#drop .ci')].find(x=>x.textContent.includes(${JSON.stringify(label.slice(0,8))})); if(!b)return false; b.click(); return true; })()`);
       await sleep(750);
-      const st=await ev(`(() => { const ov=document.querySelector('#modalRoot .overlay'); if(!ov)return {m:false}; const t=((ov.querySelector('h3')||{}).textContent||'').replace(/\\s+/g,' ').trim(); return {m:true,title:t}; })()`);
+      const st=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return {m:false}; const t=((ov.querySelector('h3')||{}).textContent||'').replace(/\\s+/g,' ').trim(); return {m:true,title:t}; })()`);
       const good=clicked&&st.m&&!!st.title;
       ok(good,'打开「'+label+'」',good?st.title:'clicked='+clicked+' modal='+JSON.stringify(st));
       if(good) opened.push(st.title);
-      await main.esc();await sleep(200);
-      if(await ev('!!document.querySelector("#modalRoot .overlay")')){
-        await ev('(() => { const b=document.querySelector("#modalRoot [data-act=close]"); if(b)b.click(); return !!b; })()');await sleep(200);
-      }
+      await main.esc();await sleep(150);
+      await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(100);
     }
     console.log('  弹窗标题样例: '+JSON.stringify(opened.slice(0,8)));
 
@@ -80,13 +80,20 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(place.mode&&/放置/.test(place.hint),'添加设备进入放置模式',JSON.stringify(place));
     await ev('(() => { const x=document.querySelector(".hb-x"); if(x){x.click();return true;} return false; })()');await sleep(300);
     ok(!(await ev('document.getElementById("btnDropEdit").classList.contains("mode-on")')),'退出放置模式');
-    await ev('document.getElementById("btnUndo").click(); true');await sleep(300);
+    // 把首节点挪到一个非布局位置，确保自动布局必然产生可观测位移（避免示例图恰好已是布局结果）
+    await ev('(() => { const ns=__topo.state.nodes; if(ns.length){ns[0].x=17;ns[0].y=19;} __topo.renderer.update(); return ns.length; })()');await sleep(300);
     // 自动布局：记录坐标变化
     const posBefore=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
-    await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
-    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自动布局")); b&&b.click(); return !!b; })()');await sleep(900);
+    await ev('document.getElementById("btnDropLayout").click(); true');await sleep(600);
+    const autoClicked = await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自动布局")); b&&b.click(); return !!b; })()');
+    if (!autoClicked) console.log('  [auto-debug] 菜单项未找到：' + JSON.stringify(await ev('({btn:document.getElementById("btnDropLayout").className,drop:document.getElementById("drop").className,items:[...document.querySelectorAll("#drop .ci")].map(x=>x.textContent).slice(0,8),nodes:__topo.state.nodes.length})')));
+    // 等坐标真正变化（固定 sleep 在 CI/覆盖率插桩较慢时会偶发误判）；最多 5s
+    const layoutChanged = await waitUntil(async () => {
+      const cur = await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
+      return cur !== posBefore;
+    }, 5000, 200);
     const posAfter=await ev('JSON.stringify(__topo.state.nodes.map(n=>[Math.round(n.x),Math.round(n.y)]))');
-    ok(posBefore!==posAfter,'自动布局改变节点坐标');
+    ok(layoutChanged && posBefore!==posAfter,'自动布局改变节点坐标');
     // 网格布局 / 直角布线
     await ev('document.getElementById("btnDropLayout").click(); true');await sleep(200);
     await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("网格布局")); b&&b.click(); return !!b; })()');await sleep(700);
@@ -116,6 +123,41 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const tvTxt=String(await ev('(document.querySelector("#modalRoot .overlay")||{}).innerText||""'));
     ok(tvTxt.length>0,'拓扑校验报告有内容',tvTxt.replace(/\s+/g,' ').slice(0,60));
     await main.esc();await sleep(300);
+    console.log('\n== B2. Web Shell 独立窗口 ==');
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
+    const ctxOk = await ev(`(() => {
+      const el=document.querySelector('g.node[data-id]');
+      if(!el) return false;
+      const r=el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:r.left+10,clientY:r.top+10}));
+      const b=[...document.querySelectorAll('#ctx .ci')].find(x=>x.textContent.includes('Web Shell'));
+      if(!b) return false; b.click(); return true;
+    })()`);
+    await sleep(400);
+    ok(ctxOk && (await ev('!!document.getElementById("wsProto")')), 'Web Shell 连接弹窗可打开');
+    await ev(`(() => {
+      const set=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
+      set('wsHost','127.0.0.1'); set('wsPort','1'); set('wsUser','smoke'); set('wsPass','smoke');
+      const b=document.querySelector('#modalRoot [data-act=connect]'); if(b)b.click(); return true;
+    })()`);
+    const shellTarget = await waitTarget(9471,'shell.html',10000).catch(()=>null);
+    ok(!!shellTarget, 'Web Shell 独立窗口打开');
+    if (shellTarget) {
+      const sh = await connectCDP(shellTarget);
+      await sleep(600);
+      const shInfo = await sh.evaluate(`(() => ({
+        tabs: document.querySelectorAll('.sh-tab').length,
+        hasTerm: !!document.querySelector('.xterm, .sh-term-wrap'),
+        body: (document.body.innerText||'').replace(/\s+/g,' ').slice(0,80)
+      }))()`);
+      ok(shInfo && shInfo.tabs >= 1 && shInfo.hasTerm, 'Shell 窗口标签与终端渲染', JSON.stringify(shInfo).slice(0,120));
+      ok(sh.errors.length === 0, 'Shell 窗口无未捕获异常', sh.errors.slice(0,2).join(' | '));
+      try { await sh.evaluate('window.close(); true'); } catch (e) { /* ignore */ }
+      await sleep(400);
+    }
+    // 清理弹窗/右键菜单残留，避免后续 C 组菜单点击被遮罩拦截
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
+
     const errs=main.errors;
     ok(errs.length===0,'本地操作期间无未捕获异常',errs.slice(0,2).join(' | '));
   }catch(e){console.log('FATAL '+(e&&e.stack||e));fail++;failures.push('脚本异常：'+e.message);}
