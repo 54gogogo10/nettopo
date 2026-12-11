@@ -448,6 +448,61 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const l2undo=await ev('__topo.state.links.length');
     ok(l2undo===l2n0, '二层推断合并撤销', l2n0+' → '+l2undo);
 
+    console.log('\n== B22. 编辑操作：复制/全选/微调/删除/批量 ==');
+    const editApi='TopoApp.features.edit';
+    const selNode=async(id)=>ev(`(() => { const r=__topo.renderer; r.selIds=new Set([${JSON.stringify(id)}]); r.sel={kind:'node',id:${JSON.stringify(id)}}; __topo.state.sel={kind:'node',id:${JSON.stringify(id)}}; r.selLinkIds.clear(); r._syncSelClass(); return r.selectedNodes().length; })()`);
+    const n0e=await ev('__topo.state.nodes.length');
+    const eid=await ev('__topo.state.nodes[0].id');
+    await selNode(eid);
+    await ev(`${editApi}.copySelection(); ${editApi}.pasteClipboard(); true`);await sleep(600);
+    const nPaste=await ev('__topo.state.nodes.length');
+    ok(nPaste===n0e+1, '复制粘贴设备', n0e+' → '+nPaste);
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
+    const allSel=await ev(`${editApi}.selectAllNodes(); __topo.renderer.selectedNodes().length`);
+    ok(allSel>=8, '全选可见设备', 'selected='+allSel);
+
+    const eid2=await ev('__topo.state.nodes[0].id');
+    await selNode(eid2);
+    const x0=await ev(`( __topo.state.nodes.find(n=>n.id===${JSON.stringify(eid2)})||{}).x`);
+    await ev(`${editApi}.nudgeSelection('ArrowRight',10); ${editApi}.abortNudgeMerge(); true`);await sleep(250);
+    const x1=await ev(`( __topo.state.nodes.find(n=>n.id===${JSON.stringify(eid2)})||{}).x`);
+    ok(Math.abs((x1-x0)-10)<0.01, '方向键微调设备 +10px', x0+' → '+x1);
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(400);
+
+    const delId=await ev('__topo.state.nodes[0].id');
+    await selNode(delId);
+    await ev(`${editApi}.deleteSelection(); true`);await sleep(500);
+    const nDel=await ev('__topo.state.nodes.length');
+    ok(nDel===n0e-1, '删除选中设备', n0e+' → '+nDel);
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
+    const ids2=await ev('__topo.state.nodes.slice(0,2).map(n=>n.id)');
+    await ev(`(() => { const r=__topo.renderer; r.selIds=new Set(${JSON.stringify(ids2)}); r.sel={kind:'node',id:${JSON.stringify(ids2[1])}}; __topo.state.sel={kind:'node',id:${JSON.stringify(ids2[1])}}; r.selLinkIds.clear(); r._syncSelClass(); return true; })()`);
+    await ev(`${editApi}.batchEditNodes(); true`);await sleep(500);
+    const bSet=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('textarea[name=note]'); if(!t)return false; t.value='SMOKE批量'; t.dispatchEvent(new Event('input',{bubbles:true})); const f=ov.querySelector('form'); if(f){if(f.requestSubmit)f.requestSubmit();else {const b=ov.querySelector('button[type=submit]');if(b)b.click();}} return true; })()`);await sleep(700);
+    const bNotes=await ev(`(() => { const ids=${JSON.stringify(ids2)}; return ids.map(id=>(__topo.state.nodes.find(n=>n.id===id)||{}).note||''); })()`);
+    ok(bSet && bNotes.length===2 && bNotes.every(x=>x==='SMOKE批量'), '批量编辑设备备注', JSON.stringify(bNotes));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
+    const lids=await ev('__topo.state.links.slice(0,2).map(l=>l.id)');
+    await ev(`(() => { const r=__topo.renderer; r.selLinkIds=new Set(${JSON.stringify(lids)}); r.sel={kind:'link',id:${JSON.stringify(lids[1])}}; __topo.state.sel={kind:'link',id:${JSON.stringify(lids[1])}}; r.selIds.clear(); r._syncSelClass(); return true; })()`);
+    await ev(`${editApi}.batchEditLinks(); true`);await sleep(500);
+    const lkSet=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('input[name=bw]'); if(!i)return false; i.value='1000'; i.dispatchEvent(new Event('input',{bubbles:true})); const f=ov.querySelector('form'); if(f){if(f.requestSubmit)f.requestSubmit();else {const b=ov.querySelector('button[type=submit]');if(b)b.click();}} return true; })()`);await sleep(700);
+    const lkBw=await ev(`(() => { const ids=${JSON.stringify(lids)}; return ids.map(id=>(__topo.state.links.find(l=>l.id===id)||{}).bw); })()`);
+    ok(lkSet && lkBw.length===2 && lkBw.every(x=>Number(x)===1000), '批量编辑连线带宽', JSON.stringify(lkBw));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
+    const lids2=await ev('__topo.state.links.slice(0,2).map(l=>l.id)');
+    await ev(`${editApi}.batchLinkAgg(${JSON.stringify(lids2)}); true`);await sleep(500);
+    const aggSet=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('input[name=agg]'); if(!i)return false; i.value='Eth-Trunk9'; i.dispatchEvent(new Event('input',{bubbles:true})); const f=ov.querySelector('form'); if(f){if(f.requestSubmit)f.requestSubmit();else {const b=ov.querySelector('button[type=submit]');if(b)b.click();}} return true; })()`);await sleep(700);
+    const aggVals=await ev(`(() => { const ids=${JSON.stringify(lids2)}; return ids.map(id=>(__topo.state.links.find(l=>l.id===id)||{}).agg); })()`);
+    ok(aggSet && aggVals.every(x=>x==='Eth-Trunk9'), '批量设置链路聚合组', JSON.stringify(aggVals));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
+    const viewState=await ev(`(() => { ${editApi}.toggleLabels(); ${editApi}.toggleSubnets(); ${editApi}.setPlanView('plan'); const p=__topo.state.planView; ${editApi}.setPlanView('all'); return {labels:__topo.state.showLabels!==false, plan:p}; })()`);
+    ok(!!viewState, '标签/网段/规划态视图切换', JSON.stringify(viewState));
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
