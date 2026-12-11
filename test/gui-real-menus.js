@@ -232,6 +232,48 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(monClicked && !!mon && mon.host && /设备后台监控/.test(mon.title), '设备监控配置弹窗可打开', JSON.stringify(mon));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B8. 连线编辑保存/撤销 ==');
+    const link0=await ev(`(() => { const l=__topo.state.links[0]; return l?{id:l.id,aIf:l.aIf||'',aIp:l.aIp||'',aMask:l.aMask||''}:null; })()`);
+    const dblLink=await ev(`(() => { const el=document.querySelector('.link .ln'); if(!el)return false; el.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,view:window})); return true; })()`);await sleep(500);
+    const lkTitle=String(await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`));
+    ok(dblLink && /编辑连线/.test(lkTitle), '双击连线打开编辑弹窗', lkTitle);
+    const lkSaved=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const ifs=ov.querySelectorAll('.lk-if'); const ips=ov.querySelectorAll('.lk-ip'); const masks=ov.querySelectorAll('.lk-mask'); if(!ifs.length)return false; const set=(el,v)=>{el.value=v; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));}; set(ifs[0],'GE9/9'); if(ips[0])set(ips[0],'10.99.99.1'); if(masks[0])set(masks[0],'24'); const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(600);
+    const link1=await ev(`(() => { const l=__topo.state.links[0]; return l?{aIf:l.aIf||'',aIp:l.aIp||'',aMask:l.aMask||''}:null; })()`);
+    ok(lkSaved && link1 && link1.aIf==='GE9/9' && String(link1.aMask)==='24', '连线编辑保存生效', JSON.stringify(link1));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(600);
+    const link2=await ev(`(() => { const l=__topo.state.links[0]; return l?{aIf:l.aIf||''}:null; })()`);
+    ok(!!link2 && link2.aIf===(link0?(link0.aIf||''):''), '连线编辑撤销恢复原接口', JSON.stringify(link2));
+
+    console.log('\n== B9. 区域添加 ==');
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const rgClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("添加区域")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const rgSet=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('#rgName'); if(!i)return false; i.value='SMOKE区域'; i.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(600);
+    const rg=await ev(`(() => { const a=__topo.state.regions||[]; const r=a[a.length-1]; return {n:a.length,name:r?r.name:''}; })()`);
+    ok(rgClicked && rgSet && rg.n>=1 && rg.name==='SMOKE区域', '添加区域并保存', JSON.stringify(rg));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B10. 底图导入/锁定/移除 ==');
+    const ulPath=path.join(os.tmpdir(),'nt-underlay-smoke.png');
+    fs.writeFileSync(ulPath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=','base64'));
+    await ev('document.getElementById("btnDropView").click(); true');await sleep(250);
+    const ulClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("机房平面图底图")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const ulInput=await ev('!!document.getElementById("ulFile")');
+    await main.send('DOM.enable');
+    const ulDoc=await main.send('DOM.getDocument');
+    const ulNode=await main.send('DOM.querySelector',{nodeId:ulDoc.root.nodeId,selector:'#ulFile'});
+    await main.send('DOM.setFileInputFiles',{files:[ulPath],nodeId:ulNode.nodeId});await sleep(1000);
+    const ul1=await ev(`(() => { const u=__topo.state.underlay; return u?{name:u.name||'',locked:!!u.locked}:null; })()`);
+    ok(ulClicked && ulInput && !!ul1, '导入底图成功', JSON.stringify(ul1));
+    const ulLock=await ev(`(() => { const e=document.getElementById('ulLocked'); if(!e)return false; e.checked=true; e.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);await sleep(350);
+    const ul2=await ev(`(() => { const u=__topo.state.underlay; return u?{locked:!!u.locked}:null; })()`);
+    ok(ulLock && !!ul2 && ul2.locked, '底图锁定状态写入', JSON.stringify(ul2));
+    const ulRemove=await ev(`(() => { const b=document.getElementById('ulRemove'); if(!b)return false; b.click(); return true; })()`);await sleep(350);
+    const ulConfirm=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const ul3=await ev('__topo.state.underlay ? true : false');
+    ok(ulRemove && ulConfirm && !ul3, '移除底图');
+    try{fs.unlinkSync(ulPath);}catch(e){}
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
