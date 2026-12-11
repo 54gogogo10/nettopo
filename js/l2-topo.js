@@ -265,7 +265,7 @@ function toGraphLinks(links, opts) {
   for (const l of (Array.isArray(links) ? links : [])) {
     if (!l || !l.aId || !l.bId) continue;
     out.push({
-      id: uid, a: l.aId, b: l.bId, aIf: l.aIf || '', bIf: l.bIf || '',
+      id: uid('l'), a: l.aId, b: l.bId, aIf: l.aIf || '', bIf: l.bIf || '',
       aIp: '', bIp: '', bw: 0, note: 'SNMP 转发表推断' + (l.confidence === 'low' ? '（低置信）' : ''),
       agg: '', inferred: true, inferredBy: 'snmp-l2', evidence: (l.evidence || []).join('、')
     });

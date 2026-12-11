@@ -429,6 +429,25 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const cfReset=await ev('(() => { const r=document.getElementById("cfReset"); if(!r)return false; r.click(); const s=document.getElementById("cfSave"); if(s)s.click(); return true; })()');await sleep(400);
     ok(cfReset, '自定义字段恢复内置');
 
+    console.log('\n== B21. 二层拓扑推断注入/合并 ==');
+    const l2tables = [
+      { id:'n1', name:'SW-A', host:'10.0.0.1', bridgeAddr:'00aa00000001', truncated:false, portIfIndex:{'1':24,'2':23}, ifNames:{'24':'GE0/0/24','23':'GE0/0/23'},
+        fdb:[{mac:'aabbcc000001',port:1,status:3},{mac:'aabbcc000002',port:1,status:3},{mac:'aabbcc000009',port:1,status:3},{mac:'aabbcc000009',port:2,status:3}] },
+      { id:'n2', name:'SW-B', host:'10.0.0.2', bridgeAddr:'00aa00000002', truncated:false, portIfIndex:{'5':24}, ifNames:{'24':'GE1/0/24'},
+        fdb:[{mac:'aabbcc000001',port:5,status:3},{mac:'aabbcc000002',port:5,status:3}] }
+    ];
+    const l2n0=await ev('__topo.state.links.length');
+    await ev('__topo.openL2Infer(); true');await sleep(700);
+    const l2Open=await ev('(() => { const ov=globalThis.__l2Panel; return !!ov && !!ov.querySelector("#l2Merge"); })()');
+    const l2inj=await ev(`(() => { const ov=globalThis.__l2Panel; if(!ov||!ov.__l2inject)return null; const r=ov.__l2inject(${JSON.stringify(l2tables)}); return {links:r.links.length, amb:r.ambiguous.length}; })()`);await sleep(400);
+    const l2merge=await ev('(() => { const b=document.querySelector("#l2Merge"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(600);
+    const l2after=await ev(`(() => { const ls=__topo.state.links; const inf=ls.filter(l=>l.inferred); return {n:ls.length, inferred:inf.length, id:inf[0]&&inf[0].id}; })()`);
+    ok(l2Open && l2inj && l2inj.links===1, '二层推断注入得到 1 条链路', JSON.stringify(l2inj));
+    ok(l2merge && l2after.n===l2n0+1 && l2after.inferred>=1 && typeof l2after.id==='string', '二层推断合并进拓扑且链路 id 为字符串', JSON.stringify({before:l2n0,after:{n:l2after.n,inferred:l2after.inferred,idType:typeof l2after.id}}));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+    const l2undo=await ev('__topo.state.links.length');
+    ok(l2undo===l2n0, '二层推断合并撤销', l2n0+' → '+l2undo);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
