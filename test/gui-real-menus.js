@@ -274,6 +274,27 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     try{fs.unlinkSync(ulPath);}catch(e){}
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B11. 批量重命名应用/撤销 ==');
+    const namesBefore=await ev('JSON.stringify(__topo.state.nodes.map(n=>n.name))');
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const rnClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("批量重命名")); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const rnSet=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('#rnPrefix'); if(!i)return false; i.value='SMOKE-'; i.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('[data-act=apply]'); if(b)b.click(); return true; })()`);await sleep(650);
+    const renamed=await ev('JSON.stringify(__topo.state.nodes.map(n=>n.name))');
+    const allPrefixed=(()=>{try{return JSON.parse(renamed).every(n=>n.startsWith('SMOKE-'))}catch(e){return false}})();
+    ok(rnClicked && rnSet && allPrefixed, '批量重命名应用生效', String(renamed).slice(0,80));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(650);
+    const restored=await ev('JSON.stringify(__topo.state.nodes.map(n=>n.name))');
+    ok(restored===namesBefore, '批量重命名撤销恢复原名');
+
+    console.log('\n== B12. 告警外发 Webhook 保存 ==');
+    await ev('document.getElementById("btnDropMonitor").click(); true');await sleep(250);
+    const whClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("告警外发")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const whInput=await ev('!!document.getElementById("whUrl")');
+    const whSaved=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const en=ov.querySelector('#whEnabled'); if(en){en.checked=true; en.dispatchEvent(new Event('change',{bubbles:true}));} const u=ov.querySelector('#whUrl'); if(u){u.value='https://example.com/hook'; u.dispatchEvent(new Event('input',{bubbles:true}));} const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(800);
+    const whToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(whClicked && whInput && whSaved && /已保存/.test(whToast), 'Webhook 地址保存成功', whToast.replace(/\s+/g,' ').slice(0,80));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
