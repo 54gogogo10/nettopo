@@ -80,8 +80,6 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
 
     await ev('document.getElementById("btnDropMonitor").click(); true');await sleep(250);
     await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("网络服务（TFTP")); b&&b.click(); return !!b; })()');await sleep(700);
-    const svcBridge = await ev(`(async()=>{ try { const r=await window.topoNetSvc.get(); return {api:Object.keys(window.topoNetSvc||{}), ok:r&&r.ok, err:r&&r.error, ips:(r&&r.ips)||[], listen:(r&&r.cfg&&r.cfg.listen)||[]}; } catch(e){ return {api:Object.keys(window.topoNetSvc||{}), threw:String((e&&e.message)||e)}; } })()`);
-    console.log('  [svc-debug] bridge=' + JSON.stringify(svcBridge));
     const svcApplied = await ev(`(() => {
       const setC=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.checked=v; e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
       const setV=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return true;};

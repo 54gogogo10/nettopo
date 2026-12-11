@@ -2390,7 +2390,9 @@ ipcMain.handle('netsvc:set', async (e, p) => {
   // 机密字段留空 = 保持原值（面板回显已被清空，空串不能当成「清空口令」）
   {
     const curCfg = netSvc.getConfig() || {};
-    if (cfg.ftp && typeof cfg.ftp === 'object' && cfg.ftp.password === '' && curCfg.ftp && curCfg.ftp.password) {
+    // 仅启用的服务才需要继承/校验口令：FTP 关闭时默认口令不参与启动，
+    // 若仍按机密字段处理，Linux 无 keyring（safeStorage 不可用）会整次保存被拒。
+    if (cfg.ftp && cfg.ftp.enabled && typeof cfg.ftp === 'object' && cfg.ftp.password === '' && curCfg.ftp && curCfg.ftp.password) {
       cfg.ftp.password = curCfg.ftp.password;
     }
     if (cfg.trap && cfg.trap.v3 && typeof cfg.trap.v3 === 'object' && curCfg.trap && curCfg.trap.v3) {
@@ -2410,8 +2412,8 @@ ipcMain.handle('netsvc:set', async (e, p) => {
   }
   // 口令类字段一律要求系统加密可用：不可用时整次保存拒绝（此前会明文写进 settings.json）
   {
-    const wantSecret = (cfg.ftp && typeof cfg.ftp.password === 'string' && cfg.ftp.password && cfg.ftp.password.indexOf(ENC_PREFIX) !== 0)
-      || (cfg.trap && cfg.trap.v3 && typeof cfg.trap.v3 === 'object' && ['authPass', 'privPass'].some(f => typeof cfg.trap.v3[f] === 'string' && cfg.trap.v3[f]));
+    const wantSecret = (cfg.ftp && cfg.ftp.enabled && typeof cfg.ftp.password === 'string' && cfg.ftp.password && cfg.ftp.password.indexOf(ENC_PREFIX) !== 0)
+      || (cfg.trap && cfg.trap.enabled && cfg.trap.v3 && typeof cfg.trap.v3 === 'object' && ['authPass', 'privPass'].some(f => typeof cfg.trap.v3[f] === 'string' && cfg.trap.v3[f]));
     if (wantSecret && !secretsEncryptable()) return { ok: false, error: SECRET_STORE_ERR };
   }
   const status = await netSvc.applyConfig(cfg);
