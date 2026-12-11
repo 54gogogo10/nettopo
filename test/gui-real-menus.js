@@ -65,6 +65,68 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     }
     console.log('  弹窗标题样例: '+JSON.stringify(opened.slice(0,8)));
 
+    console.log('\n== B3. 监控中心页签 / 网络服务界面操作 ==');
+    await ev('document.getElementById("btnDropMonitor").click(); true');await sleep(250);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("监控中心")); b&&b.click(); return !!b; })()');await sleep(700);
+    const mcTabs = await ev(`(() => {
+      const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop();
+      if(!ov) return null;
+      const out=[];
+      for(const t of ov.querySelectorAll('.mc-tab')) { t.click(); const p=ov.querySelector('.mc-pane[data-pane="'+t.dataset.pane+'"]'); out.push({p:t.dataset.pane,on:t.classList.contains('on'),vis:!!p&&!p.hidden}); }
+      return out;
+    })()`);
+    ok(Array.isArray(mcTabs) && mcTabs.length >= 5 && mcTabs.every(x => x.on && x.vis), '监控中心五个页签均可切换渲染', JSON.stringify(mcTabs));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    await ev('document.getElementById("btnDropMonitor").click(); true');await sleep(250);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("网络服务（TFTP")); b&&b.click(); return !!b; })()');await sleep(700);
+    const svcApplied = await ev(`(() => {
+      const setC=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.checked=v; e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
+      const setV=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
+      setC('nsvSysOn',true); setV('nsvSysPort','20514');
+      setC('nsvTrapOn',true); setV('nsvTrapPort','20162');
+      setC('nsvTftpOn',true); setV('nsvTftpPort','20069');
+      const b=document.querySelector('#modalRoot [data-act=apply]'); if(b)b.click(); return !!b;
+    })()`);
+    ok(svcApplied, '网络服务界面启用并应用（高位端口）');
+    await sleep(1600);
+    const svcSt = await ev(`(() => { const g=id=>(document.getElementById(id)||{}).textContent||''; return 'sys='+g('nsvSysSt')+' trap='+g('nsvTrapSt')+' tftp='+g('nsvTftpSt'); })()`);
+    ok(/运行中/.test(svcSt), '网络服务启用后状态显示运行中', String(svcSt).replace(/\s+/g,' ').slice(0,120));
+    await ev(`(() => {
+      const setC=(id,v)=>{const e=document.getElementById(id); if(!e)return false; e.checked=v; e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
+      setC('nsvSysOn',false); setC('nsvTrapOn',false); setC('nsvTftpOn',false);
+      const b=document.querySelector('#modalRoot [data-act=apply]'); if(b)b.click(); return !!b;
+    })()`);
+    await sleep(1300);
+    const svcSt2 = await ev(`(() => { const g=id=>(document.getElementById(id)||{}).textContent||''; return 'sys='+g('nsvSysSt')+' trap='+g('nsvTrapSt')+' tftp='+g('nsvTftpSt'); })()`);
+    ok(/已停止/.test(svcSt2), '网络服务停用生效', String(svcSt2).replace(/\s+/g,' ').slice(0,120));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B4. 编辑设备保存/撤销 ==');
+    const origName=String(await ev('(__topo.state.nodes[0]||{}).name||""'));
+    const dbl=await ev(`(() => { const n=document.querySelector('g.node[data-id]'); if(!n)return false; n.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,view:window})); return true; })()`);
+    await sleep(500);
+    const editTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov ? ((ov.querySelector('h3')||{}).textContent||'') : ''; })()`);
+    ok(dbl && /编辑设备/.test(editTitle), '双击节点打开编辑设备弹窗', String(editTitle));
+    const newName=origName+'-改';
+    const saved=await ev(`(() => {
+      const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false;
+      const set=(sel,v)=>{const e=ov.querySelector(sel); if(!e)return false; e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return true;};
+      set('input[name=name]', ${JSON.stringify(newName)});
+      set('input[name=model]','SMOKE-123');
+      set('.mgmt-row input','192.0.2.1');
+      const f=ov.querySelector('form'); if(!f)return false;
+      if(f.requestSubmit) f.requestSubmit(); else { const b=ov.querySelector('button[type=submit]'); if(b)b.click(); }
+      return true;
+    })()`);
+    await sleep(800);
+    const editState=await ev(`(() => { const n=__topo.state.nodes.find(x=>x.name===${JSON.stringify(newName)}); return n? {name:n.name,model:n.model||''} : null; })()`);
+    ok(saved && editState && editState.name===newName && editState.model==='SMOKE-123', '编辑设备保存生效', JSON.stringify(editState));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(600);
+    const undone=String(await ev('(__topo.state.nodes[0]||{}).name||""'));
+    ok(undone===origName, '编辑设备撤销恢复原名称', String(origName)+' → '+undone);
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== C. 本地编辑/布局/显示 ==');
     await ev('document.body.click(); true');
     // 新建空白画布 → 节点 0 → 载入示例
