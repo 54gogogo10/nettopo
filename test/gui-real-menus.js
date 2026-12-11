@@ -409,6 +409,26 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(selCount>=2 && alClicked && alOpen && alApplied && xs.length>=2 && Math.max(...xs)-Math.min(...xs)<=1, '多选左对齐生效', JSON.stringify({selCount,before:alBefore,after:alAfter}));
     await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
 
+    console.log('\n== B20. 模板添加设备/自定义字段 ==');
+    const tn0=await ev('__topo.state.nodes.length');
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const tpClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("从模板添加设备")); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const tpAdd=await ev('(() => { const b=document.querySelector("#modalRoot .tpl-grid .tpl"); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const tn1=await ev('__topo.state.nodes.length');
+    ok(tpClicked && tpAdd && tn1===tn0+1, '从模板添加设备', tn0+' → '+tn1);
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(400);
+
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const cfClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自定义字段")); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const cfAdd=await ev('(() => { const b=document.getElementById("cfAdd"); if(b){b.click();return true;} return false; })()');await sleep(200);
+    const cfSave=await ev(`(() => { const tr=document.querySelector('#cfBody tr:last-child'); if(!tr)return false; const l=tr.querySelector('input[data-f=label]'); if(l){l.value='冒烟字段'; l.dispatchEvent(new Event('input',{bubbles:true}));} const b=document.getElementById('cfSave'); if(b)b.click(); return true; })()`);await sleep(500);
+    const cfToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cfClicked && cfAdd && cfSave && /已保存/.test(cfToast), '自定义字段添加并保存', cfToast.replace(/\s+/g,' ').slice(0,70));
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("自定义字段")); if(b)b.click(); return true; })()');await sleep(500);
+    const cfReset=await ev('(() => { const r=document.getElementById("cfReset"); if(!r)return false; r.click(); const s=document.getElementById("cfSave"); if(s)s.click(); return true; })()');await sleep(400);
+    ok(cfReset, '自定义字段恢复内置');
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
