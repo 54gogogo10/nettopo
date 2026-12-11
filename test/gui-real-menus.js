@@ -358,6 +358,28 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     await ev('document.getElementById("btnUndo").click(); true');await sleep(400);
     await main.esc();await sleep(200);
 
+    console.log('\n== B17. 链路连通性监测任务 ==');
+    await ev('document.getElementById("btnDropMonitor").click(); true');await sleep(250);
+    const lmClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("链路连通性监测")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const lmOpen=await ev('!!document.getElementById("lmList")');
+    const lmAdd=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=addLinks]"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const lmRows=await ev('document.querySelectorAll("#lmList .lm-row").length');
+    ok(lmClicked && lmOpen && lmAdd && lmRows>0, '为全部连线生成链路监测任务', 'rows='+lmRows);
+    const lmStop=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=stopAll]"); if(b){b.click();return true;} return false; })()');await sleep(400);
+    ok(lmStop, '链路监测任务全部停止');
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); if(ov){const b=ov.querySelector("[data-act=close]"); if(b)b.click(); else ov.remove();} return true; })()');await sleep(250);
+
+    console.log('\n== B18. IP 批量改段应用/撤销 ==');
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const irClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("IP 批量改段")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const irOpen=await ev('!!document.getElementById("rnOld")');
+    const irPreview=await ev(`(() => { const e=document.getElementById('rnNew'); if(!e)return ''; e.value='172.20.1.0/24'; e.dispatchEvent(new Event('input',{bubbles:true})); return (document.getElementById('rnPreview')||{}).textContent||''; })()`);
+    ok(irClicked && irOpen && /将更新/.test(irPreview), 'IP 批量改段预览', String(irPreview).replace(/\s+/g,' ').slice(0,80));
+    const irApplied=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=apply]"); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const irState=await ev(`(() => { const nodes=__topo.state.nodes||[]; const mg=[]; for(const n of nodes){ const m=(n.mgmts||[]); for(const x of m) if(String(x).startsWith('172.20.')) mg.push(x); } const links=(__topo.state.links||[]).filter(l=>String(l.aIp||'').startsWith('172.20.')||String(l.bIp||'').startsWith('172.20.')).length; return {mgmt:mg.length,links}; })()`);
+    ok(irApplied && (irState.mgmt>0 || irState.links>0), 'IP 批量改段写回拓扑', JSON.stringify(irState));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
