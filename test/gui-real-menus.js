@@ -295,6 +295,45 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(whClicked && whInput && whSaved && /已保存/.test(whToast), 'Webhook 地址保存成功', whToast.replace(/\s+/g,' ').slice(0,80));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B13. 端口与线缆台账刷新/过滤 ==');
+    await ev('document.getElementById("btnDropMonitor").click(); true');await sleep(250);
+    const plClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("端口与线缆台账")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const plLoad=await ev('!!document.getElementById("plLoad")');
+    await ev('document.getElementById("plLoad").click(); true');
+    const plGot=await waitUntil(async()=>{ const t=String(await ev('(document.getElementById("plBody")||{}).innerText||""')); return t.length>0 && !/采集中/.test(t); },9000,400);
+    const plInfo=await ev(`(() => { const b=document.getElementById('plBody'); return {text:((b&&b.innerText)||'').replace(/\s+/g,' ').slice(0,80), rows:(b?b.querySelectorAll('tr').length:0)}; })()`);
+    ok(plClicked && plLoad && plGot, '端口台账刷新完成', JSON.stringify(plInfo));
+    await ev(`(() => { const e=document.getElementById('plFilter'); if(!e)return false; e.value='GE'; e.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);await sleep(400);
+    const plFiltered=await ev(`(() => { const e=document.getElementById('plFilter'); return e?e.value:''; })()`);
+    ok(plFiltered==='GE', '端口台账过滤输入生效');
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); if(ov){const b=ov.querySelector("[data-act=close]"); if(b)b.click(); else ov.remove();} return true; })()');await sleep(250);
+
+    console.log('\n== B14. LLDP 邻居表解析/导入 ==');
+    const nbBefore=await ev('JSON.stringify({nodes:__topo.state.nodes.length,links:__topo.state.links.length})');
+    await ev('document.getElementById("btnDropFile").click(); true');await sleep(250);
+    const nbClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("从邻居表导入")); if(b){b.click();return true;} return false; })()');await sleep(550);
+    const nbParsed=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const sel=ov.querySelector('#nbLocal'); if(sel && sel.options.length>1) sel.selectedIndex=1; const ta=ov.querySelector('#nbText'); if(!ta)return false; ta.value=['<核心SW1>display lldp neighbor brief','Local Intf     Neighbor Dev             Neighbor Intf     Exptime','GE0/0/1        汇聚SW2                  GE0/0/2           120','GE0/0/4        接入SW3                  GE0/0/1           96',''].join(String.fromCharCode(13)+String.fromCharCode(10)); ta.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('#nbParse'); if(b)b.click(); return true; })()`);await sleep(500);
+    const nbPrev=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return null; return {rows:ov.querySelectorAll('#nbPrev tr').length-1,go:!ov.querySelector('#nbGo').disabled}; })()`);
+    ok(nbClicked && nbParsed && !!nbPrev && nbPrev.rows===2 && nbPrev.go, 'LLDP 邻居表解析预览', JSON.stringify(nbPrev));
+    const nbGo=await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("#nbGo"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const nbAfter=await ev('JSON.stringify({nodes:__topo.state.nodes.length,links:__topo.state.links.length})');
+    const nb0=JSON.parse(nbBefore), nb1=JSON.parse(nbAfter);
+    ok(nbGo && nb1.nodes>nb0.nodes && nb1.links>=nb0.links, 'LLDP 导入新增设备/链路', nbBefore+' → '+nbAfter);
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+
+    console.log('\n== B15. 接口总表编辑应用/撤销 ==');
+    await ev('document.getElementById("btnDropEdit").click(); true');await sleep(250);
+    const iftClicked=await ev('(() => { const b=[...document.querySelectorAll("#drop .ci")].find(x=>x.textContent.includes("接口总表")); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const iftRow=await ev(`(() => { const tr=document.querySelector('#modalRoot .overlay #iftBody tr[data-key]'); if(!tr)return null; const inp=tr.querySelector('input[data-f=ip]'); return {key:tr.dataset.key,ip:inp?inp.value:''}; })()`);
+    const iftApplied=await ev(`(() => { const tr=document.querySelector('#modalRoot .overlay #iftBody tr[data-key]'); if(!tr)return false; const set=(sel,v)=>{const e=tr.querySelector(sel); if(!e)return false; e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); return true;}; set('input[data-f=ip]','172.16.0.254'); set('input[data-f=vlan]','30'); const b=document.querySelector('#modalRoot .overlay [data-act=apply]'); if(b)b.click(); return true; })()`);await sleep(500);
+    const iftKey=iftRow?iftRow.key:'';
+    const iftVal=await ev(`(() => { const key=${JSON.stringify(iftKey)}; if(!key)return null; const sp=key.lastIndexOf('|'); const l=__topo.state.links.find(x=>x.id===key.slice(0,sp)); const side=key.slice(sp+1); return l?{ip:l[side+'Ip'],vlan:l[side+'Vlan'],mode:l[side+'VlanMode']}:null; })()`);
+    ok(iftClicked && !!iftRow && iftApplied && !!iftVal && iftVal.ip==='172.16.0.254' && String(iftVal.vlan)==='30', '接口总表应用修改写回', JSON.stringify(iftVal));
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+    const iftRestored=await ev(`(() => { const key=${JSON.stringify(iftKey)}; if(!key)return null; const sp=key.lastIndexOf('|'); const l=__topo.state.links.find(x=>x.id===key.slice(0,sp)); const side=key.slice(sp+1); return l?{ip:l[side+'Ip']||''}:null; })()`);
+    ok(!!iftRestored && iftRestored.ip===(iftRow?iftRow.ip:''), '接口总表撤销恢复原 IP', JSON.stringify(iftRestored));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
