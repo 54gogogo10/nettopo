@@ -230,6 +230,10 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const monClicked=await ev('(() => { const b=[...document.querySelectorAll("#ctx .ci")].find(x=>x.textContent.includes("设备监控")); if(b){b.click();return true;} return false; })()');await sleep(650);
     const mon=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return null; return {host:!!ov.querySelector('#monHostList'), title:((ov.querySelector('h3')||{}).textContent||'').trim()}; })()`);
     ok(monClicked && !!mon && mon.host && /设备后台监控/.test(mon.title), '设备监控配置弹窗可打开', JSON.stringify(mon));
+    const monId=await ev('__topo.state.nodes[0].id');
+    const monSaved=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const row=ov.querySelector('.mon-host-row'); if(!row)return false; const host=row.querySelector('.mh-host'); if(host){host.value='127.0.0.1'; host.dispatchEvent(new Event('input',{bubbles:true}));} const port=row.querySelector('.mh-port'); if(port){port.value='1'; port.dispatchEvent(new Event('input',{bubbles:true}));} const ro=row.querySelector('.mh-ro-cb'); if(ro)ro.checked=true; const en=ov.querySelector('#monEnable'); if(en)en.checked=true; const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(800);
+    const monCfg=await ev(`(() => { const c=__topo.state.monitorCfg[${JSON.stringify(monId)}]; return c?{hosts:(c.hosts||[]).length,enabled:!!c.enabled}:null; })()`);
+    ok(monSaved && monCfg && monCfg.hosts>=1, '监控配置保存（仅读取/停用）', JSON.stringify(monCfg));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
     console.log('\n== B8. 连线编辑保存/撤销 ==');
