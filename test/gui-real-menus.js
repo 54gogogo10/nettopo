@@ -569,6 +569,28 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const on=ov.querySelector('#abOn'); on.checked=false; const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(400);
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(150);
 
+    console.log('\n== B25. IPAM/MAC 终端定位 ==');
+    await ev('TopoApp.features.proto.openIpam(); true');await sleep(600);
+    const ipam1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return null; return {tabs:ov.querySelectorAll('.mc-tab').length, body:!!ov.querySelector('#ipamBody'), audit:!!ov.querySelector('[data-act=audit]'), csv:!!ov.querySelector('[data-act=csv]')}; })()`);
+    await ev('(() => { const t=[...document.querySelectorAll("#modalRoot .mc-tab")].find(x=>x.textContent.includes("地址清单")); if(t)t.click(); const f=document.querySelector("#modalRoot #ipamFilter"); if(f){f.value="10.255"; f.dispatchEvent(new Event("input",{bubbles:true}));} return true; })()');await sleep(400);
+    const ipam2=await ev(`(() => { const b=document.querySelector('#modalRoot #ipamBody'); return {rows:b?b.querySelectorAll('tr').length:0, text:(b&&b.textContent||'').slice(0,80)}; })()`);
+    ok(ipam1 && ipam1.tabs===2 && ipam1.body && ipam1.audit && ipam1.csv, 'IP 地址管理弹窗', JSON.stringify(ipam1));
+    ok(ipam2.rows>=2 && /10\.255/.test(ipam2.text), 'IPAM 地址清单筛选', JSON.stringify(ipam2));
+    await ev('document.querySelector("#modalRoot [data-act=csv]").click(); true');await sleep(400);
+    const ipamToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出 IP 地址管理 CSV/.test(ipamToast), 'IPAM CSV 导出', ipamToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    const mtStub=await ev(`(() => { try { const orig=window.topoShell; window.__mtOrig=orig; const ARP=['IP address       MAC address        VLAN  Interface','10.0.0.2         bb:bb:bb:00:00:02   1    GE0/0/2'].join(String.fromCharCode(13)+String.fromCharCode(10)); const MACT=['MAC address        VLAN  Interface','bb:bb:bb:00:00:02   1    GE0/0/9'].join(String.fromCharCode(13)+String.fromCharCode(10)); window.topoShell=Object.assign({},orig||{},{runOneShot:async()=>({ok:true,outputs:[{cmd:'display arp',text:ARP},{cmd:'display mac-address',text:MACT}],errors:[],fingerprint:null})}); return {ok:window.topoShell!==orig, has:typeof window.topoShell.runOneShot==='function'}; } catch(e){ return {ok:false,err:String(e&&e.message||e)}; } })()`);
+    if(mtStub && mtStub.ok){
+      await ev('TopoApp.features.proto.openMacTrace(); true');await sleep(600);
+      const mtOpen=await ev('!!document.querySelector("#modalRoot #mtTarget")');
+      await ev(`(() => { const t=document.querySelector('#modalRoot #mtTarget'); if(t){t.value='10.0.0.2'; t.dispatchEvent(new Event('input',{bubbles:true}));} const all=document.querySelector('#modalRoot #mtAll'); if(all){all.checked=true; all.dispatchEvent(new Event('change',{bubbles:true}));} const b=document.querySelector('#modalRoot #mtRun'); if(b)b.click(); return true; })()`);await sleep(1200);
+      const mtRes=await ev(`(() => { const r=document.querySelector('#modalRoot #mtResult'); return {html:r?r.innerHTML.length:0, text:(r&&r.textContent||'').replace(/\s+/g,' ').slice(0,100)}; })()`);
+      ok(mtOpen && mtRes.html>30, 'MAC/ARP 终端定位结果渲染', JSON.stringify(mtRes));
+      await ev('(() => { if(window.__mtOrig)window.topoShell=window.__mtOrig; document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    } else { console.log('  ○ MAC/ARP 注入不可用，跳过（' + JSON.stringify(mtStub) + '）'); }
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
