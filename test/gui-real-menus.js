@@ -535,6 +535,40 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(tmBack, '删除类型撤销恢复');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B24. 备份管理/自动备份 ==');
+    const bkNodes=await ev('__topo.state.nodes.length');
+    await ev('TopoApp.features.projectCore.openBackupManager(); true');await sleep(700);
+    const bkOpen=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return null; return {title:(ov.querySelector('h3')||{}).textContent||'', now:!!ov.querySelector('[data-act=now]'), rows:ov.querySelectorAll('#bkList .vrow').length}; })()`);
+    ok(bkOpen && bkOpen.now, '打开备份管理', JSON.stringify(bkOpen));
+    await ev('(() => { const b=document.querySelector("#modalRoot [data-act=now]"); if(b){b.click();return true;} return false; })()');await sleep(900);
+    const bk1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {rows:ov?ov.querySelectorAll('#bkList .vrow[data-name]').length:0, toast:(document.getElementById('toastTmp')||{}).innerText||''}; })()`);
+    ok(bk1.rows>=1, '立即备份创建文件', JSON.stringify({rows:bk1.rows}));
+    const bkDiff=await ev(`(() => { const row=document.querySelector('#bkList .vrow[data-name]'); const b=row&&row.querySelector('[data-act=diff]'); if(b){b.click();return true;} return false; })()`);await sleep(900);
+    const bkDiffTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(bkDiff && /工程对比/.test(bkDiffTitle), '备份对比打开差异弹窗', String(bkDiffTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('TopoApp.features.projectCore.openBackupManager(); true');await sleep(700);
+    const bkRestore=await ev(`(() => { const row=document.querySelector('#bkList .vrow[data-name]'); const b=row&&row.querySelector('[data-act=restore]'); if(b){b.click();return true;} return false; })()`);await sleep(250);
+    const bkConfirm=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(900);
+    const bkAfterRestore=await ev('__topo.state.nodes.length');
+    ok(bkRestore && bkConfirm && bkAfterRestore===bkNodes, '恢复备份替换拓扑', bkNodes+' → '+bkAfterRestore);
+    await ev('TopoApp.features.projectCore.openBackupManager(); true');await sleep(700);
+    const bkDel=await ev(`(() => { const row=document.querySelector('#bkList .vrow[data-name]'); const b=row&&row.querySelector('[data-act=del]'); if(b){b.click();return true;} return false; })()`);await sleep(250);
+    const bkDelConfirm=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const bkDelRows=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?ov.querySelectorAll('#bkList .vrow[data-name]').length:-1; })()`);
+    ok(bkDel && bkDelConfirm && bkDelRows===0, '删除备份', 'rows='+bkDelRows);
+    const bkClear=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=clear]"); if(b){b.click();return true;} return false; })()');await sleep(250);
+    const bkClearConfirm=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    ok(bkClear && bkClearConfirm, '清空全部备份');
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('TopoApp.features.projectCore.openAutoBackup(); true');await sleep(600);
+    const abSet=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const on=ov.querySelector('#abOn'); const min=ov.querySelector('#abMin'); const keep=ov.querySelector('#abKeep'); if(!on||!min||!keep)return false; on.checked=true; min.value='30'; keep.value='5'; const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(700);
+    const abState=await ev(`({on:!!__topo.state.autoBackup.on, min:__topo.state.autoBackup.minutes, keep:__topo.state.autoBackup.keep})`);
+    ok(abSet && abState.on && abState.min===30 && abState.keep===5, '自动备份设置保存', JSON.stringify(abState));
+    await ev('TopoApp.features.projectCore.openAutoBackup(); true');await sleep(500);
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const on=ov.querySelector('#abOn'); on.checked=false; const b=ov.querySelector('[data-act=save]'); if(b)b.click(); return true; })()`);await sleep(400);
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(150);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
