@@ -627,6 +627,27 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(mcRes && /监控任务 1 台/.test(mcRes.daily), '监控中心每日快照', (mcRes&&mcRes.daily||'').replace(/\s+/g,' ').slice(0,60));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B27. 帮助/关于/升级弹窗/类型配色 ==');
+    await ev('TopoApp.features.misc.openHelp(); true');await sleep(500);
+    const help=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:(ov&&ov.textContent||'').slice(0,120)}; })()`);
+    ok(/使用帮助/.test(help.title)&&/快速开始/.test(help.text), '使用帮助弹窗', help.title);
+    await ev('(() => { const b=[...document.querySelectorAll("#modalRoot .overlay button")].find(x=>/知道了/.test(x.textContent)); if(b)b.click(); return true; })()');await sleep(250);
+    await ev('TopoApp.features.misc.openAbout(); true');await sleep(500);
+    const about=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:(ov&&ov.textContent||''), copy:!!(ov&&ov.querySelector('#aboutCopy'))}; })()`);
+    ok(/关于/.test(about.title)&&about.copy&&/版本/.test(about.text), '关于弹窗与版本信息', about.title);
+    await ev('document.querySelector("#modalRoot #aboutCopy").click(); true');await sleep(300);
+    const aboutToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已复制项目地址/.test(aboutToast), '关于页复制链接', aboutToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev(`TopoApp.features.misc.showUpdateDialog({current:'v1.0.0',latest:{version:'v1.1.0',notes:'测试更新说明',url:'https://github.com/54gogogo10/nettopo/releases'}}); true`);await sleep(500);
+    const upd=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', go:!!(ov&&ov.querySelector('#updGo')), text:(ov&&ov.textContent||'').slice(0,100)}; })()`);
+    ok(/发现新版本/.test(upd.title)&&upd.go, '发现新版本弹窗', upd.title);
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('TopoApp.features.misc.openTypeManager(); true');await sleep(400);
+    const tmColor=await ev(`(() => { const row=document.querySelector('#modalRoot .tm-row[data-key="router"]'); const i=row&&row.querySelector('.tm-color'); if(!i)return false; i.value='#123456'; i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); return (TopoApp.core.U.getType('router')||{}).c1; })()`);
+    ok(tmColor==='#123456', '设备类型配色修改', String(tmColor));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
