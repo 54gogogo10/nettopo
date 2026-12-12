@@ -608,6 +608,25 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
       await ev('(() => { if(window.__mtOrig)window.topoShell=window.__mtOrig; document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
     } else { console.log('  ○ MAC/ARP 注入不可用，跳过（' + JSON.stringify(mtStub) + '）'); }
 
+    console.log('\n== B26. 监控中心接口/性能渲染（fake bridge） ==');
+    await ev('__topo.openMonitorCenter(); true');await sleep(800);
+    const mcRes=await ev(`(async () => {
+      const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return {ok:false,err:'no overlay'};
+      const job={key:'mk1',deviceId:'n1',name:'SW1',host:'10.255.0.2',port:22,protocol:'ssh',state:'monitoring',enabled:true,probeOk:true,probeLatency:3,ifTable:true,ifErrors:true,metrics:{enabled:true},backupEnabled:false,httpProbe:{enabled:true},httpOk:true,certDays:20,metricHist:[],httpHist:[],perfHist:[],ifHist:[],lastMetric:{disks:[{mount:'/',pct:71}],mem:54},backup:{enabled:true,at:Date.now(),changed:true},compliance:{total:5,failed:1}};
+      const bridge={overview:async()=>({ok:true,jobs:[job],events:[{ts:Date.now(),type:'alert',name:'SW1',detail:'CPU 高'}]}),uptime:async()=>({ok:true,series:{mk1:[[Date.now()-60000,1],[Date.now(),0]]}}),ifHistory:async()=>({ok:true,hist:[{ts:Date.now()-60000,ifs:[{i:1,n:'GE0/0/1',oper:'up',speed:1000000000,in:1000,out:2000,eIn:0,eOut:0}]},{ts:Date.now(),ifs:[{i:1,n:'GE0/0/1',oper:'up',speed:1000000000,in:3000,out:5000,eIn:1,eOut:2}]}]}),metricHistory:async()=>({ok:true,hist:[{ts:Date.now()-60000,cpu:10,mem:40},{ts:Date.now(),cpu:20,mem:50}]}),httpHistory:async()=>({ok:true,hist:[]})};
+      const pages=TopoApp.features.monitorCenterPages.create({ov,bridge,renderer:__topo.renderer,reload:()=>{}});
+      await pages.renderIfacesAsync([job]);
+      await pages.renderPerfAsync([job]);
+      pages.renderUptime();
+      pages.renderLinks();
+      const daily=await pages.buildDailySnapshot();
+      return {ifRows:ov.querySelectorAll('#mcIfaces .mc-if-row').length, rep:!!ov.querySelector('#mcIfReport'), perf:(ov.querySelector('#mcPerfs')||{}).textContent||'', daily:String(daily)};
+    })()`);
+    ok(mcRes && mcRes.ifRows>=1 && mcRes.rep, '监控中心接口流量渲染', JSON.stringify({rows:mcRes&&mcRes.ifRows,rep:mcRes&&mcRes.rep}));
+    ok(mcRes && /CPU|cpu|内存/.test(mcRes.perf), '监控中心性能页渲染', (mcRes&&mcRes.perf||'').replace(/\s+/g,' ').slice(0,80));
+    ok(mcRes && /监控任务 1 台/.test(mcRes.daily), '监控中心每日快照', (mcRes&&mcRes.daily||'').replace(/\s+/g,' ').slice(0,60));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
