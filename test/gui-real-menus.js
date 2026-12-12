@@ -367,6 +367,23 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(lmClicked && lmOpen && lmAdd && lmRows>0, '为全部连线生成链路监测任务', 'rows='+lmRows);
     const lmStop=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=stopAll]"); if(b){b.click();return true;} return false; })()');await sleep(400);
     ok(lmStop, '链路监测任务全部停止');
+    const lmStart=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=startAll]"); if(b){b.click();return true;} return false; })()');await sleep(350);
+    const lmStartToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(lmStart && /已启动全部/.test(lmStartToast), '链路监测任务全部启动', lmStartToast.replace(/\s+/g,' ').slice(0,40));
+    await ev('document.querySelector("#modalRoot [data-act=probeAll]").click(); true');await sleep(1200);
+    const lmPath=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=addPath]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const lmPathOpen=await ev('!!document.querySelector("#modalRoot #lkFrom")');
+    const lmPathOk=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=ok]"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const lmRows2=await ev('document.querySelectorAll("#lmList .lm-row").length');
+    ok(lmPath && lmPathOpen && lmPathOk && lmRows2===lmRows+1, '建立端到端路径监测', lmRows+' → '+lmRows2);
+    const lmEdit=await ev('(() => { const b=document.querySelector("#lmList .lm-row [data-op=edit]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const lmEditSet=await ev(`(() => { const i=document.querySelector('#modalRoot #leInterval'); if(!i)return false; i.value='120'; i.dispatchEvent(new Event('input',{bubbles:true})); const b=document.querySelector('#modalRoot [data-act=save]'); if(b)b.click(); return true; })()`);await sleep(600);
+    const lmRowText=String(await ev('(document.querySelector("#lmList .lm-row")||{}).textContent||""'));
+    ok(lmEdit && lmEditSet && /120s/.test(lmRowText), '编辑链路监测间隔', lmRowText.replace(/\s+/g,' ').slice(0,80));
+    const lmDel=await ev('(() => { const b=document.querySelector("#lmList .lm-row [data-op=del]"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const lmDelYes=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const lmRows3=await ev('document.querySelectorAll("#lmList .lm-row").length');
+    ok(lmDel && lmDelYes && lmRows3===lmRows2-1, '删除链路监测任务', lmRows2+' → '+lmRows3);
     await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); if(ov){const b=ov.querySelector("[data-act=close]"); if(b)b.click(); else ov.remove();} return true; })()');await sleep(250);
 
     console.log('\n== B18. IP 批量改段应用/撤销 ==');
