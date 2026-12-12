@@ -503,6 +503,38 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const viewState=await ev(`(() => { ${editApi}.toggleLabels(); ${editApi}.toggleSubnets(); ${editApi}.setPlanView('plan'); const p=__topo.state.planView; ${editApi}.setPlanView('all'); return {labels:__topo.state.showLabels!==false, plan:p}; })()`);
     ok(!!viewState, '标签/网段/规划态视图切换', JSON.stringify(viewState));
 
+    console.log('\n== B23. 机柜视图/类型管理 ==');
+    await ev(`(() => { const ns=__topo.state.nodes; const put=(n,f)=>{n.fields=Object.assign({},n.fields||{},f);}; put(ns[0],{rack:'A01',uPos:'40-41'}); put(ns[1],{rack:'A01',uPos:'39'}); put(ns[2],{rack:'A02',uPos:'10'}); return true; })()`);
+    await ev('TopoApp.features.misc.openRackView(); true');await sleep(600);
+    const rv1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return null; return {racks:ov.querySelectorAll('.rv-rack').length, hint:(ov.querySelector('#rvHint')||{}).textContent||'', hasCsv:!!ov.querySelector('#rvCsv'), hasSvg:!!ov.querySelector('#rvSvg')}; })()`);
+    ok(rv1 && rv1.racks>=2 && /机柜/.test(rv1.hint), '机柜视图按机柜字段分组', JSON.stringify(rv1));
+    const rvH=await ev(`(() => { const s=document.querySelector('#modalRoot #rvU'); if(!s)return false; s.value='24'; s.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);await sleep(400);
+    const rv2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {racks:ov?ov.querySelectorAll('.rv-rack').length:0, hint:(ov&&ov.querySelector('#rvHint')||{}).textContent||''}; })()`);
+    ok(rvH && rv2.racks>=1 && /未上架/.test(rv2.hint), '机柜高度切换重建视图', JSON.stringify(rv2));
+    await ev('document.querySelector("#modalRoot #rvCsv").click(); true');await sleep(350);
+    const rvCsvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出机柜占用表/.test(rvCsvToast), '机柜占用表 CSV 导出', rvCsvToast.replace(/\s+/g,' ').slice(0,60));
+    await ev('document.querySelector("#modalRoot #rvSvg").click(); true');await sleep(350);
+    const rvSvgToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出/.test(rvSvgToast)&&/SVG/.test(rvSvgToast), '机柜立面 SVG 导出', rvSvgToast.replace(/\s+/g,' ').slice(0,60));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    await ev('TopoApp.features.misc.openTypeManager(); true');await sleep(500);
+    const tmAdd=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('#tmName'); if(!i)return false; i.value='SMOKE类型'; i.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('#tmAdd'); if(b)b.click(); return true; })()`);await sleep(600);
+    const tm1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const t=TopoApp.core.U.customTypes.find(x=>x.label==='SMOKE类型'); return {added:!!t, key:t?t.key:'', rows:ov?ov.querySelectorAll('.tm-row').length:0}; })()`);
+    ok(tmAdd && tm1.added, '添加自定义设备类型', JSON.stringify(tm1));
+    const tmDup=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const i=ov.querySelector('#tmName'); if(!i)return false; i.value='SMOKE类型'; i.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('#tmAdd'); if(b)b.click(); return true; })()`);await sleep(400);
+    const tmDupToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(tmDup && /已存在/.test(tmDupToast), '重复类型名拒绝', tmDupToast.replace(/\s+/g,' ').slice(0,50));
+    const tmDel=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const row=ov.querySelector('.tm-row[data-key="' + ${JSON.stringify(tm1.key)} + '"]'); const b=row&&row.querySelector('[data-act=del]'); if(b){b.click();return true;} return false; })()`);await sleep(300);
+    const tmConfirm=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const tmGone=await ev(`!TopoApp.core.U.customTypes.some(x=>x.key===${JSON.stringify(tm1.key)})`);
+    ok(tmDel && tmConfirm && tmGone, '删除自定义类型');
+    await ev('document.getElementById("btnUndo").click(); true');await sleep(500);
+    const tmBack=await ev(`TopoApp.core.U.customTypes.some(x=>x.key===${JSON.stringify(tm1.key)})`);
+    ok(tmBack, '删除类型撤销恢复');
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
