@@ -652,6 +652,30 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(tmColor==='#123456', '设备类型配色修改', String(tmColor));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B28. 设备纳管预配 ==');
+    await ev('TopoApp.features.proto.openOnboardWizard(); true');await sleep(600);
+    const ob1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', auto:(ov&&ov.querySelector('#obAuto')||{}).value||'', manual:(ov&&ov.querySelector('#obManual')||{}).value||'', notes:(ov&&ov.querySelector('#obNotes')||{}).textContent||''}; })()`);
+    ok(/设备纳管预配/.test(ob1.title)&&ob1.auto.length>10, '纳管预配生成命令', JSON.stringify({len:ob1.auto.length, head:ob1.auto.slice(0,40)}));
+    const obGen=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const v=ov.querySelector('#obVendor'); if(v){v.value='cisco'; v.dispatchEvent(new Event('change',{bubbles:true}));} const g=ov.querySelector('#obGrp'); if(g){g.value='SMOKEGrp'; g.dispatchEvent(new Event('change',{bubbles:true}));} const b=ov.querySelector('#obGen'); if(b)b.click(); return true; })()`);await sleep(500);
+    const ob2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {auto:(ov&&ov.querySelector('#obAuto')||{}).value||'', notes:(ov&&ov.querySelector('#obNotes')||{}).textContent||''}; })()`);
+    ok(obGen && /snmp-server|username|snmp-agent/.test(ob2.auto), '切换厂家重新生成', ob2.auto.slice(0,60).replace(/\s+/g,' '));
+    const obDeploy=await ev('(() => { const b=document.querySelector("#modalRoot #obDeploy"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const obDeployTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(obDeploy && /配置变更/.test(obDeployTitle), '纳管命令进入变更单', String(obDeployTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B29. 配置备份全文检索 ==');
+    await ev('TopoApp.features.monitorViews.openConfigSearch(); true');await sleep(600);
+    const cs1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', kw:!!(ov&&ov.querySelector('#csKw')), go:!!(ov&&ov.querySelector('#csGo')), csv:!!(ov&&ov.querySelector('#csCsv'))}; })()`);
+    ok(/配置备份全文检索/.test(cs1.title)&&cs1.kw&&cs1.go&&cs1.csv, '配置检索弹窗', JSON.stringify(cs1));
+    const csRun=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const kw=ov.querySelector('#csKw'); kw.value='telnet'; kw.dispatchEvent(new Event('input',{bubbles:true})); const rg=ov.querySelector('#csRange'); rg.value='30'; rg.dispatchEvent(new Event('change',{bubbles:true})); const rx=ov.querySelector('#csRegex'); rx.checked=true; rx.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#csGo'); if(b)b.click(); return true; })()`);await sleep(1200);
+    const cs2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const body=ov&&ov.querySelector('#csBody'); const info=ov&&ov.querySelector('#csInfo'); return {body:(body&&body.textContent||'').replace(/\s+/g,' ').slice(0,80), info:(info&&info.textContent||'').slice(0,80), csvDisabled:!!(ov&&ov.querySelector('#csCsv')&&ov.querySelector('#csCsv').disabled)}; })()`);
+    ok(csRun && (/没有命中|检索失败/.test(cs2.body)||cs2.info.length>0), '配置检索执行', JSON.stringify(cs2));
+    const csEmpty=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const kw=ov.querySelector('#csKw'); kw.value=''; const b=ov.querySelector('#csGo'); if(b)b.click(); return true; })()`);await sleep(300);
+    const csToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(csEmpty && /请输入检索关键字/.test(csToast), '空关键字校验', csToast.replace(/\s+/g,' ').slice(0,40));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
