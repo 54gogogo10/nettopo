@@ -730,6 +730,21 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cdHist && /下发记录/.test(cdHistTitle), '变更下发记录', String(cdHistTitle));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B33. 批量巡检 ==');
+    await ev('TopoApp.features.proto.openBatchInspect(); true');await sleep(700);
+    const bi1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', devs:ov?ov.querySelectorAll('#biDevs input[type=checkbox]').length:0, vendor:!!(ov&&ov.querySelector('#biVendor')), run:!!(ov&&ov.querySelector('#biRun'))}; })()`);
+    ok(/批量巡检/.test(bi1.title)&&bi1.devs>0&&bi1.vendor&&bi1.run, '批量巡检弹窗', JSON.stringify(bi1));
+    const biNo=await ev('(() => { document.querySelectorAll("#biDevs input[type=checkbox]").forEach(cb=>{cb.checked=false;}); const b=document.querySelector("#modalRoot #biRun"); if(b)b.click(); return true; })()');await sleep(400);
+    const biNoToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(biNo && /请勾选至少一台/.test(biNoToast), '批量巡检未选设备校验', biNoToast.replace(/\s+/g,' ').slice(0,40));
+    const biRun=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const v=ov.querySelector('#biVendor'); if(v){v.value='cisco'; v.dispatchEvent(new Event('change',{bubbles:true}));} const cb=ov.querySelector('#biDevs input[type=checkbox]'); if(cb)cb.checked=true; const b=ov.querySelector('#biRun'); if(b)b.click(); return true; })()`);await sleep(1600);
+    const bi2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const r=ov&&ov.querySelector('#biResult'); const csv=ov&&ov.querySelector('#biCsv'); return {text:(r&&r.textContent||'').replace(/\s+/g,' ').slice(0,100), rows:r?r.querySelectorAll('tbody tr,tr').length:0, csvDisabled:!!(csv&&csv.disabled), view:!!(r&&r.querySelector('button[data-i]'))}; })()`);
+    ok(biRun && bi2.text.length>0 && bi2.rows>0, '批量巡检执行/结果表', JSON.stringify(bi2));
+    const biView=await ev('(() => { const b=document.querySelector("#modalRoot #biResult button[data-i]"); if(b){b.click();return true;} return false; })()');await sleep(400);
+    const biViewTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(biView && /巡检输出/.test(biViewTitle), '批量巡检单设备输出', String(biViewTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
