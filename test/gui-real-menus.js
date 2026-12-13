@@ -717,6 +717,19 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(/已导出 SVG 矢量图/.test(exSvgToast), '导出 SVG 矢量图', exSvgToast.replace(/\s+/g,' ').slice(0,40));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B32. 配置变更下发预判 ==');
+    const cdId=await ev('__topo.state.nodes[0].id');
+    await ev(`TopoApp.features.configOps.openConfigDeploy(${JSON.stringify(cdId)},{plan:['vlan 30','interface Vlanif30',' ip address 10.0.30.1 255.255.255.0'].join(String.fromCharCode(10))}); true`);await sleep(1400);
+    const cd1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', plan:(ov&&ov.querySelector('#cdPlan')||{}).value||'', prev:((ov&&ov.querySelector('#cdPrev'))||{}).textContent||'', dev:!!(ov&&ov.querySelector('#cdDev')), vendor:!!(ov&&ov.querySelector('#cdVendor'))}; })()`);
+    ok(/配置变更下发/.test(cd1.title)&&cd1.dev&&cd1.vendor&&/vlan 30/.test(cd1.plan), '变更下发弹窗与变更集', JSON.stringify({plan:cd1.plan.slice(0,30),prev:cd1.prev.replace(/\s+/g,' ').slice(0,60)}));
+    const cdPrev=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const v=ov.querySelector('#cdVendor'); if(v){v.value='h3c'; v.dispatchEvent(new Event('change',{bubbles:true}));} const t=ov.querySelector('#cdPlan'); t.value=['vlan 40','interface Vlanif40',' ip address 10.0.40.1 255.255.255.0'].join(String.fromCharCode(10)); t.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);await sleep(900);
+    const cd2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {prev:((ov&&ov.querySelector('#cdPrev'))||{}).textContent||'', risk:((ov&&ov.querySelector('#cdPrev'))||{}).innerHTML||''}; })()`);
+    ok(cdPrev && /将下发|无基线|变更/.test(cd2.prev), '变更集预判', cd2.prev.replace(/\s+/g,' ').slice(0,90));
+    const cdHist=await ev('(() => { const b=document.querySelector("#modalRoot #cdHist"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const cdHistTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(cdHist && /下发记录/.test(cdHistTitle), '变更下发记录', String(cdHistTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
