@@ -757,6 +757,21 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(mtRun && mt2.text.length>0 && (/目标|命中|自身|失败/.test(mt2.text)), 'MAC 定位执行/结果', JSON.stringify(mt2));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B35. 三层邻居持续监控 ==');
+    await ev('TopoApp.features.protoNeighbors.openProtoNeighbors(); true');await sleep(800);
+    const pn1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', devs:ov?ov.querySelectorAll('#pnDevs input[type=checkbox]').length:0, proto:!!(ov&&ov.querySelector('#pnProto')), watch:!!(ov&&ov.querySelector('#pwGo'))}; })()`);
+    ok(/三层邻居/.test(pn1.title)&&pn1.devs>0&&pn1.proto&&pn1.watch, '三层邻居弹窗', JSON.stringify(pn1));
+    const pnWatchNo=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); ov.querySelectorAll('#pnDevs input[type=checkbox]').forEach(cb=>{cb.checked=false;}); const b=ov.querySelector('#pwGo'); if(b)b.click(); return true; })()`);await sleep(300);
+    const pnNoToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(pnWatchNo && /持续监控需要先勾选/.test(pnNoToast), '持续监控未选设备校验', pnNoToast.replace(/\s+/g,' ').slice(0,50));
+    const pnWatch=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const s=ov.querySelector('#pnProto'); s.value='ospf'; s.dispatchEvent(new Event('change',{bubbles:true})); const v=ov.querySelector('#pnVendor'); v.value='cisco'; v.dispatchEvent(new Event('change',{bubbles:true})); const i=ov.querySelector('#pwInt'); i.value='7'; ov.querySelectorAll('#pnDevs input[type=checkbox]').forEach(cb=>{cb.checked=true;}); const b=ov.querySelector('#pwGo'); if(b)b.click(); return true; })()`);await sleep(600);
+    const pn2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const st=ov&&ov.querySelector('#pwState'); return {state:(st&&st.textContent||'').replace(/\s+/g,' ').slice(0,80), stopVisible:!!(ov&&ov.querySelector('#pwStop')&&!ov.querySelector('#pwStop').hidden)}; })()`);
+    ok(pnWatch && /运行中|等待首轮/.test(pn2.state)&&pn2.stopVisible, '开启持续监控', JSON.stringify(pn2));
+    const pnStop=await ev('(() => { const b=document.querySelector("#modalRoot #pwStop"); if(b){b.click();return true;} return false; })()');await sleep(400);
+    const pnStopToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(pnStop && /已停止三层邻居持续监控/.test(pnStopToast), '停止持续监控', pnStopToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
