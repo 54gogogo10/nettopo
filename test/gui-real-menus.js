@@ -745,6 +745,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(biView && /巡检输出/.test(biViewTitle), '批量巡检单设备输出', String(biViewTitle));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B34. MAC/ARP 终端定位 ==');
+    await ev('TopoApp.features.protoTrace.openMacTrace(); true');await sleep(700);
+    const mt1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', devs:ov?ov.querySelectorAll('#mtDevs input[type=checkbox]').length:0, target:!!(ov&&ov.querySelector('#mtTarget')), run:!!(ov&&ov.querySelector('#mtRun'))}; })()`);
+    ok(/MAC \/ ARP 终端定位/.test(mt1.title)&&mt1.devs>0&&mt1.target&&mt1.run, 'MAC 定位弹窗', JSON.stringify(mt1));
+    const mtEmpty=await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const t=ov.querySelector("#mtTarget"); t.value=""; const b=ov.querySelector("#mtRun"); if(b)b.click(); return true; })()');await sleep(300);
+    const mtEmptyToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(mtEmpty && /请填写目标/.test(mtEmptyToast), 'MAC 定位空目标校验', mtEmptyToast.replace(/\s+/g,' ').slice(0,40));
+    const mtRun=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('#mtTarget'); t.value='10.255.0.2'; ov.querySelectorAll('#mtDevs input[type=checkbox]').forEach(cb=>{cb.checked=false;}); const first=ov.querySelector('#mtDevs input[type=checkbox]'); if(first)first.checked=true; const b=ov.querySelector('#mtRun'); if(b)b.click(); return true; })()`);await sleep(1500);
+    const mt2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const r=ov&&ov.querySelector('#mtResult'); return {text:(r&&r.textContent||'').replace(/\s+/g,' ').slice(0,120), rows:r?r.querySelectorAll('tr').length:0}; })()`);
+    ok(mtRun && mt2.text.length>0 && (/目标|命中|自身|失败/.test(mt2.text)), 'MAC 定位执行/结果', JSON.stringify(mt2));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
