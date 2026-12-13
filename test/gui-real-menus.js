@@ -676,6 +676,23 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(csEmpty && /请输入检索关键字/.test(csToast), '空关键字校验', csToast.replace(/\s+/g,' ').slice(0,40));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B30. 配置合规检查 ==');
+    await ev('TopoApp.features.configOps.openComplianceCheck(); true');await sleep(700);
+    const cp1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', rules:ov?ov.querySelectorAll('#compRules .comp-rule').length:0, tpl:!!(ov&&ov.querySelector('#compTpl')), run:!!(ov&&ov.querySelector('[data-act=run]'))}; })()`);
+    ok(/配置合规基线检查/.test(cp1.title)&&cp1.rules>0&&cp1.tpl&&cp1.run, '合规检查弹窗与规则', JSON.stringify(cp1));
+    const cpTpl=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const s=ov.querySelector('#compTpl'); const opt=[...s.options].find(o=>o.value.startsWith('builtin:')); if(!opt)return false; s.value=opt.value; s.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('[data-act=tplload]'); if(b)b.click(); return true; })()`);await sleep(500);
+    const cpTplToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cpTpl && /已加载模板/.test(cpTplToast), '加载内置合规模板', cpTplToast.replace(/\s+/g,' ').slice(0,60));
+    const cpAdd=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=addrule]"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const cpRows=await ev('document.querySelectorAll("#compRules .comp-rule").length');
+    const cpDel=await ev('(() => { const b=document.querySelector("#compRules .comp-rule:last-child .cr-del"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const cpRows2=await ev('document.querySelectorAll("#compRules .comp-rule").length');
+    ok(cpAdd && cpDel && cpRows2===cpRows-1, '合规规则新增/删除', cpRows+' → '+cpRows2);
+    const cpRun=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=run]"); if(b){b.click();return true;} return false; })()');await sleep(1200);
+    const cpRes=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const r=ov&&ov.querySelector('#compResults'); return {text:(r&&r.textContent||'').replace(/\s+/g,' ').slice(0,100), exportDisabled:!!(ov&&ov.querySelector('[data-act=export]')&&ov.querySelector('[data-act=export]').disabled)}; })()`);
+    ok(cpRun && cpRes.text.length>0, '合规扫描执行', JSON.stringify(cpRes));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
