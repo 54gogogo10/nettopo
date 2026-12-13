@@ -772,6 +772,24 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(pnStop && /已停止三层邻居持续监控/.test(pnStopToast), '停止持续监控', pnStopToast.replace(/\s+/g,' ').slice(0,50));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B36. 配置备份中心 ==');
+    await ev('TopoApp.features.monitorViews.openConfigBackups(); true');await sleep(800);
+    const cfb1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', search:!!(ov&&ov.querySelector('#bkSearch')), cross:!!(ov&&ov.querySelector('#bkCross')), ignores:!!(ov&&ov.querySelector('#bkIgnores')), now:!!(ov&&ov.querySelector('#bkNow'))}; })()`);
+    ok(/配置备份中心/.test(cfb1.title)&&cfb1.search&&cfb1.cross&&cfb1.ignores&&cfb1.now, '配置备份中心弹窗', JSON.stringify(cfb1));
+    const cfbSearch=await ev('(() => { const b=document.querySelector("#modalRoot #bkSearch"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const cfbSearchTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(cfbSearch && /配置备份全文检索/.test(cfbSearchTitle), '备份中心打开全文检索', String(cfbSearchTitle));
+    await ev('(() => { const o=[...document.querySelectorAll("#modalRoot .overlay")].pop(); if(o)o.remove(); return true; })()');await sleep(200);
+    const cfbIg=await ev('(() => { const b=document.querySelector("#modalRoot #bkIgnores"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const cfbIgTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(cfbIg && /忽略规则/.test(cfbIgTitle), '配置变更忽略规则', String(cfbIgTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('TopoApp.features.monitorViews.openConfigBackups(); true');await sleep(700);
+    const cfbCross=await ev('(() => { const b=document.querySelector("#modalRoot #bkCross"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const cfbCrossRes=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', toast:(document.getElementById('toastTmp')||{}).innerText||''}; })()`);
+    ok(cfbCross && /跨设备|对比/.test(cfbCrossRes.title+cfbCrossRes.toast), '跨设备配置对比入口', JSON.stringify(cfbCrossRes).slice(0,100));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
