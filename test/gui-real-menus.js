@@ -693,6 +693,30 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cpRun && cpRes.text.length>0, '合规扫描执行', JSON.stringify(cpRes));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B31. 导出 CSV/Excel/资产/HTML/Visio/图片 ==');
+    const exCsv=await ev('TopoApp.features.projectIO.exportCSV(); true');await sleep(400);
+    const exCsvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(exCsv && /已导出 CSV/.test(exCsvToast), '导出 CSV 连线表', exCsvToast.replace(/\s+/g,' ').slice(0,40));
+    await ev('TopoApp.features.projectIO.exportXlsx(); true');await sleep(500);
+    const exXlsToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出 Excel/.test(exXlsToast), '导出 Excel 连线表', exXlsToast.replace(/\s+/g,' ').slice(0,40));
+    await ev('(async () => { await TopoApp.features.projectIO.exportInventory(); return true; })()');await sleep(700);
+    const exInvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出资产清单/.test(exInvToast), '导出设备资产清单', exInvToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('TopoApp.features.projectIO.exportInteractiveHtml(); true');await sleep(500);
+    const exHtmlToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出交互式拓扑 HTML/.test(exHtmlToast), '导出交互式 HTML', exHtmlToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(async () => { await TopoApp.features.projectIO.exportVisio(); return true; })()');await sleep(1200);
+    const exVsdxToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出 Visio/.test(exVsdxToast), '导出 Visio .vsdx', exVsdxToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('TopoApp.features.projectIO.openImageExport(); true');await sleep(400);
+    const exImg=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', png:!!(ov&&ov.querySelector('[data-act=png]')), svg:!!(ov&&ov.querySelector('[data-act=svg]'))}; })()`);
+    ok(/导出图片/.test(exImg.title)&&exImg.png&&exImg.svg, '导出图片弹窗', JSON.stringify(exImg));
+    await ev('document.querySelector("#modalRoot [data-act=svg]").click(); true');await sleep(500);
+    const exSvgToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已导出 SVG 矢量图/.test(exSvgToast), '导出 SVG 矢量图', exSvgToast.replace(/\s+/g,' ').slice(0,40));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
