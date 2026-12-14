@@ -1045,6 +1045,21 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cmDel && cmDelYes && cmEmpty.rows===0, '删除凭据', JSON.stringify(cmEmpty));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B57. 配置变更忽略规则 ==');
+    await ev('TopoApp.features.monitorViews.openConfigBackups(); true');await sleep(700);
+    const igOpen=await ev('(() => { const b=document.querySelector("#modalRoot #bkIgnores"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const ig1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:!!(ov&&ov.querySelector('#igText')), save:!!(ov&&ov.querySelector('#igSave')), def:!!(ov&&ov.querySelector('#igDefaults'))}; })()`);
+    ok(igOpen && /忽略规则/.test(ig1.title)&&ig1.text&&ig1.save&&ig1.def, '忽略规则弹窗', JSON.stringify(ig1));
+    const igDef=await ev('(() => { const b=document.querySelector("#modalRoot #igDefaults"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const igHint=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return (ov&&ov.querySelector('#igHint')||{}).textContent||''; })()`);
+    ok(igDef && /已填入内置默认规则/.test(igHint), '恢复默认忽略规则', igHint.slice(0,50));
+    const igBad=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('#igText'); t.value='['; const b=ov.querySelector('#igSave'); if(b)b.click(); return true; })()`);await sleep(400);
+    const igBadToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const igSave=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('#igText'); t.value='clock|uptime'; const b=ov.querySelector('#igSave'); if(b)b.click(); return true; })()`);await sleep(700);
+    const igToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(igBad && /无法编译/.test(igBadToast) && igSave && /已保存/.test(igToast), '忽略规则校验/保存', (igBadToast+' | '+igToast).replace(/\s+/g,' ').slice(0,80));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
