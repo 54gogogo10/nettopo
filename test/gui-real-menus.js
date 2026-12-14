@@ -922,6 +922,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(tpApply && /已导入/.test(tpToast), '导入团队基线包', tpToast.replace(/\s+/g,' ').slice(0,70));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B47. IPAM 实网核对 ==');
+    await ev('TopoApp.features.protoTrace.openIpam(); true');await sleep(600);
+    const iaOpen=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=audit]"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const ia1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', subs:ov?ov.querySelectorAll('#iaSubnets input[type=checkbox]').length:0, scan:!!(ov&&ov.querySelector('#iaScan')), dev:!!(ov&&ov.querySelector('#iaDev')), go:!!(ov&&ov.querySelector('#iaGo')), csv:!!(ov&&ov.querySelector('#iaCsv'))}; })()`);
+    ok(iaOpen && /IPAM 实网核对/.test(ia1.title)&&ia1.subs>0&&ia1.scan&&ia1.dev&&ia1.go&&ia1.csv, 'IPAM 实网核对弹窗', JSON.stringify(ia1));
+    const iaNo=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; ov.querySelectorAll('#iaSubnets input[type=checkbox]').forEach(cb=>{cb.checked=false;}); const b=ov.querySelector('#iaGo'); if(b)b.click(); return true; })()`);await sleep(400);
+    const iaNoToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const iaToggle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const all=ov.querySelectorAll('#iaSubnets input[type=checkbox]'); if(all[0])all[0].checked=true; const p=ov.querySelector('#iaPtr'); if(p){p.checked=true;p.dispatchEvent(new Event('change',{bubbles:true}));} const d=ov.querySelector('#iaDev'); if(d){d.checked=false;d.dispatchEvent(new Event('change',{bubbles:true}));} const f=ov.querySelector('#iaFilter'); if(f){f.value='10.255';f.dispatchEvent(new Event('input',{bubbles:true}));} return true; })()`);await sleep(300);
+    const iaPick=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {pick:(ov&&ov.querySelector('#iaPick')||{}).textContent||'', prog:(ov&&ov.querySelector('#iaProg')||{}).textContent||''}; })()`);
+    ok(iaNo && /请至少勾选一个核对网段/.test(iaNoToast) && iaToggle, 'IPAM 核对选项/网段选择', JSON.stringify({toast:iaNoToast.slice(0,30),pick:iaPick.pick}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
