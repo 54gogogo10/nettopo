@@ -806,6 +806,19 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); return true; })()');await sleep(300);
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B38. 故障取证与复盘 ==');
+    await ev('TopoApp.features.reportEvidence.openEvidenceCenter(); true');await sleep(1000);
+    const ev1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', range:!!(ov&&ov.querySelector('#evRange')), auto:!!(ov&&ov.querySelector('#evAuto')), report:!!(ov&&ov.querySelector('#evReport')), body:(ov&&ov.querySelector('#evBody')||{}).textContent||''}; })()`);
+    ok(/故障取证与复盘/.test(ev1.title)&&ev1.range&&ev1.auto&&ev1.report, '故障取证弹窗', JSON.stringify({title:ev1.title,body:ev1.body.slice(0,40)}));
+    const evAuto=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const a=ov.querySelector('#evAuto'); a.checked=false; a.dispatchEvent(new Event('change',{bubbles:true})); const r=ov.querySelector('#evRange'); r.value='1'; r.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#evRefresh'); if(b)b.click(); return true; })()`);await sleep(900);
+    const evAutoToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const ev2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#evBody'); return {text:(b&&b.textContent||'').replace(/\s+/g,' ').slice(0,100), info:(ov&&ov.querySelector('#evInfo')||{}).textContent||''}; })()`);
+    ok(evAuto && /已关闭告警自动取证/.test(evAutoToast), '关闭自动取证并刷新', JSON.stringify({toast:evAutoToast.slice(0,30), body:ev2.text.slice(0,50)}));
+    const evRep=await ev('(() => { const b=document.querySelector("#modalRoot #evReport"); if(b){b.click();return true;} return false; })()');await sleep(1500);
+    const evRepTitle=await ev(`(() => { const ovs=[...document.querySelectorAll('#modalRoot .overlay')]; const ov=ovs[ovs.length-1]; return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(evRep && /复盘报告|故障/.test(evRepTitle), '生成复盘报告', String(evRepTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
