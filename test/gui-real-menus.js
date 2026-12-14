@@ -948,6 +948,19 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(down && down.on && !down.off, '链路中断标记/清除', JSON.stringify(down));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B50. 三层邻居采集执行 ==');
+    await ev('TopoApp.features.protoNeighbors.openProtoNeighbors(); true');await sleep(700);
+    const pnrNo=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; ov.querySelectorAll('#pnDevs input[type=checkbox]').forEach(cb=>{cb.checked=false;}); const b=ov.querySelector('#pnGo'); if(b)b.click(); return true; })()`);await sleep(400);
+    const pnrNoToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(pnrNo && /请勾选至少一台设备/.test(pnrNoToast), '邻居采集未选设备校验', pnrNoToast.replace(/\s+/g,' ').slice(0,40));
+    const pnrGo=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const cb=ov.querySelector('#pnDevs input[type=checkbox]'); if(cb)cb.checked=true; const p=ov.querySelector('#pnProto'); p.value='ospf'; p.dispatchEvent(new Event('change',{bubbles:true})); const v=ov.querySelector('#pnVendor'); v.value='huawei'; v.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#pnGo'); if(b)b.click(); return true; })()`);await sleep(1800);
+    const pnr2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const prog=ov&&ov.querySelector('#pnProg'); const res=ov&&ov.querySelector('#pnRes'); return {prog:(prog&&prog.textContent||'').replace(/\s+/g,' ').slice(0,100), res:(res&&res.textContent||'').replace(/\s+/g,' ').slice(0,100), csvDisabled:!!(ov&&ov.querySelector('#pnCsv')&&ov.querySelector('#pnCsv').disabled)}; })()`);
+    ok(pnrGo && (/采集完成/.test(pnr2.prog)||pnr2.res.length>0), '三层邻居采集执行', JSON.stringify(pnr2));
+    const pnrFilter=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('#pnFilter'); if(f){f.value='SMOKE';f.dispatchEvent(new Event('input',{bubbles:true}));} const r=ov.querySelector('#pnRecord'); if(r&&!r.disabled)r.click(); return true; })()`);await sleep(500);
+    const pnrToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(pnrFilter, '邻居结果筛选/异常记录', pnrToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
