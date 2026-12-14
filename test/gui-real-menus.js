@@ -1105,6 +1105,15 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(dgSwitch && dgSwitch.snmp.comm && !dgSwitch.ping.comm && /目标|主机/.test(dgToast), '工具切换/空主机校验', JSON.stringify({snmp:dgSwitch.snmp,toast:dgToast.slice(0,30)}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B63. 网络服务 Syslog 检索/NetFlow 操作 ==');
+    await ev('TopoApp.features.netServices.openNetServices(); true');await sleep(900);
+    const nsl=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('.mc-tab[data-pane=syslog]'); if(t)t.click(); const k=ov.querySelector('#nsvLogKw'); if(k)k.value='SMOKE'; const s=ov.querySelector('#nsvLogSearch'); if(s)s.click(); return {tabs:ov.querySelectorAll('.mc-tab').length}; })()`);await sleep(800);
+    const nslText=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const pane=ov&&ov.querySelector('[data-pane-body=syslog], #nsvPaneSyslog, .mc-pane[data-pane=syslog]'); return {pane:!!pane, text:((pane||ov||{}).textContent||'').replace(/\s+/g,' ').slice(-120)}; })()`);
+    const nfn=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('.mc-tab[data-pane=netflow]'); if(t)t.click(); const h=ov.querySelector('#nsvNfHourly'); if(h)h.click(); const c=ov.querySelector('#nsvNfClear'); if(c)c.click(); return true; })()`);await sleep(700);
+    const nfToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(nsl && nsl.tabs>=4 && nfn, 'Syslog 检索/NetFlow 操作', JSON.stringify({tabs:nsl&&nsl.tabs,text:nslText.text.slice(0,50),toast:nfToast.slice(0,30)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
