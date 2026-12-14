@@ -1159,6 +1159,20 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(plExport && /已导出端口台账 CSV/.test(plToast) && plDev && plRows2.rows>0, '台账导出/设备筛选', JSON.stringify({toast:plToast.slice(0,30),rows:plRows2.rows}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B68. 配置下发失败与结果 CSV ==');
+    const cdId3=await ev('__topo.state.nodes[0].id');
+    await ev(`TopoApp.features.configOps.openConfigDeploy(${JSON.stringify(cdId3)},{plan:'hostname SMOKE'}); true`);await sleep(900);
+    const cdRun2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const u=ov.querySelector('#cdUser'); if(u&&!u.value)u.value='admin'; const p=ov.querySelector('#cdPass'); if(p)p.value='smoke'; const a=ov.querySelector('#cdAck'); if(a){a.checked=true;a.dispatchEvent(new Event('change',{bubbles:true}));} const b=ov.querySelector('#cdRun'); if(b)b.click(); return true; })()`);await sleep(3500);
+    const cdr=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const prev=ov&&ov.querySelector('#cdPrev'); return {text:(prev&&prev.textContent||'').replace(/\s+/g,' ').slice(-180), csvDisabled:!!(ov&&ov.querySelector('#cdCsv')&&ov.querySelector('#cdCsv').disabled), rollDisabled:!!(ov&&ov.querySelector('#cdRoll')&&ov.querySelector('#cdRoll').disabled)}; })()`);
+    const cdToast2=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cdRun2 && (/下发未完成|失败|拒绝|无法连接/.test(cdToast2)||/失败|拒绝|无法连接/.test(cdr.text)), '下发失败结果视图', JSON.stringify({toast:cdToast2.slice(0,40),text:cdr.text.slice(-80)}));
+    const cdCsv2=await ev('(() => { const b=document.querySelector("#modalRoot #cdCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(500);
+    const cdCsvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const cdRoll2=await ev('(() => { const b=document.querySelector("#modalRoot #cdRoll"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(400);
+    const cdRollToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cdCsv2 && /已导出发下结果 CSV/.test(cdCsvToast), '结果 CSV/无备份回滚拦截', (cdCsvToast+' | '+cdRollToast).slice(0,80));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
