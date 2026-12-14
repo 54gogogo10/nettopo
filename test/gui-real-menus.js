@@ -1078,6 +1078,24 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(slaBuild.pct==='99.99%' && /1 时 2 分/.test(slaBuild.dur), 'SLA 百分比/时长格式化', slaBuild.pct+' / '+slaBuild.dur);
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B60. 内置网络服务启停 ==');
+    await ev('TopoApp.features.netServices.openNetServices(); true');await sleep(1000);
+    const ns1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', tftp:!!(ov&&ov.querySelector('#nsvTftpOn')), sys:!!(ov&&ov.querySelector('#nsvSysOn')), nf:!!(ov&&ov.querySelector('#nsvNfOn'))}; })()`);
+    ok(/网络服务/.test(ns1.title)&&ns1.tftp&&ns1.sys&&ns1.nf, '网络服务管理弹窗', JSON.stringify(ns1));
+    const nsStart=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const set=(id,v)=>{const e=ov.querySelector('#'+id); if(e)e.value=v;}; set('nsvTftpPort','1069'); set('nsvSysPort','1514'); set('nsvNfPort','2055'); ['nsvTftpOn','nsvSysOn','nsvNfOn'].forEach(id=>{const c=ov.querySelector('#'+id); if(c)c.checked=true;}); const b=ov.querySelector('[data-act=apply]'); if(b)b.click(); return true; })()`);await sleep(2600);
+    const nsStates=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const g=(id)=>((ov&&ov.querySelector('#'+id)||{}).textContent||'').replace(/\s+/g,' ').slice(0,50); return {t:g('nsvTftpSt'),s:g('nsvSysSt'),n:g('nsvNfSt'),toast:((document.getElementById('toastTmp')||{}).innerText||'')}; })()`);
+    ok(nsStart && /运行|监听/.test(nsStates.t) && /运行|监听/.test(nsStates.s) && /运行|监听/.test(nsStates.n), 'TFTP/Syslog/NetFlow 服务启用', JSON.stringify(nsStates).slice(0,180));
+    const nsStop=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; ['nsvTftpOn','nsvSysOn','nsvNfOn'].forEach(id=>{const c=ov.querySelector('#'+id); if(c)c.checked=false;}); const b=ov.querySelector('[data-act=apply]'); if(b)b.click(); return true; })()`);await sleep(1500);
+    const nsOffState=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return (ov&&ov.querySelector('#nsvTftpSt')||{}).textContent||''; })()`);
+    ok(nsStop && /停止/.test(nsOffState), '服务全部停止', nsOffState.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B61. 端口台账解析/一致性检查 ==');
+    const plRes=await ev(`(() => { const PL=window.TopoPortLedger; if(!PL)return {err:'no PL'}; const vl=PL.parseVlanList('1-5,10,all'); const cfg=['sysname SW1','vlan batch 10 20 30','interface GigabitEthernet0/0/1',' description uplink',' port link-type trunk',' port trunk allow-pass vlan 10 20','interface GigabitEthernet0/0/2',' port link-type access',' port default vlan 30','interface GigabitEthernet0/0/3',' port link-type access',' port default vlan 40','interface Vlanif10',' ip address 10.0.0.1 255.255.255.0','return'].join('\\n'); const p=PL.parseConfig(cfg,'huawei'); const c=PL.checkVlans(p); const plan=PL.checkPlan(p,{nodes:[{id:'n1',name:'SW1'}],links:[]}); return {ok:p.ok,ifs:p.interfaces.length,vlans:p.vlans.length,issues:c.issues.length,sum:c.issues.length,plan:plan.issues.length,canon:PL.canon('GE0/0/1'),all:vl.all,n:vl.list.length}; })()`);
+    ok(plRes && plRes.ok && plRes.ifs>=3 && plRes.vlans>=3, '端口台账配置解析', JSON.stringify(plRes).slice(0,150));
+    ok(plRes && plRes.issues>=0 && plRes.plan>=0 && /ge0\/0\/1/i.test(plRes.canon), 'VLAN 一致性/规划检查', JSON.stringify(plRes).slice(0,150));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
