@@ -973,6 +973,35 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(wbRefresh && wb3.body.length>0, '工作台刷新', wb3.body.replace(/\s+/g,' ').slice(0,50));
     await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); if(ov&&ov.parentNode)ov.remove(); document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(300);
 
+    console.log('\n== B52. AI 设置/历史/每日简报 ==');
+    const aiSet=await ev('TopoApp.features.ai.openAiSettings(); true');await sleep(600);
+    const aiSet1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', has:!!(ov&&ov.querySelector('#aiBase'))}; })()`);
+    ok(aiSet && /AI/.test(aiSet1.title), 'AI 设置弹窗', String(aiSet1.title));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=cancel]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(300);
+    const aiHis=await ev('TopoApp.features.ai.openAiHistory(); true');await sleep(600);
+    const aiHis1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', body:(ov&&ov.textContent||'').slice(0,80)}; })()`);
+    ok(aiHis && /历史|记录/.test(aiHis1.title), 'AI 分析历史', String(aiHis1.title));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    const aiDay=await ev('TopoApp.features.ai.openAiDailySchedule(); true');await sleep(600);
+    const aiDay1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', body:(ov&&ov.textContent||'').slice(0,80)}; })()`);
+    ok(aiDay && /日报|简报|定时/.test(aiDay1.title), 'AI 每日简报设置', String(aiDay1.title));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B53. 子网/单点/影响分析 ==');
+    await ev('TopoApp.features.analysis.openSubnetAnalysis(); true');await sleep(700);
+    const an1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:(ov&&ov.textContent||'').replace(/\s+/g,' ').slice(0,80)}; })()`);
+    ok(/网段|子网/.test(an1.title)&&an1.text.length>5, '子网分析弹窗', JSON.stringify({title:an1.title,text:an1.text.slice(0,50)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('TopoApp.features.analysis.openSpofAnalysis(); true');await sleep(800);
+    const an2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:(ov&&ov.textContent||'').replace(/\s+/g,' ').slice(0,100)}; })()`);
+    ok(/单点|故障/.test(an2.title)&&an2.text.length>5, '单点故障分析', JSON.stringify({title:an2.title,text:an2.text.slice(0,60)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    const anId=await ev('__topo.state.nodes[0].id');
+    await ev(`TopoApp.features.analysis.openImpactAnalysis('node',${JSON.stringify(anId)}); true`);await sleep(800);
+    const an3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:(ov&&ov.textContent||'').replace(/\s+/g,' ').slice(0,100)}; })()`);
+    ok(/影响/.test(an3.title)&&an3.text.length>5, '故障影响分析', JSON.stringify({title:an3.title,text:an3.text.slice(0,60)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
