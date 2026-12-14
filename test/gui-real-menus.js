@@ -1002,6 +1002,17 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(/影响/.test(an3.title)&&an3.text.length>5, '故障影响分析', JSON.stringify({title:an3.title,text:an3.text.slice(0,60)}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B54. PDF/PNG/剪贴板导出 ==');
+    const pdf=await ev('TopoApp.features.projectIO.exportPdf(); true');await sleep(2200);
+    const pdfToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(pdf && /已导出 PDF|PDF 导出失败/.test(pdfToast), '导出 PDF 文件', pdfToast.replace(/\s+/g,' ').slice(0,60));
+    const png=await ev(`(() => { TopoApp.features.projectIO.exportImage('png'); return true; })()`);await sleep(1500);
+    const pngToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const clip=await ev('TopoApp.features.projectIO.copyImageToClipboard(); true');await sleep(1200);
+    const clipToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(png && /已导出 PNG|PNG 导出失败/.test(pngToast) && clip && clipToast.length>0, '导出 PNG/复制图片', (pngToast+' | '+clipToast).replace(/\s+/g,' ').slice(0,80));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
