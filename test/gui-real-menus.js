@@ -971,7 +971,7 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const wbRefresh=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('#wbFilter'); f.value='all'; f.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#wbRefresh'); if(b)b.click(); return true; })()`);await sleep(900);
     const wb3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {body:(ov&&ov.querySelector('#wbBody')||{}).textContent||''}; })()`);
     ok(wbRefresh && wb3.body.length>0, '工作台刷新', wb3.body.replace(/\s+/g,' ').slice(0,50));
-    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); if(ov&&ov.parentNode)ov.remove(); document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(300);
 
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
