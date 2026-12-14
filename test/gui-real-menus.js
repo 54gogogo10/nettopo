@@ -1060,6 +1060,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(igBad && /无法编译/.test(igBadToast) && igSave && /已保存/.test(igToast), '忽略规则校验/保存', (igBadToast+' | '+igToast).replace(/\s+/g,' ').slice(0,80));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B58. 监控日志读取/搜索 ==');
+    await ev('TopoApp.features.monitorViews.openMonitorLogs(); true');await sleep(1000);
+    const lb3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', devices:ov?ov.querySelectorAll('#lbDevice option').length:0, files:ov?ov.querySelectorAll('#lbFiles .lb-file').length:0}; })()`);
+    const lbClick=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('#lbFiles .lb-file'); if(f){f.click();return true;} return false; })()`);await sleep(900);
+    const lb4=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const c=ov&&ov.querySelector('#lbContent'); return {text:(c&&c.textContent||'').replace(/\s+/g,' ').slice(0,100), len:(c&&c.textContent||'').length}; })()`);
+    ok(/监控日志浏览器/.test(lb3.title)&&lb3.devices>0, '日志浏览器设备列表', JSON.stringify({title:lb3.title,devices:lb3.devices,files:lb3.files,text:lb4.text.slice(0,40)}));
+    ok(lbClick && lb4.len>0, '读取日志文件', JSON.stringify({len:lb4.len,text:lb4.text.slice(0,50)}));
+    const lbSearch2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const s=ov.querySelector('#lbSearch'); s.value='SSH'; s.dispatchEvent(new Event('input',{bubbles:true})); s.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); const n=ov.querySelector('#lbNext'); if(n)n.click(); return true; })()`);await sleep(700);
+    const lb5=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const c=ov&&ov.querySelector('#lbContent'); const n=ov&&ov.querySelector('#lbCount'); return {len:(c&&c.textContent||'').length, count:(n&&n.textContent||'')}; })()`);
+    ok(lbSearch2 && lb5.len>0, '日志关键字搜索/下一条', JSON.stringify({count:lb5.count,len:lb5.len}));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
