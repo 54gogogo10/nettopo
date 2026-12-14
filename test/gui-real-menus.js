@@ -1072,6 +1072,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(lbSearch2 && lb5.len>0, '日志关键字搜索/下一条', JSON.stringify({count:lb5.count,len:lb5.len}));
     await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(200);
 
+    console.log('\n== B59. SLA 报表生成/导出函数 ==');
+    const slaBuild=await ev(`(() => { const rep={rows:[{name:'SW1',host:'10.0.0.1',uptimePct:99.95,up:100,down:1,outages:1,downtimeMs:600000,mttrMs:600000,longestMs:600000,coveragePct:99.9,source:'detail',meetsSla:false}],summary:{devices:1,sampled:1,uptimePct:99.95,up:100,down:1,outages:1,downtimeMs:600000,detailLimited:false,outageLimited:false,detailKeepDays:7}}; const meta={rangeText:'SMOKE 区间',fromText:'2026-12-01',toText:'2026-12-14',minUptime:99.9,genText:'2026-12-14 13:00',appVersion:'SMOKE'}; const html=TopoApp.features.reportSla.buildSlaHtml(rep,meta); const rows=TopoApp.features.reportSla.slaRowsForExport(rep); return {len:html.length, has:/SW1/.test(html), rows:rows.length, head:rows[1][0], pct:TopoApp.features.reportSla.slaFmtPct(99.996,1), dur:TopoApp.features.reportSla.slaFmtDur(3723000)}; })()`);
+    ok(slaBuild && slaBuild.len>1000 && slaBuild.has && slaBuild.rows===3, 'SLA 报表 HTML 生成', JSON.stringify({len:slaBuild.len,rows:slaBuild.rows,head:slaBuild.head}));
+    ok(slaBuild.pct==='99.99%' && /1 时 2 分/.test(slaBuild.dur), 'SLA 百分比/时长格式化', slaBuild.pct+' / '+slaBuild.dur);
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
