@@ -1148,6 +1148,17 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(aiFetch && /拉取失败|已获取/.test(aiFetchToast), 'AI 拉取模型失败处理', aiFetchToast.replace(/\s+/g,' ').slice(0,60));
     await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(300);
 
+    console.log('\n== B67. 端口台账导出/设备筛选 ==');
+    await ev('TopoApp.features.reportPlan.openPortLedger(); true');await sleep(1400);
+    const plUI=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', rows:ov?ov.querySelectorAll('#plBody tr').length:0, csv:!!(ov&&ov.querySelector('#plCsv')&&!ov.querySelector('#plCsv').disabled), iss:!!(ov&&ov.querySelector('#plIssuesCsv')&&ov.querySelector('#plIssuesCsv').disabled), devs:ov?ov.querySelectorAll('#plDev option').length:0}; })()`);
+    const plExport=await ev('(() => { const b=document.querySelector("#modalRoot #plCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(600);
+    const plToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/端口与线缆台账/.test(plUI.title)&&plUI.rows>5&&plUI.csv&&plUI.iss, '端口台账行与导出按钮', JSON.stringify({rows:plUI.rows,devs:plUI.devs,csv:plUI.csv}));
+    const plDev=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const d=ov.querySelector('#plDev'); const opt=[...d.options].find(o=>o.value); if(!opt)return false; d.value=opt.value; d.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);await sleep(500);
+    const plRows2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {rows:ov?ov.querySelectorAll('#plBody tr').length:0, info:(ov&&ov.querySelector('#plInfo')||{}).textContent||''}; })()`);
+    ok(plExport && /已导出端口台账 CSV/.test(plToast) && plDev && plRows2.rows>0, '台账导出/设备筛选', JSON.stringify({toast:plToast.slice(0,30),rows:plRows2.rows}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
