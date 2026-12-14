@@ -1096,6 +1096,11 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(plRes && plRes.issues>=0 && plRes.plan>=0 && /ge0\/0\/1/i.test(plRes.canon), 'VLAN 一致性/规划检查', JSON.stringify(plRes).slice(0,150));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B62. 监控/协议叠加同步 ==');
+    const ovl=await ev(`(async()=>{ if(!window.__monOverlay)return {err:'no mon'}; window.__monOverlay.sync(); await new Promise(r=>requestAnimationFrame(()=>r(1))); const dots=document.querySelectorAll('.mon-dot').length; const id=__topo.state.nodes[0].id; if(window.__protoView){window.__protoView.set({nodeIds:[id],linkIds:[],byNode:{},groups:[]}); await new Promise(r=>requestAnimationFrame(()=>r(1)));} const after=document.querySelectorAll('.mon-dot').length; if(window.__protoView)window.__protoView.clear(); return {dots,after,proto:!!window.__protoView}; })()`);
+    ok(ovl && !ovl.err && ovl.proto, '监控状态/协议视图叠加同步', JSON.stringify(ovl).slice(0,120));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
