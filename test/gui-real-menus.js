@@ -961,6 +961,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(pnrFilter, '邻居结果筛选/异常记录', pnrToast.replace(/\s+/g,' ').slice(0,50));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B51. 运维工作台 ==');
+    await ev('TopoApp.features.reportOps.openWorkbench(); true');await sleep(1200);
+    const wb1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', cards:!!(ov&&ov.querySelector('#wbCards')), filter:!!(ov&&ov.querySelector('#wbFilter')), refresh:!!(ov&&ov.querySelector('#wbRefresh')), body:(ov&&ov.querySelector('#wbBody')||{}).textContent||'', info:(ov&&ov.querySelector('#wbInfo')||{}).textContent||''}; })()`);
+    ok(/运维工作台/.test(wb1.title)&&wb1.cards&&wb1.filter&&wb1.refresh, '运维工作台弹窗', JSON.stringify({title:wb1.title,body:wb1.body.slice(0,40),info:wb1.info.slice(0,40)}));
+    const wbFilter=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('#wbFilter'); f.value='urgent'; f.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);await sleep(500);
+    const wb2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {body:(ov&&ov.querySelector('#wbBody')||{}).textContent||'', info:(ov&&ov.querySelector('#wbInfo')||{}).textContent||'', cards:(ov&&ov.querySelector('#wbCards')||{}).textContent||''}; })()`);
+    ok(wbFilter && wb2.body.length>0, '工作台筛选/待办列表', JSON.stringify({body:wb2.body.replace(/\s+/g,' ').slice(0,60),info:wb2.info.slice(0,30)}));
+    const wbRefresh=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('#wbFilter'); f.value='all'; f.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#wbRefresh'); if(b)b.click(); return true; })()`);await sleep(900);
+    const wb3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {body:(ov&&ov.querySelector('#wbBody')||{}).textContent||''}; })()`);
+    ok(wbRefresh && wb3.body.length>0, '工作台刷新', wb3.body.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
