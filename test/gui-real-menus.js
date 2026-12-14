@@ -934,6 +934,20 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(iaNo && /请至少勾选一个核对网段/.test(iaNoToast) && iaToggle, 'IPAM 核对选项/网段选择', JSON.stringify({toast:iaNoToast.slice(0,30),pick:iaPick.pick}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B49. 值班大屏与画布显示开关 ==');
+    const dash=await ev('TopoApp.features.edit.openDashboard(); true');await sleep(600);
+    const dash1=await ev(`(() => ({ bar:!!document.getElementById('dashBar'), clock:((document.getElementById('dashClock')||{}).textContent||''), dashboard:document.body.classList.contains('dashboard'), page:((document.getElementById('dashPage')||{}).textContent||'') }))()`);
+    ok(dash && dash1.bar && dash1.dashboard && dash1.clock.length>5, '值班大屏模式', JSON.stringify({clock:dash1.clock,page:dash1.page}));
+    await ev('TopoApp.features.edit.closeDashboard(); true');await sleep(300);
+    const dashGone=await ev('!document.getElementById("dashBar") && !document.body.classList.contains("dashboard")');
+    ok(dashGone, '退出值班大屏', String(dashGone));
+    const tog1=await ev(`(() => { const before={hide:!!__topo.state.hideTerminals, sub:!!__topo.state.showSubnets}; TopoApp.features.edit.toggleHideTerminals(); TopoApp.features.edit.toggleSubnets(); return {before, hide:!!__topo.state.hideTerminals, sub:!!__topo.state.showSubnets}; })()`);await sleep(300);
+    const tog2=await ev(`(() => { TopoApp.features.edit.toggleHideTerminals(); TopoApp.features.edit.toggleSubnets(); return {hide:!!__topo.state.hideTerminals, sub:!!__topo.state.showSubnets}; })()`);
+    ok(tog1 && tog1.hide===!tog1.before.hide && tog1.sub===!tog1.before.sub && tog2.hide===tog1.before.hide && tog2.sub===tog1.before.sub, '终端/子网显示开关', JSON.stringify({t1:tog1,t2:tog2}));
+    const down=await ev(`(() => { const l=__topo.state.links[0]; if(!l)return null; TopoApp.features.edit.toggleLinkDown(l.id); const a=__topo.state.downLinks.has(l.id); TopoApp.features.edit.clearDownLinks(); const b=__topo.state.downLinks.has(l.id); TopoApp.features.edit.clearPathHl(); return {on:a,off:b}; })()`);await sleep(200);
+    ok(down && down.on && !down.off, '链路中断标记/清除', JSON.stringify(down));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
