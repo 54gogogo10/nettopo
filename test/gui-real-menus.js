@@ -1114,6 +1114,30 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(nsl && nsl.tabs>=4 && nfn, 'Syslog 检索/NetFlow 操作', JSON.stringify({tabs:nsl&&nsl.tabs,text:nslText.text.slice(0,50),toast:nfToast.slice(0,30)}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B64. AI 解析配置/日志入口 ==');
+    await ev('TopoApp.features.ai.openAiAnalysis("config"); true');await sleep(700);
+    const aiC=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', run:!!(ov&&ov.querySelector('#aiRun')), dev:ov?ov.querySelectorAll('#aiDevice option').length:0, files:ov?ov.querySelectorAll('#aiFiles .ai-file').length:0}; })()`);
+    const aiCRun=await ev('(() => { const b=document.querySelector("#modalRoot #aiRun"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const aiCToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/AI 解析设备配置|配置解析/.test(aiC.title)&&aiC.run&&aiCRun, 'AI 配置解析入口/未选校验', JSON.stringify({title:aiC.title,dev:aiC.dev,files:aiC.files,toast:aiCToast.slice(0,30)}));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(300);
+    await ev('TopoApp.features.ai.openAiAnalysis("logs"); true');await sleep(700);
+    const aiL=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', src:!!(ov&&ov.querySelector('#aiSource')), run:!!(ov&&ov.querySelector('#aiRun'))}; })()`);
+    await ev('(() => { const b=document.querySelector("#modalRoot #aiRun"); if(b)b.click(); return true; })()');await sleep(500);
+    const aiLToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/AI 解析设备日志|日志解析/.test(aiL.title)&&aiL.src&&aiL.run, 'AI 日志解析入口/未选校验', JSON.stringify({title:aiL.title,toast:aiLToast.slice(0,30)}));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(200);
+
+    console.log('\n== B65. 快速搜索设备/连线 ==');
+    await ev('TopoApp.features.search.openQuickSearch(); true');await sleep(300);
+    const qs=await ev(`(() => { const inp=document.querySelector('#qsInput'); if(!inp)return {err:1}; inp.value='SW1'; inp.dispatchEvent(new Event('input',{bubbles:true})); return {shown:!document.querySelector('#quickSearch').classList.contains('hidden')}; })()`);await sleep(500);
+    const qs1=await ev(`(() => { const list=document.querySelector('#qsList'); return {items:list?list.querySelectorAll('.qs-item').length:0, active:list&&list.querySelectorAll('.qs-item.active').length, text:(list&&list.textContent||'').replace(/\s+/g,' ').slice(0,80)}; })()`);
+    const qsNav=await ev('TopoApp.features.search.quickSearchNext(1); true');await sleep(200);
+    const qs2=await ev(`(() => { const a=document.querySelector('#qsList .qs-item.active'); return {active:!!a, text:a?(a.textContent||'').replace(/\s+/g,' ').slice(0,40):''}; })()`);
+    ok(qs.shown && qs1.items>=1, '快速搜索匹配结果', JSON.stringify(qs1));
+    ok(qsNav && qs2.active, '快速搜索上下选择', JSON.stringify(qs2));
+    await ev('TopoApp.features.search.closeQuickSearch(); true');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
