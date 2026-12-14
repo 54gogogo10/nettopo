@@ -907,6 +907,21 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(lbSearch && lb2.text.length>0, '日志搜索/空日志提示', JSON.stringify({text:lb2.text.slice(0,60),count:lb2.count}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B46. 导入团队基线包 ==');
+    await ev('TopoApp.features.configOps.openTeamPackImport(); true');await sleep(600);
+    const tp1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:!!(ov&&ov.querySelector('#tpText')), check:!!(ov&&ov.querySelector('#tpCheck')), apply:!!(ov&&ov.querySelector('#tpApply'))}; })()`);
+    ok(/导入团队基线包/.test(tp1.title)&&tp1.text&&tp1.check&&tp1.apply, '团队基线包弹窗', JSON.stringify(tp1));
+    const tpBad=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const t=ov.querySelector('#tpText'); t.value='{bad'; const b=ov.querySelector('#tpCheck'); if(b)b.click(); return true; })()`);await sleep(400);
+    const tpBadState=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {prev:(ov&&ov.querySelector('#tpPrev')||{}).textContent||'', disabled:!!(ov&&ov.querySelector('#tpApply')&&ov.querySelector('#tpApply').disabled)}; })()`);
+    ok(tpBad && tpBadState.disabled && tpBadState.prev.length>0, '坏基线包预览校验', JSON.stringify(tpBadState).slice(0,100));
+    const tpGood=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const p={format:'nettopo-team-pack',formatVersion:1,appVersion:'SMOKE',compliance:{rules:[{id:'smoke1',name:'SMOKE规则',pattern:'ntp',negate:false,enabled:true}],templates:[]},cfgTemplates:[]}; const t=ov.querySelector('#tpText'); t.value=JSON.stringify(p); const b=ov.querySelector('#tpCheck'); if(b)b.click(); return true; })()`);await sleep(500);
+    const tpPrev=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {prev:(ov&&ov.querySelector('#tpPrev')||{}).textContent||'', disabled:!!(ov&&ov.querySelector('#tpApply')&&ov.querySelector('#tpApply').disabled)}; })()`);
+    ok(tpGood && !tpPrev.disabled && /合规规则 1/.test(tpPrev.prev), '合法基线包预览', tpPrev.prev.replace(/\s+/g,' ').slice(0,80));
+    const tpApply=await ev('(() => { const b=document.querySelector("#modalRoot #tpApply"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const tpToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(tpApply && /已导入/.test(tpToast), '导入团队基线包', tpToast.replace(/\s+/g,' ').slice(0,70));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
