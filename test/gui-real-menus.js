@@ -857,6 +857,33 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(evView && /SMOKE取证|取证/.test(evViewTitle), '取证详情弹窗', String(evViewTitle));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B42. 生成设备配置 ==');
+    await ev('TopoApp.features.configGen.openConfigGen(); true');await sleep(700);
+    const cg1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', out:(ov&&ov.querySelector('#cfgOut')||{}).value||'', vendor:!!(ov&&ov.querySelector('#cfgVendor')), pick:!!(ov&&ov.querySelector('#cfgPick')), tpl:!!(ov&&ov.querySelector('#cfgTplMgr'))}; })()`);
+    ok(/生成设备配置/.test(cg1.title)&&cg1.out.length>10&&cg1.vendor&&cg1.pick&&cg1.tpl, '配置生成弹窗', JSON.stringify({len:cg1.out.length,head:cg1.out.slice(0,30)}));
+    const cgSwitch=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const v=ov.querySelector('#cfgVendor'); v.value='h3c'; v.dispatchEvent(new Event('change',{bubbles:true})); const rr=ov.querySelector('#cfgRoutes'); rr.checked=false; rr.dispatchEvent(new Event('change',{bubbles:true})); const vl=ov.querySelector('#cfgVlan'); vl.checked=false; vl.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);await sleep(500);
+    const cg2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {out:(ov&&ov.querySelector('#cfgOut')||{}).value||'', issues:!!(ov&&ov.querySelector('#cfgIssues'))}; })()`);
+    ok(cgSwitch && cg2.out.length>10, '切换厂家/静态路由/VLAN 重新生成', cg2.out.slice(0,40));
+    const cgCopy=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=copy]"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const cgCopyToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cgCopy && /配置已复制/.test(cgCopyToast), '复制配置', cgCopyToast.replace(/\s+/g,' ').slice(0,40));
+    const cgDl=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=dl]"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const cgDlToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const cgZip=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=zip]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const cgZipToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cgDl && /已下载设备配置文本/.test(cgDlToast) && cgZip && /已下载配置 ZIP/.test(cgZipToast), '下载配置文本/ZIP', (cgDlToast+' | '+cgZipToast).replace(/\s+/g,' ').slice(0,70));
+    const cgPickNone=await ev(`(() => { const b=document.querySelector('#modalRoot #cfgPick'); if(!b)return false; b.click(); return true; })()`);await sleep(400);
+    const cgNone=await ev(`(() => { const b=document.querySelector('#modalRoot [data-act=none]'); if(b)b.click(); const c=document.querySelector('#modalRoot [data-act=confirm]'); if(c)c.click(); return true; })()`);await sleep(500);
+    const cgCnt0=String(await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?(ov.querySelector('#cfgPickCnt')||{}).textContent||'':''; })()`));
+    const cgPickAll=await ev(`(() => { const b=document.querySelector('#modalRoot #cfgPick'); if(b)b.click(); return true; })()`);await sleep(300);
+    const cgAll=await ev(`(() => { const b=document.querySelector('#modalRoot [data-act=all]'); if(b)b.click(); const c=document.querySelector('#modalRoot [data-act=confirm]'); if(c)c.click(); return true; })()`);await sleep(500);
+    const cgCntAll=String(await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?(ov.querySelector('#cfgPickCnt')||{}).textContent||'':''; })()`));
+    ok(cgPickNone && cgNone && cgPickAll && cgAll && /0 \/ \d+ 台/.test(cgCnt0) && /全部 \d+ 台/.test(cgCntAll), '配置生成设备选择器', cgCnt0+' → '+cgCntAll);
+    const cgTpl=await ev('(() => { const b=document.querySelector("#modalRoot #cfgTplMgr"); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const cgTplTitle=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(cgTpl && /配置模板|模板管理/.test(cgTplTitle), '配置模板管理', String(cgTplTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
