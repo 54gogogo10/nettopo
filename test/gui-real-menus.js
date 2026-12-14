@@ -884,6 +884,29 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cgTpl && /配置模板|模板管理/.test(cgTplTitle), '配置模板管理', String(cgTplTitle));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B43. 可用性报表 SLA ==');
+    await ev('TopoApp.features.reportSla.openSlaReport(); true');await sleep(700);
+    const sla1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', range:!!(ov&&ov.querySelector('#slaRange')), go:!!(ov&&ov.querySelector('#slaGo')), min:!!(ov&&ov.querySelector('#slaMin')), csv:!!(ov&&ov.querySelector('#slaCsv'))}; })()`);
+    ok(/可用性报表/.test(sla1.title)&&sla1.range&&sla1.go&&sla1.min&&sla1.csv, 'SLA 报表弹窗', JSON.stringify(sla1));
+    const slaCustom=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const r=ov.querySelector('#slaRange'); r.value='custom'; r.dispatchEvent(new Event('change',{bubbles:true})); const f=ov.querySelector('#slaFrom'); if(f)f.value='2026-12-01'; const t=ov.querySelector('#slaTo'); if(t)t.value='2026-12-13'; return {fromVisible:!ov.querySelector('#slaFromWrap').hidden, toVisible:!ov.querySelector('#slaToWrap').hidden}; })()`);
+    ok(slaCustom && slaCustom.fromVisible && slaCustom.toVisible, 'SLA 自定义区间输入', JSON.stringify(slaCustom));
+    const slaGo=await ev('(() => { const b=document.querySelector("#modalRoot #slaGo"); if(b){b.click();return true;} return false; })()');await sleep(1200);
+    const sla2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const body=ov&&ov.querySelector('#slaBody'); const hint=ov&&ov.querySelector('#slaHint'); return {text:(body&&body.textContent||'').replace(/\s+/g,' ').slice(0,120), rows:body?body.querySelectorAll('tr').length:0, hint:(hint&&hint.textContent||'').slice(0,60), csvDisabled:!!(ov&&ov.querySelector('#slaCsv')&&ov.querySelector('#slaCsv').disabled)}; })()`);
+    ok(slaGo && sla2.text.length>0, 'SLA 统计执行', JSON.stringify(sla2));
+    const slaLast=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const r=ov.querySelector('#slaRange'); r.value='last30'; r.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#slaGo'); if(b)b.click(); return true; })()`);await sleep(1100);
+    const sla3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const body=ov&&ov.querySelector('#slaBody'); return {text:(body&&body.textContent||'').replace(/\s+/g,' ').slice(0,100)}; })()`);
+    ok(slaLast && sla3.text.length>0, 'SLA 近 30 天统计', sla3.text.slice(0,60));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B44. 监控日志浏览器 ==');
+    await ev('TopoApp.features.monitorViews.openMonitorLogs(); true');await sleep(800);
+    const lb1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', dev:!!(ov&&ov.querySelector('#lbDevice')), date:!!(ov&&ov.querySelector('#lbDate')), search:!!(ov&&ov.querySelector('#lbSearch')), content:!!(ov&&ov.querySelector('#lbContent'))}; })()`);
+    ok(/监控日志浏览器/.test(lb1.title)&&lb1.dev&&lb1.date&&lb1.search&&lb1.content, '监控日志浏览器弹窗', JSON.stringify(lb1));
+    const lbSearch=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const s=ov.querySelector('#lbSearch'); s.value='error'; s.dispatchEvent(new Event('input',{bubbles:true})); s.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); const b=ov.querySelector('#lbNext'); if(b)b.click(); return true; })()`);await sleep(600);
+    const lb2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const c=ov&&ov.querySelector('#lbContent'); const n=ov&&ov.querySelector('#lbCount'); return {text:(c&&c.textContent||'').replace(/\s+/g,' ').slice(0,120), count:(n&&n.textContent||'')}; })()`);
+    ok(lbSearch && lb2.text.length>0, '日志搜索/空日志提示', JSON.stringify({text:lb2.text.slice(0,60),count:lb2.count}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
