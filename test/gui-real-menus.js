@@ -790,6 +790,22 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cfbCross && /跨设备|对比/.test(cfbCrossRes.title+cfbCrossRes.toast), '跨设备配置对比入口', JSON.stringify(cfbCrossRes).slice(0,100));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B37. 拓扑自动发现 ==');
+    await ev('TopoApp.features.proto.openTopoDiscovery(); true');await sleep(800);
+    const dc1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', seeds:ov?ov.querySelectorAll('#dcSeeds input[type=checkbox]').length:0, manual:!!(ov&&ov.querySelector('#dcManual')), depth:!!(ov&&ov.querySelector('#dcDepth')), go:!!(ov&&ov.querySelector('#dcGo'))}; })()`);
+    ok(/拓扑自动发现/.test(dc1.title)&&dc1.manual&&dc1.depth&&dc1.go, '拓扑自动发现弹窗', JSON.stringify(dc1));
+    const dcBad=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; ov.querySelectorAll('#dcSeeds input[type=checkbox]').forEach(cb=>{cb.checked=false;}); const m=ov.querySelector('#dcManual'); m.value='bad-seed'; const b=ov.querySelector('#dcGo'); if(b)b.click(); return true; })()`);await sleep(400);
+    const dcBadToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(dcBad && /手工种子地址不合法/.test(dcBadToast), '手工种子格式校验', dcBadToast.replace(/\s+/g,' ').slice(0,50));
+    const dcGo=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const m=ov.querySelector('#dcManual'); m.value='127.0.0.1 SMOKE-DISCO'; const d=ov.querySelector('#dcDepth'); d.value='1'; d.dispatchEvent(new Event('change',{bubbles:true})); const dry=ov.querySelector('#dcDry'); dry.checked=true; dry.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#dcGo'); if(b)b.click(); return true; })()`);await sleep(1800);
+    const dc2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const r=ov&&ov.querySelector('#dcRes'); const p=ov&&ov.querySelector('#dcProg'); return {text:(r&&r.textContent||'').replace(/\s+/g,' ').slice(0,100), prog:(p&&p.textContent||'').replace(/\s+/g,' ').slice(0,80), rows:r?r.querySelectorAll('tr').length:0, csvDisabled:!!(ov&&ov.querySelector('#dcCsv')&&ov.querySelector('#dcCsv').disabled)}; })()`);
+    ok(dcGo && (dc2.text.length>0||dc2.prog.length>0), '拓扑发现执行/结果', JSON.stringify(dc2));
+    const dcCsv=await ev('(() => { const b=document.querySelector("#modalRoot #dcCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(400);
+    const dcCsvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    if(dcCsv) ok(/已导出|发现结果/.test(dcCsvToast), '导出发现结果 CSV', dcCsvToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); return true; })()');await sleep(300);
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
