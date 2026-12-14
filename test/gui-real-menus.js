@@ -1013,6 +1013,38 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(png && /已导出 PNG|PNG 导出失败/.test(pngToast) && clip && clipToast.length>0, '导出 PNG/复制图片', (pngToast+' | '+clipToast).replace(/\s+/g,' ').slice(0,80));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B55. 下发变更集生成/清空 ==');
+    const cdId2=await ev('__topo.state.nodes[0].id');
+    await ev(`TopoApp.features.configOps.openConfigDeploy(${JSON.stringify(cdId2)},{plan:'vlan 10'}); true`);await sleep(900);
+    const cdg1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', plan:(ov&&ov.querySelector('#cdPlan')||{}).value||'', gen:!!(ov&&ov.querySelector('#cdGen')), wipe:!!(ov&&ov.querySelector('#cdWipe')), hist:!!(ov&&ov.querySelector('#cdHist'))}; })()`);
+    ok(/配置变更下发/.test(cdg1.title)&&cdg1.gen&&cdg1.wipe&&cdg1.hist, '变更下发弹窗入口', JSON.stringify(cdg1).slice(0,100));
+    const cdGen=await ev('(() => { const b=document.querySelector("#modalRoot #cdGen"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const cdg2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const plan=ov&&ov.querySelector('#cdPlan'); const save=ov&&ov.querySelector('#cdSave'); const ver=ov&&ov.querySelector('#cdVerify'); if(save){save.checked=true;save.dispatchEvent(new Event('change',{bubbles:true}));} if(ver){ver.checked=false;ver.dispatchEvent(new Event('change',{bubbles:true}));} const ack=ov&&ov.querySelector('#cdAck'); if(ack){ack.checked=true;ack.dispatchEvent(new Event('change',{bubbles:true}));} return {len:(plan&&plan.value||'').length, csvDisabled:!!(ov&&ov.querySelector('#cdCsv')&&ov.querySelector('#cdCsv').disabled), runDisabled:!!(ov&&ov.querySelector('#cdRun')&&ov.querySelector('#cdRun').disabled)}; })()`);
+    ok(cdGen && cdg2.len>50, '从生成配置填充变更集', JSON.stringify(cdg2));
+    const cdWipe=await ev('(() => { const b=document.querySelector("#modalRoot #cdWipe"); if(b){b.click();return true;} return false; })()');await sleep(400);
+    const cdg3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const plan=ov&&ov.querySelector('#cdPlan'); const prev=ov&&ov.querySelector('#cdPrev'); return {len:(plan&&plan.value||'').length, prev:(prev&&prev.textContent||'').replace(/\s+/g,' ').slice(0,40)}; })()`);
+    ok(cdWipe && cdg3.len===0, '清空变更集', JSON.stringify(cdg3));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B56. 凭据库增改删 ==');
+    await ev('TopoApp.features.credentials.openCredManager(); true');await sleep(900);
+    const cm1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', body:(ov&&ov.querySelector('#cmBody')||{}).textContent||'', add:!!(ov&&ov.querySelector('#cmNew'))}; })()`);
+    ok(/凭据库/.test(cm1.title)&&cm1.add, '凭据库弹窗', JSON.stringify({title:cm1.title,body:cm1.body.slice(0,40)}));
+    await ev('(() => { const b=document.querySelector("#modalRoot #cmNew"); if(b)b.click(); return true; })()');await sleep(400);
+    const cmSave=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const n=ov.querySelector('#cfName'); if(!n)return false; n.value='SMOKE凭据'; n.dispatchEvent(new Event('input',{bubbles:true})); const u=ov.querySelector('#cfUser'); if(u)u.value='smoke'; const note=ov.querySelector('#cfNote'); if(note)note.value='自动化测试'; const b=ov.querySelector('#cfSave'); if(b)b.click(); return true; })()`);await sleep(900);
+    const cmToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const cmRow=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {rows:ov?ov.querySelectorAll('#cmBody tr').length:0, text:(ov&&ov.querySelector('#cmBody')||{}).textContent||''}; })()`);
+    ok(cmSave && /已保存凭据/.test(cmToast) && cmRow.rows>=1, '新增凭据', JSON.stringify({toast:cmToast.slice(0,30),rows:cmRow.rows}));
+    const cmEdit=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#cmBody [data-edit]'); if(!b)return false; b.click(); return true; })()`);await sleep(400);
+    const cmEditSave=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const p=ov&&ov.querySelector('#cfPre'); if(!p)return false; p.value='enable'; const b=ov.querySelector('#cfSave'); if(b)b.click(); return true; })()`);await sleep(800);
+    const cmEditToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cmEdit && cmEditSave && /已保存凭据/.test(cmEditToast), '编辑凭据', cmEditToast.replace(/\s+/g,' ').slice(0,40));
+    const cmDel=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#cmBody [data-del]'); if(!b)return false; b.click(); return true; })()`);await sleep(400);
+    const cmDelYes=await ev('(() => { const b=document.querySelector("[data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const cmEmpty=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {rows:ov?ov.querySelectorAll('#cmBody tr').length:0}; })()`);
+    ok(cmDel && cmDelYes && cmEmpty.rows===0, '删除凭据', JSON.stringify(cmEmpty));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
