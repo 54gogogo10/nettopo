@@ -1138,6 +1138,16 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(qsNav && qs2.active, '快速搜索上下选择', JSON.stringify(qs2));
     await ev('TopoApp.features.search.closeQuickSearch(); true');await sleep(200);
 
+    console.log('\n== B66. AI 设置保存/连接测试 ==');
+    await ev('TopoApp.features.ai.openAiSettings(); true');await sleep(800);
+    const aiSave=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('form'); if(!f)return false; const set=(n,v)=>{const e=f.elements[n]; if(e){e.value=v; e.dispatchEvent(new Event('input',{bubbles:true}));}}; set('baseUrl','http://127.0.0.1:1/v1'); set('model','smoke-model'); set('maxInputKB','256'); const b=[...ov.querySelectorAll('button')].find(x=>/保存并测试连接/.test(x.textContent||'')); if(!b)return false; b.click(); return true; })()`);await sleep(2500);
+    const aiSaveToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const aiFetch=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const b=[...ov.querySelectorAll('button')].find(x=>/拉取模型/.test(x.textContent||'')); if(!b)return false; b.click(); return true; })()`);await sleep(2000);
+    const aiFetchToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(aiSave && /连接失败|连接成功|保存失败/.test(aiSaveToast), 'AI 设置保存并测试连接', aiSaveToast.replace(/\s+/g,' ').slice(0,70));
+    ok(aiFetch && /拉取失败|已获取/.test(aiFetchToast), 'AI 拉取模型失败处理', aiFetchToast.replace(/\s+/g,' ').slice(0,60));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(300);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
