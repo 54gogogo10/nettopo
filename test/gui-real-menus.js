@@ -1096,9 +1096,13 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(plRes && plRes.issues>=0 && plRes.plan>=0 && /ge0\/0\/1/i.test(plRes.canon), 'VLAN 一致性/规划检查', JSON.stringify(plRes).slice(0,150));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
-    console.log('\n== B62. 监控/协议叠加同步 ==');
-    const ovl=await ev(`(async()=>{ if(!window.__monOverlay)return {err:'no mon'}; window.__monOverlay.sync(); await new Promise(r=>requestAnimationFrame(()=>r(1))); const dots=document.querySelectorAll('.mon-dot').length; const id=__topo.state.nodes[0].id; if(window.__protoView){window.__protoView.set({nodeIds:[id],linkIds:[],byNode:{},groups:[]}); await new Promise(r=>requestAnimationFrame(()=>r(1)));} const after=document.querySelectorAll('.mon-dot').length; if(window.__protoView)window.__protoView.clear(); return {dots,after,proto:!!window.__protoView}; })()`);
-    ok(ovl && !ovl.err && ovl.proto, '监控状态/协议视图叠加同步', JSON.stringify(ovl).slice(0,120));
+    console.log('\n== B62. 诊断工具箱工具切换/校验 ==');
+    await ev('TopoApp.features.diagTools.openDiagTools("127.0.0.1"); true');await sleep(600);
+    const dg1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', host:(ov&&ov.querySelector('#dgHost')||{}).value||'', tools:ov?ov.querySelectorAll('#dgTool option').length:0, run:!!(ov&&ov.querySelector('#dgRun'))}; })()`);
+    ok(/诊断/.test(dg1.title)&&dg1.tools>=6&&dg1.run, '诊断工具箱弹窗', JSON.stringify(dg1));
+    const dgSwitch=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const sel=ov.querySelector('#dgTool'); const vis=()=>({ports:ov.querySelector('#dgPortsRow').style.display!=='none', comm:ov.querySelector('#dgCommRow').style.display!=='none', targets:ov.querySelector('#dgTargetsRow').style.display!=='none'}); const out={}; sel.value='scan'; sel.dispatchEvent(new Event('change',{bubbles:true})); out.scan=vis(); sel.value='snmp'; sel.dispatchEvent(new Event('change',{bubbles:true})); out.snmp=vis(); sel.value='ping'; sel.dispatchEvent(new Event('change',{bubbles:true})); out.ping=vis(); const h=ov.querySelector('#dgHost'); h.value=''; const b=ov.querySelector('#dgRun'); if(b)b.click(); return out; })()`);await sleep(500);
+    const dgToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(dgSwitch && dgSwitch.snmp.comm && !dgSwitch.ping.comm && /目标|主机/.test(dgToast), '工具切换/空主机校验', JSON.stringify({snmp:dgSwitch.snmp,toast:dgToast.slice(0,30)}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
     console.log('\n== B2. Web Shell 独立窗口 ==');
