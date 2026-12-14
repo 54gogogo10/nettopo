@@ -819,6 +819,44 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(evRep && /复盘报告|故障/.test(evRepTitle), '生成复盘报告', String(evRepTitle));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B39. 容量趋势与 95th 报表 ==');
+    await ev('TopoApp.features.reportEvidence.openCapacityReport(); true');await sleep(700);
+    const cap1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', range:!!(ov&&ov.querySelector('#capRange')), filter:!!(ov&&ov.querySelector('#capFilter')), go:!!(ov&&ov.querySelector('#capGo')), flush:!!(ov&&ov.querySelector('#capFlush'))}; })()`);
+    ok(/容量趋势/.test(cap1.title)&&cap1.range&&cap1.filter&&cap1.go&&cap1.flush, '容量报表弹窗', JSON.stringify(cap1));
+    const capGo=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const r=ov.querySelector('#capRange'); r.value='thisMonth'; r.dispatchEvent(new Event('change',{bubbles:true})); const f=ov.querySelector('#capFilter'); f.value='SW'; f.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('#capGo'); if(b)b.click(); return true; })()`);await sleep(1200);
+    const cap2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const w=ov&&ov.querySelector('#capTableWrap'); const i=ov&&ov.querySelector('#capInfo'); const c=ov&&ov.querySelector('#capCsv'); return {text:(w&&w.textContent||'').replace(/\s+/g,' ').slice(0,100), info:(i&&i.textContent||'').slice(0,80), csvDisabled:!!(c&&c.disabled)}; })()`);
+    ok(capGo && cap2.text.length>0, '容量统计执行', JSON.stringify(cap2));
+    const capFlush=await ev('(() => { const b=document.querySelector("#modalRoot #capFlush"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const capToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(capFlush && /落盘|容量/.test(capToast), '容量聚合并立即落盘', capToast.replace(/\s+/g,' ').slice(0,50));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B40. 监控历史回放 ==');
+    const urOpen=await ev(`(() => { const b=document.getElementById('btnDropMonitor'); if(!b)return false; b.click(); return true; })()`);await sleep(350);
+    const urClick=await ev(`(() => { const items=[...document.querySelectorAll('#drop .ci')]; const b=items.find(x=>/监控历史回放/.test(x.textContent)); if(b){b.click();return true;} return false; })()`);await sleep(900);
+    const ur1=await ev(`(() => { const ovs=[...document.querySelectorAll('#modalRoot .overlay')]; const ov=ovs[ovs.length-1]; const t=document.getElementById('toastTmp'); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', toast:(t&&t.innerText||'').replace(/\s+/g,' ').slice(0,50), slider:!!(ov&&ov.querySelector('#urSlider')), toggle:!!(ov&&ov.querySelector('#urToggle'))}; })()`);
+    ok(urOpen && urClick && (/监控历史回放/.test(ur1.title)||/暂无在线率/.test(ur1.toast)), '监控历史回放入口', JSON.stringify(ur1));
+    if (ur1.slider) {
+      const urReplay=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const s=ov.querySelector('#urSlider'); s.value=s.min; s.dispatchEvent(new Event('input',{bubbles:true})); s.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#urToggle'); if(b)b.click(); return true; })()`);await sleep(700);
+      const ur2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {label:(ov&&ov.querySelector('#urTime')||{}).textContent||'', btn:(ov&&ov.querySelector('#urToggle')||{}).textContent||''}; })()`);
+      ok(urReplay && /回放|在线/.test(ur2.label), '进入历史回放', JSON.stringify(ur2));
+      await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#urToggle'); if(b)b.click(); return true; })()`);await sleep(500);
+      await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=cancel]"); if(b)b.click(); return true; })()');await sleep(300);
+    }
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B41. 告警自动取证落盘与详情 ==');
+    await ev('TopoApp.features.monitorEvidence.setAutoEvidence(true); true');
+    const evReq=await ev(`(async () => { const id=__topo.state.nodes[0].id; await TopoApp.features.monitorEvidence.autoCollectEvidence({deviceId:id,eventTs:Date.now(),eventType:'alert',name:'SMOKE取证',detail:'smoke'}); const r=await window.topoEvidence.list({from:0,to:0,limit:20}); return {ok:!!(r&&r.ok), n:(r&&r.items&&r.items.length)||0}; })()`);await sleep(500);
+    ok(evReq && evReq.ok && evReq.n>=1, '自动取证落盘', JSON.stringify(evReq));
+    await ev('TopoApp.features.reportEvidence.openEvidenceCenter(); true');await sleep(900);
+    const evList=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const rows=ov?ov.querySelectorAll('.ev-row').length:0; return {rows, view:!!(ov&&ov.querySelector('.ev-view')), info:(ov&&ov.querySelector('#evInfo')||{}).textContent||''}; })()`);
+    ok(evList.rows>=1 && evList.view, '取证库列表', JSON.stringify(evList));
+    const evView=await ev('(() => { const b=document.querySelector("#modalRoot .ev-view"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const evViewTitle=await ev(`(() => { const ovs=[...document.querySelectorAll('#modalRoot .overlay')]; const ov=ovs[ovs.length-1]; return ov?((ov.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(evView && /SMOKE取证|取证/.test(evViewTitle), '取证详情弹窗', String(evViewTitle));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
