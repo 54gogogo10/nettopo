@@ -1197,6 +1197,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(dhDel && dhLeft.views===0, '删除下发记录', JSON.stringify(dhLeft));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B71. 日志 AI 解析入口/AI 设置非法输入 ==');
+    await ev('TopoApp.features.monitorViews.openMonitorLogs(); true');await sleep(1000);
+    const lgAi=await ev('(() => { const b=document.querySelector("#modalRoot .overlay [data-act=ai]"); if(!b)return false; b.click(); return true; })()');await sleep(800);
+    const lgAi2=await ev(`(() => { const ovs=[...document.querySelectorAll('#modalRoot .overlay')]; const top=ovs[ovs.length-1]; return {count:ovs.length, title:top?((top.querySelector('h3')||{}).textContent||''):''}; })()`);
+    ok(lgAi && lgAi2.count>=2 && /AI/.test(lgAi2.title), '日志对话框进入 AI 解析', JSON.stringify(lgAi2));
+    await ev('(() => { const ovs=[...document.querySelectorAll("#modalRoot .overlay")]; const top=ovs[ovs.length-1]; const b=top&&top.querySelector("[data-act=close]"); if(b)b.click(); else if(top)top.remove(); const logs=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const lb=logs&&logs.querySelector("[data-act=close]"); if(lb)lb.click(); else if(logs)logs.remove(); document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(250);
+    await ev('TopoApp.features.ai.openAiSettings(); true');await sleep(700);
+    const aiBad=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('form'); if(!f)return false; const u=f.elements.baseUrl; if(u){u.value='not-a-url';u.dispatchEvent(new Event('input',{bubbles:true}));} const m=f.elements.model; if(m){m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));} const b=[...ov.querySelectorAll('button')].find(x=>/保存并测试连接/.test(x.textContent||'')); if(!b)return false; b.click(); return true; })()`);await sleep(1800);
+    const aiBadToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(aiBad && /保存失败|连接失败|请输入|无效|合法/.test(aiBadToast), 'AI 设置非法地址校验', aiBadToast.replace(/\s+/g,' ').slice(0,70));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
