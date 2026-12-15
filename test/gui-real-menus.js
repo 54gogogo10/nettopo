@@ -1173,6 +1173,19 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     if (cdCsv2) console.log('  · 下发结果 CSV：' + cdCsvToast.slice(0,40));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B69. 下发记录详情/导出 ==');
+    await ev('TopoApp.features.configDeployOps.openDeployHistory({}); true');await sleep(900);
+    const dh1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const list=ov&&ov.querySelector('#dhList'); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', rows:list?list.querySelectorAll('tr').length:0, views:list?list.querySelectorAll('[data-view]').length:0, csv:!!(ov&&ov.querySelector('#dhCsv')&&!ov.querySelector('#dhCsv').disabled)}; })()`);
+    ok(/配置变更下发记录/.test(dh1.title)&&dh1.rows>=2&&dh1.views>=1, '下发记录列表', JSON.stringify(dh1));
+    const dhView=await ev('(() => { const b=document.querySelector("#modalRoot #dhList [data-view]"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const dh2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', text:(ov&&ov.textContent||'').replace(/\s+/g,' ').slice(0,60)}; })()`);
+    ok(dhView && /配置变更|回滚下发/.test(dh2.title), '下发记录详情', JSON.stringify({title:dh2.title,text:dh2.text.slice(0,40)}));
+    await ev('(() => { const ovs=[...document.querySelectorAll("#modalRoot .overlay")]; const top=ovs[ovs.length-1]; const b=top&&top.querySelector("[data-act=close]"); if(b)b.click(); else if(top)top.remove(); return true; })()');await sleep(300);
+    const dhCsv=await ev('(() => { const b=document.querySelector("#modalRoot #dhCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(500);
+    const dhToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(dhCsv && /已导出 \d+ 条记录/.test(dhToast), '下发记录清单 CSV', dhToast.slice(0,40));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
