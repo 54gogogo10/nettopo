@@ -1162,7 +1162,9 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     console.log('\n== B68. 配置下发失败与结果 CSV ==');
     const cdId3=await ev('__topo.state.nodes[0].id');
     await ev(`TopoApp.features.configOps.openConfigDeploy(${JSON.stringify(cdId3)},{plan:'hostname SMOKE'}); true`);await sleep(900);
-    const cdRun2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const u=ov.querySelector('#cdUser'); if(u&&!u.value)u.value='admin'; const p=ov.querySelector('#cdPass'); if(p)p.value='smoke'; const a=ov.querySelector('#cdAck'); if(a){a.checked=true;a.dispatchEvent(new Event('change',{bubbles:true}));} const b=ov.querySelector('#cdRun'); if(b)b.click(); return true; })()`);await sleep(3500);
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const u=ov.querySelector('#cdUser'); if(u&&!u.value)u.value='admin'; const p=ov.querySelector('#cdPass'); if(p)p.value='smoke'; const a=ov.querySelector('#cdAck'); if(a){a.checked=true;a.dispatchEvent(new Event('change',{bubbles:true}));} return true; })()`);
+    await waitUntil(async()=>await ev("(() => { const b=document.querySelector('#modalRoot #cdRun'); return !!(b && !b.disabled); })()"),6000,200);
+    const cdRun2=await ev("(() => { const b=document.querySelector('#modalRoot #cdRun'); if(b && !b.disabled){ b.click(); return true; } return false; })()");await sleep(3500);
     const cdr=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const prev=ov&&ov.querySelector('#cdPrev'); return {text:(prev&&prev.textContent||'').replace(/\s+/g,' ').slice(-180), csvDisabled:!!(ov&&ov.querySelector('#cdCsv')&&ov.querySelector('#cdCsv').disabled), rollDisabled:!!(ov&&ov.querySelector('#cdRoll')&&ov.querySelector('#cdRoll').disabled)}; })()`);
     const cdToast2=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
     ok(cdRun2 && (/下发未完成|失败|拒绝|无法连接/.test(cdToast2)||/失败|拒绝|无法连接/.test(cdr.text)), '下发失败结果视图', JSON.stringify({toast:cdToast2.slice(0,40),text:cdr.text.slice(-80)}));
@@ -1207,6 +1209,16 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const aiBad=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const f=ov.querySelector('form'); if(!f)return false; const u=f.elements.baseUrl; if(u){u.value='not-a-url';u.dispatchEvent(new Event('input',{bubbles:true}));} const m=f.elements.model; if(m){m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));} const b=[...ov.querySelectorAll('button')].find(x=>/保存并测试连接/.test(x.textContent||'')); if(!b)return false; b.click(); return true; })()`);await sleep(1800);
     const aiBadToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
     ok(aiBad && /保存失败|连接失败|请输入|无效|合法/.test(aiBadToast), 'AI 设置非法地址校验', aiBadToast.replace(/\s+/g,' ').slice(0,70));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
+    console.log('\n== B72. 变更下发安全闸门 ==');
+    const cdId4=await ev('__topo.state.nodes[0].id');
+    await ev(`TopoApp.features.configOps.openConfigDeploy(${JSON.stringify(cdId4)},{plan:'reboot\\n'}); true`);await sleep(900);
+    const gate1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#cdRun'); return {disabled:!!(b&&b.disabled), title:(b&&b.title)||''}; })()`);
+    ok(gate1.disabled && /禁止下发/.test(gate1.title), '禁止类命令拦截', gate1.title.replace(/\s+/g,' ').slice(0,80));
+    const gate2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const ta=ov.querySelector('#cdPlan'); ta.value='undo vlan 10\\n'; ta.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);await sleep(900);
+    const gate3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const w=ov&&ov.querySelector('#cdWarnWrap'); const a=ov&&ov.querySelector('#cdWarnAck'); return {warnShown:!!(w&&w.style.display!=='none'), warnAck:!!(a&&!a.checked), runDisabled:!!(ov&&ov.querySelector('#cdRun')&&ov.querySelector('#cdRun').disabled)}; })()`);
+    ok(gate2 && gate3.warnShown && gate3.warnAck, '删除类命令安全确认', JSON.stringify(gate3));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
     console.log('\n== B2. Web Shell 独立窗口 ==');
