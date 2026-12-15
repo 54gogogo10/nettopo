@@ -1197,6 +1197,22 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(dhDel && dhLeft.views===0, '删除下发记录', JSON.stringify(dhLeft));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B71. 配置备份列表/查看/对比 ==');
+    const cbDir=path.join(ud,'config-backups','核心路由器R1','10.255.0.1');fs.mkdirSync(cbDir,{recursive:true});
+    const cbOld='sysname SW-SMOKE\nvlan batch 10 20\ninterface GigabitEthernet0/0/1\n port link-type access\n port default vlan 10\nreturn\n';
+    const cbNew='sysname SW-SMOKE\nvlan batch 10 20\ninterface GigabitEthernet0/0/1\n description smoke-new\n port link-type access\n port default vlan 20\nreturn\n';
+    fs.writeFileSync(path.join(cbDir,'cfg_20261215_000001.cfg'),cbOld,'utf8');fs.writeFileSync(path.join(cbDir,'cfg_20261216_000002.cfg'),cbNew,'utf8');
+    try{fs.utimesSync(path.join(cbDir,'cfg_20261215_000001.cfg'),new Date(Date.now()-60000),new Date(Date.now()-60000));fs.utimesSync(path.join(cbDir,'cfg_20261216_000002.cfg'),new Date(),new Date());}catch(e){}
+    await ev('TopoApp.features.monitorViews.openConfigBackups(); true');await sleep(1400);
+    const cb1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'', hosts:ov?ov.querySelectorAll('#bkHosts .bk-host').length:0, files:ov?ov.querySelectorAll('#bkFiles .bk-file').length:0}; })()`);
+    const cbHost=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const h=ov&&ov.querySelector('#bkHosts .bk-host'); if(!h)return false; h.click(); return true; })()`);await sleep(800);
+    const cbFiles=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {files:ov?ov.querySelectorAll('#bkFiles .bk-file').length:0, content:(ov&&ov.querySelector('#bkContent')||{}).textContent||''}; })()`);
+    ok(/配置备份/.test(cb1.title)&&cb1.hosts>=1&&cbHost&&cbFiles.files>=2, '配置备份主机/文件列表', JSON.stringify({hosts:cb1.hosts,files:cbFiles.files,content:cbFiles.content.slice(0,30)}));
+    const cbSel=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const chks=[...ov.querySelectorAll('#bkFiles .bk-chk')]; chks.slice(0,2).forEach(c=>{c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));}); const b=ov.querySelector('#bkDiff'); if(b&&!b.disabled){b.click();return true;} return false; })()`);await sleep(1000);
+    const cb2=await ev(`(() => { const ovs=[...document.querySelectorAll('#modalRoot .overlay')]; const top=ovs[ovs.length-1]; return {count:ovs.length, text:(top&&top.textContent||'').replace(/\s+/g,' ').slice(0,140)}; })()`);
+    ok(cbSel && /description|vlan 20|差异/.test(cb2.text), '两份配置备份差异对比', cb2.text.slice(0,90));
+    await ev('(() => { const ovs=[...document.querySelectorAll("#modalRoot .overlay")]; const top=ovs[ovs.length-1]; const b=top&&top.querySelector("[data-act=close]"); if(b)b.click(); else if(top)top.remove(); document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
