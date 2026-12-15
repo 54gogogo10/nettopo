@@ -1186,6 +1186,17 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(dhCsv && /已导出 \d+ 条记录/.test(dhToast), '下发记录清单 CSV', dhToast.slice(0,40));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B70. 下发记录载入/删除 ==');
+    await ev('TopoApp.features.configDeployOps.openDeployHistory({onLoad:(p)=>{const ta=document.querySelector("#cdPlan"); if(ta){ta.value=p; ta.dispatchEvent(new Event("input",{bubbles:true}));} window.__histLoaded=p;}}); true');await sleep(800);
+    const dhLoad=await ev('(() => { const b=document.querySelector("#modalRoot #dhList [data-load]"); if(b){b.click();return true;} return false; })()');await sleep(800);
+    const dhLoaded=await ev(`({loaded:(window.__histLoaded||'').length, has:__histLoaded==='hostname SMOKE', toast:((document.getElementById('toastTmp')||{}).innerText||'')})`);
+    ok(dhLoad && dhLoaded.loaded>0 && /已载入该次变更集/.test(dhLoaded.toast), '载入历史变更集', JSON.stringify(dhLoaded).slice(0,100));
+    await ev('TopoApp.features.configDeployOps.openDeployHistory({}); true');await sleep(700);
+    const dhDel=await ev('(() => { const b=document.querySelector("#modalRoot #dhList [data-del]"); if(b){b.click();return true;} return false; })()');await sleep(700);
+    const dhLeft=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const l=ov&&ov.querySelector('#dhList'); return {views:l?l.querySelectorAll('[data-view]').length:0, text:l?(l.textContent||'').replace(/\s+/g,' ').slice(0,40):''}; })()`);
+    ok(dhDel && dhLeft.views===0, '删除下发记录', JSON.stringify(dhLeft));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
