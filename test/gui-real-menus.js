@@ -1233,6 +1233,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(planRes && planRes.ci===24 && planRes.re==='192.168.2.10' && planRes.ieRows===2 && planRes.ieHead===15, 'CIDR 改段/巡检导出', JSON.stringify(planRes).slice(-90));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B75. MAC 定位跨设备追踪 ==');
+    const macRes=await ev(`(() => { const U=window.TopoUtil,s=__topo.state; const l=s.links.find(x=>x.aIf&&x.bIf)||s.links[0]; const a=s.nodes.find(n=>n.id===l.a), b=s.nodes.find(n=>n.id===l.b); const mac='AA-BB-CC-DD-EE-FF'; const qr={}; qr[a.id]={arp:[{ip:'10.99.99.99',mac,ifn:l.aIf,vlan:'10'}]}; qr[b.id]={arp:[],mac:[{mac:'aabb.ccdd.eeff',ifn:l.bIf,vlan:'10'}]}; const tr=U.traceMacHops(s.nodes,s.links,qr,{ip:'10.99.99.99'}); const q1={}; q1[a.id]=qr[a.id]; const tr2=U.traceMacHops(s.nodes,s.links,q1,{ip:'10.99.99.99'}); const self=U.traceMacHops(s.nodes,s.links,{}, {ip:U.nodeMgmts(s.nodes[0])[0]}); const miss=U.traceMacHops(s.nodes,s.links,{}, {ip:'10.99.99.98'}); const macOnly=U.traceMacHops(s.nodes,s.links,qr,{mac}); return {ok:tr.ok,sights:tr.sightings.length,term:tr.terminals.length,unq:tr2.unqueried.length,self:self.ok&&self.selfHits.length===1,miss:!miss.ok,err:(miss.error||'').slice(0,20),macOnly:macOnly.ok}; })()`);
+    ok(macRes && macRes.ok && macRes.sights>=2, 'ARP/MAC 命中并沿拓扑追踪', JSON.stringify(macRes));
+    ok(macRes && macRes.unq>=1 && macRes.self && macRes.miss && macRes.macOnly, '未采集邻居/本机命中/未找到提示', JSON.stringify(macRes).slice(0,140));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
