@@ -1221,6 +1221,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(gate2 && gate3.warnShown && gate3.warnAck, '删除类命令安全确认', JSON.stringify(gate3));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B73. 三层协议解析/拓扑匹配/监控状态机 ==');
+    const protoRes=await ev(`(async()=>{ const U=window.TopoUtil; const bgp=U.parseProtoNeighbors('1.1.1.1 65001 200 100 0 0 00:05:12 3 0\\n202.0.113.2 65002 300 100 0 0 00:05:12 5 0','bgp'); const ospf=U.parseProtoNeighbors('Area 0.0.0.0\\n10.0.0.2 2.2.2.2 Full/DR 00:00:31 40.1.1.1 GE0/0/1\\n10.0.0.3 3.3.3.3 Init 00:00:10 40.1.1.2 GE0/0/2','ospf'); const nodes=__topo.state.nodes; const links=__topo.state.links; const top=U.buildProtoTopology(nodes,links,[{devId:nodes[0].id,devName:nodes[0].name,protocol:'bgp',entries:bgp.entries}]); const w0=U.protoWatchStep(null,true); const w1=U.protoWatchStep(w0,true); const w2=U.protoWatchStep(w1,false); const w3=U.protoWatchStep(w2,false); const nw=U.normalizeProtoWatch({intervalMin:99999,vendor:'bad',deviceIds:['n1'],enabled:1,protoMode:'bad'}); const ls={a:'',length:3,key:(i)=>['topoShellFp:1.2.3.4','topoShellFp:1.2.3.4:2222','other'][i],removeItem:function(k){this['x'+k]=k;}}; const removed=U.purgeFingerprintKeys('1.2.3.4',ls); return {bgp:bgp.ok&&bgp.entries.length>=1,ospf:ospf.ok&&ospf.entries.length>=1,adj:top.adj.length,stats:top.stats.sessions,alert:w1.edge,clear:w3.edge,nw:nw.intervalMin+'|'+nw.vendor+'|'+nw.protoMode,fp:U.fpKeyOf('1.2.3.4',2222),rm:removed.length}; })()`);
+    ok(protoRes && protoRes.bgp && protoRes.ospf && protoRes.adj>=1, 'BGP/OSPF 输出解析与匹配', JSON.stringify(protoRes).slice(0,140));
+    ok(protoRes && protoRes.alert==='alert' && protoRes.clear==='clear' && protoRes.nw==='1440|auto|both' && /:2222$/.test(protoRes.fp) && protoRes.rm===2, '监控去抖/配置清洗/指纹撤销', JSON.stringify(protoRes).slice(-100));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
