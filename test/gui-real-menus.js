@@ -1239,6 +1239,11 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(macRes && macRes.unq>=1 && macRes.self && macRes.miss && macRes.macOnly, '未采集邻居/本机命中/未找到提示', JSON.stringify(macRes).slice(0,140));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B76. 布局算法：环形/网格/分层/拓扑 ==');
+    const layRes=await ev(`(() => { const L=window.TopoLayout; const mk=()=>[{id:'a',name:'A',type:'router',x:0,y:0,w:120,h:60},{id:'b',name:'B',type:'switch',x:0,y:0,w:120,h:60},{id:'c',name:'C',type:'server',x:0,y:0,w:120,h:60},{id:'d',name:'D',type:'custom1',x:0,y:0,w:120,h:60},{id:'e',name:'E',type:'pc',x:0,y:0,w:120,h:60}]; const links=[{id:'l1',a:'a',b:'b'},{id:'l2',a:'b',b:'c'},{id:'l3',a:'b',b:'e'}]; const fin=n=>n.every(x=>Number.isFinite(x.x)&&Number.isFinite(x.y)); let n=mk(); L.ringLayout(n,{radius:150}); const ring=fin(n)&&new Set(n.map(x=>x.x+','+x.y)).size===n.length; n=mk(); L.gridLayout(n,{cols:2,gap:30}); const grid=fin(n)&&new Set(n.map(x=>x.x)).size===2; n=mk(); L.layerLayout(n); const layer=fin(n)&&new Set(n.map(x=>x.y)).size>=3; n=mk(); L.tierLayout(n); const tier=fin(n)&&new Set(n.map(x=>x.y)).size>=2; n=mk(); L.layerTopoLayout(n,links); const topo=fin(n); const o=[{id:'x',x:0,y:0,w:100,h:80},{id:'y',x:0,y:0,w:100,h:80}]; L.separateOverlaps(o); const sep=o[0].x!==o[1].x||o[0].y!==o[1].y; n=mk(); L.layoutNow(n,links,20); const now=fin(n); return {ring,grid,layer,tier,topo,sep,now}; })()`);
+    ok(layRes && layRes.ring && layRes.grid && layRes.layer && layRes.tier && layRes.topo && layRes.sep && layRes.now, '布局算法/碰撞分离/力导向', JSON.stringify(layRes));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
