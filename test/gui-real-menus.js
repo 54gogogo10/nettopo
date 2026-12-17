@@ -1309,6 +1309,23 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(pcExp && /已导出规划核对 CSV/.test(pcToast) && pcLoc && pcAfter.overlays===0, '规划核对 CSV 导出/定位关闭', JSON.stringify({pcToast:pcToast.slice(0,30),pcAfter}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B86. IP 规划清单/CSV/Excel 与子网计算器 ==');
+    await ev('TopoApp.features.ipTools.openIpPlan(); true');await sleep(400);
+    const ipplanUI=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',text:ov?(ov.textContent||'').replace(/\s+/g,' ').slice(0,140):'',buttons:ov?ov.querySelectorAll('[data-act]').length:0}; })()`);
+    const ipplanCsv=await ev('(() => { const b=document.querySelector("#modalRoot .overlay [data-act=csv]"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const ipplanCsvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const ipplanX=await ev('(() => { const b=document.querySelector("#modalRoot .overlay [data-act=xlsx]"); if(b){b.click();return true;} return false; })()');await sleep(900);
+    const ipplanXToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/IP 规划清单/.test(ipplanUI.title) && /已按设备分组/.test(ipplanUI.text) && ipplanCsv && /已导出 IP 规划 CSV/.test(ipplanCsvToast) && ipplanX && /已导出 IP 规划 Excel/.test(ipplanXToast), 'IP 规划清单/CSV/Excel 导出', JSON.stringify({title:ipplanUI.title,csv:ipplanCsvToast.slice(0,20),xlsx:ipplanXToast.slice(0,25)}));
+    await ev('(() => { const b=document.querySelector("#modalRoot .overlay [data-act=close]"); if(b)b.click(); return true; })()');await sleep(200);
+    await ev('TopoApp.features.ipTools.openSubnetCalc(); true');await sleep(300);
+    const sc1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const ip=ov.querySelector('#scIp'); ip.value='192.168.1.130/26'; ip.dispatchEvent(new Event('input',{bubbles:true})); return {title:(ov.querySelector('h3')||{}).textContent||'',text:(ov.querySelector('#scResult')||{}).textContent||''}; })()`);
+    const scCopy=await ev('(() => { const b=document.querySelector("#modalRoot .overlay [data-act=copy]"); if(b){b.click();return true;} return false; })()');await sleep(400);
+    const scCopyToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const sc2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const ip=ov.querySelector('#scIp'); ip.value='not-an-ip'; ip.dispatchEvent(new Event('input',{bubbles:true})); return (ov.querySelector('#scResult')||{}).textContent||''; })()`);
+    ok(/IP 子网计算器/.test(sc1.title) && /192\.168\.1\.128\/26/.test(sc1.text) && /192\.168\.1\.191/.test(sc1.text) && scCopy && /已复制|复制失败|暂无可复制/.test(scCopyToast) && /格式无效|请输入/.test(sc2), '子网计算器：有效/无效输入与复制', JSON.stringify({text:sc1.text.slice(0,60),copy:scCopyToast.slice(0,25),bad:sc2.slice(0,20)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
