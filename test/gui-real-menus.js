@@ -1297,6 +1297,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(ipamAudit && ipamAudit.un && ipamAudit.rr, '未实测 planned 分支/ARP-MAC 跨表串联与孤立 MAC', JSON.stringify(ipamAudit).slice(-100));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B85. 规划核对弹窗/无配置列表/CSV/定位 ==');
+    const pcPlan=await ev(`(() => { const s=__topo.state; window.__pcOrig=!!s.nodes[0].plan; window.__pcOrigL=!!s.links[0].plan; s.nodes[0].plan=true; s.links[0].plan=true; return {node:s.nodes[0].name,link:s.links[0].id}; })()`);
+    await ev('TopoApp.features.reportPlan.openPlanCheck(); true');await sleep(1200);
+    const pcUI=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#pcCsv'); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',info:ov?((ov.querySelector('#pcInfo')||{}).textContent||''):'',rows:ov?ov.querySelectorAll('#pcBody table tr').length:0,loc:ov?ov.querySelectorAll('.pc-loc').length:0,csv:!!(b&&!b.disabled)}; })()`);
+    ok(pcUI && /规划核对/.test(pcUI.title) && /规划项：设备 1 台、链路 1 条/.test(pcUI.info) && pcUI.rows>=2 && pcUI.loc>=1 && pcUI.csv, '规划核对弹窗/规划项统计/无配置问题', JSON.stringify(pcUI).slice(0,160));
+    const pcExp=await ev('(() => { const b=document.querySelector("#modalRoot #pcCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(500);
+    const pcToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const pcLoc=await ev('(() => { const b=document.querySelector("#modalRoot .pc-loc"); if(!b)return false; b.click(); return true; })()');await sleep(200);
+    const pcAfter=await ev(`(() => { const cur=__topo.state; cur.nodes[0].plan=window.__pcOrig; cur.links[0].plan=window.__pcOrigL; return {overlays:document.querySelectorAll('#modalRoot .overlay').length,sel:cur.sel&&cur.sel.kind}; })()`);
+    ok(pcExp && /已导出规划核对 CSV/.test(pcToast) && pcLoc && pcAfter.overlays===0, '规划核对 CSV 导出/定位关闭', JSON.stringify({pcToast:pcToast.slice(0,30),pcAfter}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
