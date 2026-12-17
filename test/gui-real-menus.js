@@ -1257,6 +1257,13 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(lpRes && lpRes.trans && lpRes.base, '探测状态机去抖/基线/事件', JSON.stringify({t:lpRes.trans,b:lpRes.base}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B79. 邻居表/ARP-MAC/巡检白名单/链路流量纯函数 ==');
+    const disc=await ev(`(() => { const U=window.TopoUtil; const kv=U.parseNeighbors('Local Intf : GE0/0/1\\nDevice ID : SW2\\nPort ID : GE0/0/2\\nManagement address : 10.0.0.2\\n'); const cdp=U.parseNeighbors('Device ID           Local Intrfce     Holdtme    Capability  Platform  Port ID\\nSW2                 Gig 0/1           150        R S I       C2960     Gig 0/2\\n'); const bad=U.parseNeighbors('hello world'); const arp=U.parseArpMacTables('10.0.0.1 aa:bb:cc:dd:ee:ff GE0/0/1 10\\nSW1   aabb.ccdd.ee11   20   GE0/0/2\\n'); const okc=U.checkInspectCommands(['display version','show clock']); const noc=U.checkInspectCommands(['configure terminal']); const badc=U.checkInspectCommands('x'); const flow=U.buildLinkFlow([],[{id:'L1',a:'A',b:'B',aIf:'GE0/0/1',bIf:'GE0/0/2',bw:'1G'}],{A:{ts:1000,ifs:[{n:'GE0/0/1',in:1000000,out:2000000,speed:0,oper:'up'}]}},{now:1001}); const f=flow.L1||{}; return {kv:kv.ok&&kv.format==='key-value'&&kv.entries.length===1&&kv.entries[0].peer==='SW2'&&kv.entries[0].peerIf==='GE0/0/2'&&kv.entries[0].mgmt==='10.0.0.2',cdp:cdp.ok&&cdp.format==='cdp-table'&&cdp.entries.length===1&&cdp.entries[0].peer==='SW2',bad:!bad.ok,arp:arp.arp.length===1&&arp.arp[0].ip==='10.0.0.1'&&arp.arp[0].ifn==='GE0/0/1',mac:arp.mac.length===1&&arp.mac[0].vlan==='20',cmd:okc.ok&&!noc.ok&&!badc.ok,flow:f.util===0.002&&f.inBps===1000000&&f.oper==='up'&&f.stale===false}; })()`);
+    ok(disc && disc.kv && disc.cdp && disc.bad, 'LLDP 键值块/CDP 表格/无法识别提示', JSON.stringify(disc).slice(0,160));
+    ok(disc && disc.arp && disc.mac && disc.cmd, 'ARP/MAC 表互转/巡检只读白名单', JSON.stringify(disc).slice(-120));
+    ok(disc && disc.flow, '链路流量利用率/方向/过期判断', JSON.stringify(disc).slice(-70));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
