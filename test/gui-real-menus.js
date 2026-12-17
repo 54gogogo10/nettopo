@@ -1326,6 +1326,31 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(/IP 子网计算器/.test(sc1.title) && /192\.168\.1\.128\/26/.test(sc1.text) && /192\.168\.1\.191/.test(sc1.text) && scCopy && /已复制|复制失败|暂无可复制/.test(scCopyToast) && /格式无效|请输入/.test(sc2), '子网计算器：有效/无效输入与复制', JSON.stringify({text:sc1.text.slice(0,60),copy:scCopyToast.slice(0,25),bad:sc2.slice(0,20)}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B87. 文本框/区域添加、编辑、删除 UI ==');
+    const tx0=await ev('__topo.state.texts.length');
+    await ev('TopoApp.features.editNodes.addTextAt(120,120); true');await sleep(300);
+    const tx1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',exists:!!(ov&&ov.querySelector('#txText'))}; })()`);
+    const txSave=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const ta=ov.querySelector('#txText'); ta.value='第一行\\n第二行'; ta.dispatchEvent(new Event('input',{bubbles:true})); ov.querySelector('#txBold').checked=true; ov.querySelector('#txItalic').checked=true; ov.querySelector('#txAlign').value='center'; const bg=ov.querySelector('#txBgOn'); bg.checked=true; bg.dispatchEvent(new Event('change',{bubbles:true})); ov.querySelector('#txBg').value='#ffeeaa'; const b=ov.querySelector('[data-act=save]'); if(b){b.click();return true;} return false; })()`);await sleep(300);
+    const tx2=await ev(`(() => { const t=__topo.state.texts[__topo.state.texts.length-1]; return {n:__topo.state.texts.length,text:t.text,bold:t.bold,italic:t.italic,align:t.align,bg:t.bg,w:t.w,h:t.h}; })()`);
+    ok(/编辑文本框/.test(tx1.title)&&tx1.exists&&txSave&&tx2.n===tx0+1&&/第一行/.test(tx2.text)&&tx2.bold&&tx2.italic&&tx2.align==='center'&&tx2.bg==='#ffeeaa'&&tx2.w>=120, '文本框添加/保存样式', JSON.stringify({title:tx1.title,tx2}));
+    const txDel=await ev(`(() => { const t=__topo.state.texts[__topo.state.texts.length-1]; if(!t)return false; TopoApp.features.editNodes.deleteText(t.id); return true; })()`);await sleep(200);
+    ok(txDel && await ev('__topo.state.texts.length')===tx0, '文本框删除');
+    const rg0=await ev('__topo.state.regions.length');
+    await ev('TopoApp.features.editNodes.addRegionAt(420,260); true');await sleep(300);
+    const rg1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',name:!!(ov&&ov.querySelector('#rgName')),w:!!(ov&&ov.querySelector('#rgW'))}; })()`);
+    const rgAdd=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; ov.querySelector('#rgName').value='B87区域'; ov.querySelector('#rgW').value='640'; ov.querySelector('#rgH').value='360'; const b=ov.querySelector('[data-act=save]'); if(b){b.click();return true;} return false; })()`);await sleep(250);
+    const rg2=await ev(`(() => { const rs=__topo.state.regions; const r=rs[rs.length-1]; return {n:rs.length,id:r&&r.id,name:r&&r.name,w:r&&r.w,h:r&&r.h}; })()`);
+    ok(/添加区域/.test(rg1.title)&&rg1.name&&rg1.w&&rgAdd&&rg2.n===rg0+1&&rg2.name==='B87区域'&&rg2.w===640&&rg2.h===360, '区域添加并设置宽高', JSON.stringify(rg2));
+    await ev(`TopoApp.features.editNodes.editRegion(${JSON.stringify((await ev('__topo.state.regions[__topo.state.regions.length-1].id')))}); true`);await sleep(250);
+    const rgEdit=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',name:(ov&&ov.querySelector('#rgName')||{}).value||''}; })()`);
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); ov.querySelector('#rgName').value='B87区域改'; ov.querySelector('#rgW').value='700'; ov.querySelector('[data-act=save]').click(); return true; })()`);await sleep(250);
+    const rg3=await ev(`(() => { const rs=__topo.state.regions; const r=rs.find(x=>x.name==='B87区域改'); return r?{w:r.w,h:r.h,ok:true}:{ok:false}; })()`);
+    ok(/编辑区域/.test(rgEdit.title)&&rgEdit.name==='B87区域'&&rg3.ok&&rg3.w===700, '区域编辑名称/宽度', JSON.stringify({edit:rgEdit,after:rg3}));
+    await ev(`TopoApp.features.editNodes.editRegion(__topo.state.regions.find(x=>x.name==='B87区域改').id); true`);await sleep(250);
+    const rgDel=await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=del]"); if(b){b.click();return true;} return false; })()');await sleep(200);
+    ok(rgDel && await ev('__topo.state.regions.length')===rg0, '区域删除');
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
