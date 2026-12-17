@@ -1244,6 +1244,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(layRes && layRes.ring && layRes.grid && layRes.layer && layRes.tier && layRes.topo && layRes.sep && layRes.now, '布局算法/碰撞分离/力导向', JSON.stringify(layRes));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B77. 回滚单/恢复配置纯函数 ==');
+    const rbRes=await ev(`(() => { const U=window.TopoUtil; const prev='interface GigabitEthernet0/0/1\\n description OLD\\n ip address 10.0.0.1 255.255.255.0\\n!\\ninterface LoopBack0\\n description keep\\n'; const lines=[{text:'interface GigabitEthernet0/0/1'},{text:' description NEW'},{text:' mtu 1500'},{text:' quit'},{text:'interface LoopBack99'},{text:' ip address 10.9.9.9 255.255.255.255'}]; const rb=U.buildRollback(lines,prev,'huawei'); const rbNo=U.buildRollback(lines,prev,'cisco'); const cur=prev.replace('description OLD','description NEW')+'interface LoopBack99\\n ip address 10.9.9.9 255.255.255.255\\n'; const rs=U.buildRestoreChangeSet(prev,cur,'huawei'); const rsBad=U.buildRestoreChangeSet('',cur,'huawei'); const rbBad=U.buildRollback(lines,'','huawei'); const sp=U.cfgSplit(prev); return {lines:sp.length,rbOk:rb.ok,rbLines:rb.lines.length,rbHas:/回滚变更单/.test(rb.text),rbNo:rbNo.ok,rbManual:rbNo.manual.length,rsOk:rs.ok,rsAdd:rs.add,rsDel:rs.del,rsHas:/恢复变更单/.test(rs.text),rsBad:!rsBad.ok,rbBad:!rbBad.ok}; })()`);
+    ok(rbRes && rbRes.lines===5 && rbRes.rbOk && rbRes.rbLines>0 && rbRes.rbHas && rbRes.rbNo && rbRes.rbManual>0, '变更回滚单生成/思科人工项', JSON.stringify(rbRes).slice(0,140));
+    ok(rbRes && rbRes.rsOk && rbRes.rsAdd+rbRes.rsDel>0 && rbRes.rsHas && rbRes.rsBad && rbRes.rbBad, '配置恢复差异单/空输入校验', JSON.stringify(rbRes).slice(-100));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
