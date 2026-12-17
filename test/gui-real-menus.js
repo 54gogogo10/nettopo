@@ -1227,6 +1227,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(protoRes && protoRes.alert==='alert' && protoRes.clear==='clear' && protoRes.nw==='1440|auto|both' && /:2222$/.test(protoRes.fp) && protoRes.rm===2, '监控去抖/配置清洗/指纹撤销', JSON.stringify(protoRes).slice(-100));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B74. 规划/设计报告/巡检导出纯函数 ==');
+    const planRes=await ev(`(() => { const U=window.TopoUtil,s=__topo.state; const html=U.buildReportHtml(s.nodes,s.links); const ip=U.ipPlan(s.nodes,s.links); const ci=U.cidrInfo('192.168.1.10/24'); const re=U.renumberIp('192.168.1.10','192.168.1.0/24','192.168.2.0/24'); const ie=U.buildInspectionExport([{key:'j1',name:'R1',host:'10.0.0.1'}],{j1:{metric:{hist:[{ts:Date.now(),disks:[{mount:'/',pct:50}],mem:20,swap:0,load:{l1:1,l5:2,l15:3}}]},http:{hist:[{ts:Date.now(),status:200,latency:10,ok:true,certDays:30}]}}}); return {len:html.length,has:/网络拓扑设计报告/.test(html),rows:(ip.rows||[]).length,subnets:(ip.subnets||[]).length,ci:ci&&ci.prefix,re,ieRows:ie.rows.length,ieHead:ie.header.length}; })()`);
+    ok(planRes && planRes.len>5000 && planRes.has && planRes.rows>0, '规划数据/设计报告 HTML', JSON.stringify(planRes).slice(0,140));
+    ok(planRes && planRes.ci===24 && planRes.re==='192.168.2.10' && planRes.ieRows===2 && planRes.ieHead===15, 'CIDR 改段/巡检导出', JSON.stringify(planRes).slice(-90));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
