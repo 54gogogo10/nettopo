@@ -1351,6 +1351,20 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(rgDel && await ev('__topo.state.regions.length')===rg0, '区域删除');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B88. 跨设备配置对比空库/fmtBackupDiff · 诊断工具模式切换 ==');
+    await ev('TopoApp.features.monitorViews.openConfigCrossDiff(); true');await sleep(700);
+    const cdxUI=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',devs:ov?ov.querySelectorAll('#cdDevA, #cdDevB').length:0,go:!!(ov&&ov.querySelector('#cdGo')),optA:ov?((ov.querySelector('#cdDevA')||{}).textContent||''):''}; })()`);
+    const cdxGo=await ev('(() => { const b=document.querySelector("#modalRoot #cdGo"); if(b){b.click();return true;} return false; })()');await sleep(300);
+    const cdxToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/跨设备配置对比/.test(cdxUI.title)&&cdxUI.devs===2&&cdxUI.go&&cdxGo&&/请选择两台有备份的设备/.test(cdxToast), '跨设备对比界面/空库校验', JSON.stringify(cdxUI).slice(0,100));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    const fbd=await ev(`(() => { const fw=TopoApp.features.monitorViews.fmtBackupDiff; const h=fw({ok:true,changed:true,hunks:[{type:'ctx',lines:[{aNo:1,text:'line0'}]},{type:'hunk',lines:[{type:'add',bNo:2,text:'<b>x</b>'},{type:'del',aNo:2,text:'old'},{type:'ctx',text:'same'}]}]}); return {add:h.indexOf('dl-add')>=0,del:h.indexOf('dl-del')>=0,esc:h.indexOf('&lt;b&gt;')>=0&&h.indexOf('<b>x</b>')<0,same:fw({ok:true,changed:false})==='两份备份内容一致',fail:fw({ok:false,error:'<e>'}).indexOf('&lt;e&gt;')>=0}; })()`);
+    ok(fbd && fbd.add && fbd.del && fbd.esc && fbd.same && fbd.fail, 'fmtBackupDiff 增删/转义/一致/失败', JSON.stringify(fbd));
+    await ev('TopoApp.features.diagTools.openDiagTools("127.0.0.1"); true');await sleep(300);
+    const dgT=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const set=(v)=>{ const s=ov.querySelector('#dgTool'); s.value=v; s.dispatchEvent(new Event('change',{bubbles:true})); const st=(id)=>ov.querySelector(id).style.display!=='none'; return {count:st('#dgCountRow'),ports:st('#dgPortsRow'),targets:st('#dgTargetsRow'),ptr:st('#dgPtrRow'),comm:st('#dgCommRow'),oid:st('#dgOidRow'),preset:st('#dgOidPresetRow')}; }; const out={}; for(const v of ['ping','trace','tcp','dns','subnet','snmp']) out[v]=set(v); const sec=ov.querySelector('#dgSnmpSec'); sec.value='v3'; sec.dispatchEvent(new Event('change',{bubbles:true})); out.v3={commHidden:ov.querySelector('#dgComm').style.display==='none',user:ov.querySelector('#dgV3User').style.display!=='none',btn:ov.querySelector('#dgV3Btn').style.display!=='none'}; const pre=ov.querySelector('#dgOidPreset'); pre.value='1.3.6.1.2.1.2.2.1.2'; pre.dispatchEvent(new Event('change',{bubbles:true})); out.oid=ov.querySelector('#dgOid').value; return out; })()`);
+    ok(dgT && dgT.ping.count && !dgT.ping.ports && dgT.tcp.ports && dgT.subnet.targets && dgT.subnet.ptr && dgT.snmp.comm && dgT.snmp.oid && dgT.snmp.preset && dgT.v3.commHidden && dgT.v3.user && dgT.v3.btn && /2\.2\.1\.2$/.test(dgT.oid), '诊断六工具字段显隐/SNMPv3/预设OID', JSON.stringify(dgT).slice(0,180));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
