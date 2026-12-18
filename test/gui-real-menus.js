@@ -1518,6 +1518,38 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     await ev('document.querySelector("#modalRoot #ahRefresh").click(); true');await sleep(300);
     await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(200);
 
+    console.log('\n== B99. 画布叠加：监控状态角标/链路流量/三层协议视图 ==');
+    const ov99save=await ev(`(() => { const s=__topo.state; window.__b99={lf:JSON.parse(JSON.stringify(s.linkFlow||{})),ms:JSON.parse(JSON.stringify(s.monitorStatus||{})),lfKey:localStorage.getItem('nettopo.linkFlow'),monKey:localStorage.getItem('nettopo.monOverlay')}; return {links:s.links.length,nodes:s.nodes.length}; })()`);
+    await ev('(async () => { await __monOverlay.seed(); return true; })()');await sleep(300);
+    const mon99=await ev(`(() => { const s=__topo.state; const ns=s.nodes.slice(0,6); localStorage.setItem('nettopo.monOverlay','1'); window.__b99nodes=ns.map(n=>n.id); const st=['ok','alert','offline','connecting','reconnecting','error']; ns.forEach((n,i)=>{ s.monitorStatus[n.id]={state:st[i],perHost:{}}; }); __monOverlay.sync(); __monOverlay.sync(); return ns.map(n=>n.id); })()`);await sleep(350);
+    const monDots1=await ev(`(() => window.__b99nodes.map(id=>{const d=document.querySelector('g.node[data-id="'+id+'"] .mon-dot'); return d?d.getAttribute('class').replace('mon-dot ',''):'';}))()`);
+    ok(ov99save.links>=6&&mon99.length===6&&monDots1.filter(x=>x==='ok').length===1&&monDots1.filter(x=>x==='alert').length===3&&monDots1.filter(x=>x==='pending').length===2, '监控叠加角标类映射(ok/alert/pending)', JSON.stringify(monDots1));
+    await ev(`(() => { const s=__topo.state; const ids=window.__b99nodes; s.monitorStatus[ids[0]].state='alert'; s.monitorStatus[ids[1]].state='ok'; delete s.monitorStatus[ids[2]]; __monOverlay.sync(); return true; })()`);await sleep(300);
+    const monDots2=await ev(`(() => window.__b99nodes.map(id=>{const d=document.querySelector('g.node[data-id="'+id+'"] .mon-dot'); return d?d.getAttribute('class').replace('mon-dot ',''):'';}))()`);
+    ok(monDots2.filter(x=>x==='ok').length===1&&monDots2.filter(x=>x==='alert').length===2&&monDots2.filter(x=>x==='pending').length===2&&monDots2.filter(x=>x==='').length===1, '监控叠加角标状态变更/清除', JSON.stringify(monDots2));
+    await ev(`(() => { localStorage.removeItem('nettopo.monOverlay'); __monOverlay.sync(); return true; })()`);await sleep(300);
+    const monDots3=await ev(`document.querySelectorAll('g.node .mon-dot').length`);
+    ok(monDots3===0, '关闭监控叠加后角标移除', 'dots='+monDots3);
+    const flow99=await ev(`(() => { const s=__topo.state; const links=s.links.slice(); const used=new Set(); const traffic={}; const picks=[]; const now=Date.now(); const specs=[['crit',{oper:'up',speed:1000000000,in:100000000,out:900000000},now],['warn',{oper:'up',speed:1000000000,in:100000000,out:600000000},now],['ok',{oper:'up',speed:1000000000,in:100000000,out:100000000},now],['down',{oper:'down',speed:1000000000,in:100000000,out:200000000},now],['stale',{oper:'up',speed:1000000000,in:100000000,out:200000000},now-3600000],['none',{oper:'up',speed:0,in:100000000,out:200000000},now]]; for(const sp of specs){ for(const l of links){ if(picks.some(p=>p.id===l.id)) continue; let side=null; if(l.a&&l.aIf&&!used.has(l.a)) side='a'; else if(l.b&&l.bIf&&!used.has(l.b)) side='b'; if(!side) continue; const did=side==='a'?l.a:l.b; const ifn=side==='a'?l.aIf:l.bIf; used.add(did); traffic[did]={ts:sp[2],ifs:[Object.assign({n:ifn},sp[1])]}; picks.push({id:l.id,kind:sp[0],did}); break; } } s.linkFlow=traffic; localStorage.setItem('nettopo.linkFlow','1'); __linkFlow.sync(); return {picks:picks.map(p=>p.kind),links:links.length}; })()`);await sleep(400);
+    const flowBadges=await ev(`(() => [...document.querySelectorAll('.flow-badge')].map(g=>({cls:(g.getAttribute('class')||'').replace('flow-badge ',''),text:(g.querySelector('text')||{}).textContent||'',title:(g.querySelector('title')||{}).textContent||''})))()`);
+    const flowSeen={}; for(const b of flowBadges){flowSeen[b.cls]=(flowSeen[b.cls]||0)+1;}
+    ok(flow99.picks.length===6&&['crit','warn','ok','down','stale'].every(k=>flowSeen[k]>=1)&&flowBadges.some(b=>b.cls==='stale'&&/已过期/.test(b.title)), '链路流量叠加五类利用率/过期徽标', JSON.stringify({picks:flow99.picks,seen:flowSeen}));
+    await ev(`(() => { const s=__topo.state; localStorage.removeItem('nettopo.linkFlow'); __linkFlow.sync(); return true; })()`);await sleep(350);
+    const flowOffN=await ev(`document.querySelectorAll('.flow-badge').length`);
+    ok(flowOffN===0, '关闭链路流量叠加后徽标移除', 'badges='+flowOffN);
+    await ev(`(() => { const l=__topo.state.links[0]; __protoView.set({nodeIds:[__topo.state.nodes[0].id],linkIds:[l.id],linkBadges:{[l.id]:{label:'BGP Established',stateOk:true}}}); return true; })()`);await sleep(300);
+    const pb1=await ev(`(() => [...document.querySelectorAll('.proto-badge')].map(g=>({cls:g.getAttribute('class'),text:(g.querySelector('text')||{}).textContent||''})))()`);
+    ok(pb1.length>=1&&/proto-badge ok/.test(pb1[0].cls)&&/BGP Established/.test(pb1[0].text), '协议视图正常徽标渲染', JSON.stringify(pb1[0]||null));
+    await ev(`(() => { const l=__topo.state.links[0]; __protoView.set({nodeIds:[],linkIds:[l.id],linkBadges:{[l.id]:{label:'OSPF ExStart',stateOk:false}}}); return true; })()`);await sleep(300);
+    const pb2=await ev(`(() => [...document.querySelectorAll('.proto-badge')].map(g=>({cls:g.getAttribute('class'),text:(g.querySelector('text')||{}).textContent||''})))()`);
+    ok(pb2.length>=1&&/proto-badge bad/.test(pb2[0].cls)&&/OSPF ExStart/.test(pb2[0].text), '协议视图异常徽标重绘', JSON.stringify(pb2[0]||null));
+    await ev('__protoView.sync(); true');await sleep(250);
+    const pb3N=await ev(`document.querySelectorAll('.proto-badge').length`);
+    await ev('__protoView.clear(); __protoView.clear(); true');await sleep(300);
+    const pb4N=await ev(`document.querySelectorAll('.proto-badge').length`);
+    ok(pb3N>=1&&pb4N===0, '协议视图同步重绘与清空', 'sync='+pb3N+' clear='+pb4N);
+    await ev(`(() => { const s=__topo.state; const b=window.__b99||{}; s.linkFlow=b.lf||{}; s.monitorStatus=b.ms||{}; if(b.lfKey==null)localStorage.removeItem('nettopo.linkFlow');else localStorage.setItem('nettopo.linkFlow',b.lfKey); if(b.monKey==null)localStorage.removeItem('nettopo.monOverlay');else localStorage.setItem('nettopo.monOverlay',b.monKey); __linkFlow.sync(); __monOverlay.sync(); __protoView.clear(); return true; })()`);await sleep(300);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
