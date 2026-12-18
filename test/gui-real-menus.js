@@ -1411,6 +1411,16 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(/跨设备配置对比/.test(cdx2.title)&&cdx2.a>=2&&cdx2.b>=2&&cdx2.fileA&&cdx2.fileB&&cdxGo2&&cdx2Out.add>=1&&cdx2Out.del>=1, '双设备备份选择/漂移差异渲染', JSON.stringify(cdx2Out).slice(0,170));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B92. 有备份后的合规基线扫描/设备结果/导出 ==');
+    await ev('TopoApp.features.configOps.openComplianceCheck(); true');await sleep(700);
+    const cmpRun=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=run]"); if(b){b.click();return true;} return false; })()');await sleep(1800);
+    const cmpRes=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {rules:ov?ov.querySelectorAll('#compRules .comp-rule').length:0,text:((ov&&ov.querySelector('#compResults')||{}).textContent||'').replace(/\s+/g,' ').slice(0,160),devs:ov?ov.querySelectorAll('#compResults .comp-dev').length:0,exportEnabled:!!(ov&&ov.querySelector('[data-act=export]')&&!ov.querySelector('[data-act=export]').disabled)}; })()`);
+    ok(cmpRun && cmpRes.rules>=1 && cmpRes.devs>=2 && /共 \d+ 个地址/.test(cmpRes.text) && cmpRes.exportEnabled, '有备份后的合规扫描/设备结果/导出启用', JSON.stringify(cmpRes).slice(0,170));
+    const cmpExp=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=export]"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(700);
+    const cmpToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(cmpExp && /已导出合规检查报告/.test(cmpToast), '合规检查报告导出', cmpToast.slice(0,40));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
