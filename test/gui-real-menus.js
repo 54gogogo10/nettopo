@@ -1432,6 +1432,12 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(pl3Filter&&pl3Filter.rows>=1&&pl3Filter.hasAccess&&pl3Csv&&/已导出端口台账 CSV/.test(pl3Toast)&&(!pl3.iss||pl3Iss&&/已导出 VLAN 问题 CSV/.test(pl3IssToast)), '端口台账过滤配置VLAN/CSV导出/问题CSV', JSON.stringify({filter:pl3Filter,toast:pl3Toast.slice(0,35),issEnabled:pl3.iss,issToast:pl3IssToast.slice(0,30)}));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B94. 监控中心接口流量周期报表空采样分支 ==');
+    await ev('__topo.openMonitorCenter(); true');await sleep(800);
+    const tr94=await ev(`(async () => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return {err:'no overlay'}; const bridge={ifHistory:async()=>({ok:true,hist:[{ts:Date.now()-60000,ifs:[{i:1,n:'GE0/0/1',oper:'up',speed:1000000000,in:1000,out:2000,eIn:0,eOut:0}]},{ts:Date.now(),ifs:[{i:1,n:'GE0/0/1',oper:'up',speed:1000000000,in:3000,out:5000,eIn:1,eOut:2}]}]}),metricHistory:async()=>({ok:true,hist:[]}),httpHistory:async()=>({ok:true,hist:[]})}; const pg=TopoApp.features.monitorCenterPages.create({ov,bridge,renderer:__topo.renderer,reload:()=>{}}); const job={key:'mk94',deviceId:'n94',name:'SW94',host:'10.255.0.94',ifTable:true,ifErrors:true}; await pg.renderIfacesAsync([job]); const rep=ov.querySelector('#mcIfReport'); if(!rep)return {err:'no report btn'}; rep.click(); await new Promise(r=>setTimeout(r,800)); const dlg=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const title=dlg?((dlg.querySelector('h3')||{}).textContent||''):''; const devOpt=dlg?dlg.querySelectorAll('#trDev option').length:0; const body=(dlg&&dlg.querySelector('#trBody')||{}).textContent||''; const csvDis=!!(dlg&&dlg.querySelector('#trCsv')&&dlg.querySelector('#trCsv').disabled); return {title,devOpt,body:body.slice(0,80),csvDis}; })()`);
+    ok(tr94 && /接口流量周期报表/.test(tr94.title)&&tr94.devOpt===1&&tr94.csvDis&&/没有采样数据/.test(tr94.body), '接口流量周期报表：真实主进程无缓存时显示空采样', JSON.stringify(tr94));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
