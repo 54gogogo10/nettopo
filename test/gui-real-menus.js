@@ -28,6 +28,9 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
   const ud=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-ud-')),pf=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-full-pf-'));
   const env=Object.assign({},process.env,{NETTOPO_USERDATA:ud,NETTOPO_SMOKE:'1'});delete env.ELECTRON_RUN_AS_NODE;
   fs.writeFileSync(path.join(ud,'settings.json'),'{}','utf8');
+  // B107：预置合成在线率采样（10 分钟桶），让监控历史回放与容量/SLA 相关路径有真实数据可回放
+  const _urT0=Math.floor(Date.now()/600000)*600000;
+  fs.writeFileSync(path.join(ud,'monitor-uptime.json'),JSON.stringify({v:2,series:{'n1@10.0.0.1':[[_urT0-3600000,1],[_urT0-1800000,1],[_urT0-600000,1]],'n1@10.0.0.2':[[_urT0-600000,0]],'n2@10.0.0.2':[[_urT0-1200000,0]],'n3@10.0.0.3':[[_urT0-3600000,1]]},daily:{},last:{}}),'utf8');
   const appExe=path.join(root,'node_modules','electron','dist',process.platform==='win32'?'electron.exe':'electron');
   const proc=spawn(appExe,['.','--remote-debugging-port=9471','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
   let appLog='';proc.stdout.on('data',d=>appLog+=d);proc.stderr.on('data',d=>appLog+=d);
