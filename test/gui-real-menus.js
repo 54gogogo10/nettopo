@@ -1381,6 +1381,19 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cbSel2 && /description|vlan 20|差异/.test(cb2b.text), '两份配置备份差异对比(临时注入)', cb2b.text.slice(0,90));
     await ev('(() => { const ovs=[...document.querySelectorAll("#modalRoot .overlay")]; const top=ovs[ovs.length-1]; const b=top&&top.querySelector("[data-act=close]"); if(b)b.click(); else if(top)top.remove(); document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B90. 有备份后的全文检索命中/正则高亮/CSV ==');
+    await ev('TopoApp.features.monitorViews.openConfigSearch(); true');await sleep(700);
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const kw=ov.querySelector('#csKw'); kw.value='vlan'; kw.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('#csGo'); if(b)b.click(); return true; })()`);
+    for(let i=0;i<20;i++){await sleep(300); const done=await ev('!!document.querySelector("#modalRoot .overlay #csBody .cs-file")'); if(done)break;}
+    const csHit=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {files:ov?ov.querySelectorAll('#csBody .cs-file').length:0,hits:ov?ov.querySelectorAll('#csBody .cs-hit').length:0,info:(ov&&ov.querySelector('#csInfo')||{}).textContent||'',csv:!!(ov&&ov.querySelector('#csCsv')&&!ov.querySelector('#csCsv').disabled)}; })()`);
+    ok(csHit.files>=1&&csHit.hits>=1&&csHit.csv, '配置检索命中文件/行数/CSV启用', JSON.stringify(csHit).slice(0,160));
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const kw=ov.querySelector('#csKw'); kw.value='vlan batch (10|20)'; kw.dispatchEvent(new Event('input',{bubbles:true})); const rx=ov.querySelector('#csRegex'); rx.checked=true; rx.dispatchEvent(new Event('change',{bubbles:true})); const b=ov.querySelector('#csGo'); if(b)b.click(); return true; })()`);
+    for(let i=0;i<20;i++){await sleep(300); const n=await ev('document.querySelectorAll("#modalRoot .overlay #csBody .cs-file").length'); if(n>0)break;}
+    const csHit2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov.querySelector('#csCsv'); if(b&&!b.disabled){b.click();return {hits:ov.querySelectorAll('#csBody .cs-hit').length,marks:ov.querySelectorAll('#csBody mark').length};} return {hits:0,marks:0}; })()`);await sleep(500);
+    const csCsvToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(csHit2.hits>=1&&csHit2.marks>=1&&/已导出检索结果 CSV/.test(csCsvToast), '正则检索高亮与CSV导出', JSON.stringify({h:csHit2.hits,m:csHit2.marks,toast:csCsvToast.slice(0,20)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
