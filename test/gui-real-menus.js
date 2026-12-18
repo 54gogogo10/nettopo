@@ -1492,6 +1492,32 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     const l2Close=await ev('(() => { const ov=globalThis.__l2Panel; const b=ov&&ov.querySelector("[data-act=close]"); if(b){b.click();return true;} return false; })()');await sleep(200);
     ok(l2Close&&await ev('!document.body.contains(globalThis.__l2Panel)'), 'L2推断弹窗关闭');
 
+    console.log('\n== B98. AI 每日巡检定时保存/关闭 · 设置供应商联动/拉取模型 · 历史空态 ==');
+    await ev('TopoApp.features.ai.openAiDailySchedule(); true');await sleep(600);
+    const ad1=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',on:!!(ov&&ov.querySelector('#adOn')),time:(ov&&ov.querySelector('#adTime')||{}).value||'',hint:(ov&&ov.querySelector('#adHint')||{}).textContent||''}; })()`);
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const on=ov.querySelector("#adOn"); on.checked=true; ov.querySelector("#adTime").value=""; ov.querySelector("[data-act=save]").click(); return true; })()');await sleep(250);
+    const adBadToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/AI 巡检日报/.test(ad1.title)&&ad1.on&&/请选择每天的生成时间/.test(adBadToast), 'AI巡检日报设置/启用时缺时间校验', JSON.stringify({title:ad1.title,time:ad1.time,toast:adBadToast.slice(0,30)}));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const on=ov.querySelector("#adOn"); on.checked=true; ov.querySelector("#adTime").value="09:30"; ov.querySelector("[data-act=save]").click(); return true; })()');await sleep(600);
+    const adOnToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    await ev('TopoApp.features.ai.openAiDailySchedule(); true');await sleep(600);
+    const ad2=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {on:!!(ov&&ov.querySelector('#adOn')&&ov.querySelector('#adOn').checked),time:(ov&&ov.querySelector('#adTime')||{}).value||'',hint:(ov&&ov.querySelector('#adHint')||{}).textContent||''}; })()`);
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); ov.querySelector("#adOn").checked=false; ov.querySelector("[data-act=save]").click(); return true; })()');await sleep(600);
+    const adOffToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(/已启用：每天 09:30/.test(adOnToast)&&ad2.on&&ad2.time==='09:30'&&/已关闭巡检日报定时生成/.test(adOffToast), 'AI巡检日报启用/重读/关闭', JSON.stringify({onToast:adOnToast.slice(0,30),reopen:{on:ad2.on,time:ad2.time},off:adOffToast.slice(0,25)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+    await ev('TopoApp.features.ai.openAiSettings(); true');await sleep(700);
+    const aiP=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const form=ov&&ov.querySelector('form'); if(!form)return null; const prov=form.elements.provider; const pick=(id)=>{prov.value=id; prov.dispatchEvent(new Event('change',{bubbles:true})); return {base:form.elements.baseUrl.value,model:form.elements.model.value};}; const claude=pick('claude'); const custom=pick('custom'); form.elements.apiKey.value=''; form.elements.baseUrl.value=''; form.elements.model.value=''; const fb=[...ov.querySelectorAll('button')].find(b=>/拉取模型/.test(b.textContent)); if(fb){fb.click();return {claude,custom,clicked:true};} return {claude,custom,clicked:false}; })()`);await sleep(800);
+    const aiFetch98=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(aiP&&aiP.claude.base.includes('anthropic')&&aiP.claude.model.includes('claude')&&aiP.custom.base===''&&aiP.clicked&&/拉取失败/.test(aiFetch98), 'AI设置供应商联动/空地址拉取模型失败提示', JSON.stringify({claude:aiP&&aiP.claude,custom:aiP&&aiP.custom,toast:aiFetch98.slice(0,45)}));
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=cancel]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(250);
+    await ev('TopoApp.features.ai.openAiHistory(); true');await sleep(700);
+    const aiH=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return null; const count=ov.querySelectorAll('.ai-item').length; ov.querySelector('#ahClear').click(); return {count,list:(ov.querySelector('#ahList').textContent||'').slice(0,50)}; })()`);await sleep(300);
+    const aiHToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(aiH&&aiH.count===0&&/暂无分析记录/.test(aiH.list)&&/暂无记录/.test(aiHToast), 'AI分析历史空态与清空提示', JSON.stringify({count:aiH&&aiH.count,toast:aiHToast.slice(0,20)}));
+    await ev('document.querySelector("#modalRoot #ahRefresh").click(); true');await sleep(300);
+    await ev('(() => { const ov=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=ov&&ov.querySelector("[data-act=close]"); if(b)b.click(); else if(ov)ov.remove(); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
