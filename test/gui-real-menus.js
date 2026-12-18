@@ -1438,6 +1438,37 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(tr94 && /接口流量周期报表/.test(tr94.title)&&tr94.devOpt===1&&tr94.csvDis&&/没有采样数据/.test(tr94.body), '接口流量周期报表：真实主进程无缓存时显示空采样', JSON.stringify(tr94));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B95. 取证库：复盘下载/复制详情/删除/清空 ==');
+    await ev('TopoApp.features.reportEvidence.openEvidenceCenter(); true');await sleep(900);
+    const ev5a=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {rows:ov?ov.querySelectorAll('.ev-row').length:0,view:ov?ov.querySelectorAll('.ev-view').length:0,clearBtn:!!(ov&&ov.querySelector('#evClear'))}; })()`);
+    ok(ev5a.rows>=1&&ev5a.view>=1&&ev5a.clearBtn, '取证库已有记录(供导出/删除/清空)', JSON.stringify(ev5a));
+    await ev('(() => { const b=document.querySelector("#modalRoot #evReport"); if(b){b.click();return true;} return false; })()');await sleep(1500);
+    const ev5r=await ev(`(() => { const top=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return {title:top?((top.querySelector('h3')||{}).textContent||''):'',dl:!!(top&&top.querySelector('#evRepDl')),pr:!!(top&&top.querySelector('#evRepPrint')),len:((top&&top.querySelector('#evRepBody')||{}).textContent||'').length}; })()`);
+    ok(/故障复盘报告/.test(ev5r.title)&&ev5r.dl&&ev5r.pr&&ev5r.len>100, '复盘报告正文/下载/打印按钮', JSON.stringify({title:ev5r.title,dl:ev5r.dl,pr:ev5r.pr,len:ev5r.len}));
+    const ev5dl=await ev('(() => { const b=document.querySelector("#modalRoot #evRepDl"); if(b){b.click();return true;} return false; })()');await sleep(600);
+    const ev5dlToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(ev5dl&&/已导出复盘报告 HTML/.test(ev5dlToast), '复盘报告下载 HTML', ev5dlToast.slice(0,30));
+    await ev('(() => { const top=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=top&&top.querySelector("[data-act=close]"); if(b)b.click(); return true; })()');await sleep(200);
+    const ev5open=await ev('(() => { const b=document.querySelector("#modalRoot .ev-view"); if(b){b.click();return true;} return false; })()');await sleep(400);
+    const ev5copy=await ev('(() => { const b=document.querySelector("#modalRoot #evCopy"); if(b){b.click();return true;} return false; })()');await sleep(500);
+    const ev5copyToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    ok(ev5open&&ev5copy&&/已复制造取全文|复制失败/.test(ev5copyToast), '取证详情复制', ev5copyToast.slice(0,30));
+    await ev('(() => { const top=[...document.querySelectorAll("#modalRoot .overlay")].pop(); const b=top&&top.querySelector("[data-act=close]"); if(b)b.click(); return true; })()');await sleep(200);
+    const ev5row=await ev('(() => { const r=document.querySelector("#modalRoot .ev-row"); if(r){r.click();return true;} return false; })()');await sleep(400);
+    const ev5rowTitle=await ev(`(() => { const top=[...document.querySelectorAll('#modalRoot .overlay')].pop(); return top?((top.querySelector('h3')||{}).textContent||''):''; })()`);
+    ok(ev5row&&/取证|SMOKE/.test(ev5rowTitle), '取证行点击打开详情', ev5rowTitle.slice(0,40));
+    const ev5delClick=await ev('(() => { const b=document.querySelector("#modalRoot #evDel"); if(b){b.click();return true;} return false; })()');await sleep(250);
+    const ev5yes=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(900);
+    const ev5delToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const ev5rowsAfterDel=await ev('document.querySelectorAll("#modalRoot .ev-row").length');
+    ok(ev5delClick&&ev5yes&&/已删除/.test(ev5delToast)&&ev5rowsAfterDel===ev5a.rows-1, '删除取证记录后列表更新', JSON.stringify({toast:ev5delToast.slice(0,20),before:ev5a.rows,after:ev5rowsAfterDel}));
+    const ev5clearClick=await ev('(() => { const b=document.querySelector("#modalRoot #evClear"); if(b){b.click();return true;} return false; })()');await sleep(250);
+    const ev5yes2=await ev('(() => { const b=document.querySelector("#modalRoot [data-act=yes]"); if(b){b.click();return true;} return false; })()');await sleep(900);
+    const ev5clearToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    const ev5rowsAfterClear=await ev('document.querySelectorAll("#modalRoot .ev-row").length');
+    ok(ev5clearClick&&ev5yes2&&/已清空 \d+ 份取证/.test(ev5clearToast)&&ev5rowsAfterClear===0, '清空取证记录并刷新', JSON.stringify({toast:ev5clearToast.slice(0,30),rows:ev5rowsAfterClear}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
