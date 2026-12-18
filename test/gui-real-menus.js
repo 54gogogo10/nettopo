@@ -1421,6 +1421,17 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(cmpExp && /已导出合规检查报告/.test(cmpToast), '合规检查报告导出', cmpToast.slice(0,40));
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
 
+    console.log('\n== B93. 有备份后的端口台账配置合并/过滤/CSV/VLAN问题 ==');
+    await ev('TopoApp.features.reportPlan.openPortLedger(); true');await sleep(1800);
+    const pl3=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const info=ov&&ov.querySelector('#plInfo'); return {title:ov?((ov.querySelector('h3')||{}).textContent||''):'',info:(info&&info.textContent||'').slice(0,160),rows:ov?ov.querySelectorAll('#plBody tr').length:0,body:(ov&&ov.querySelector('#plBody')||{}).textContent||'',csv:!!(ov&&ov.querySelector('#plCsv')&&!ov.querySelector('#plCsv').disabled),iss:!!(ov&&ov.querySelector('#plIssuesCsv')&&!ov.querySelector('#plIssuesCsv').disabled)}; })()`);
+    ok(/端口与线缆台账/.test(pl3.title)&&/[1-9]\d* 台有配置/.test(pl3.info)&&pl3.rows>=5&&pl3.csv, '有备份后的端口台账合并配置列', JSON.stringify({info:pl3.info.slice(0,90),rows:pl3.rows,csv:pl3.csv}));
+    const pl3Filter=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const f=ov&&ov.querySelector('#plFilter'); if(!f)return null; f.value='smoke-new'; f.dispatchEvent(new Event('input',{bubbles:true})); const rows=ov.querySelectorAll('#plBody tr').length; const text=(ov.querySelector('#plBody')||{}).textContent||''; return {rows,hasAccess:/access/.test(text)}; })()`);
+    const pl3Csv=await ev('(() => { const b=document.querySelector("#modalRoot #plCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(500);
+    const pl3Toast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    let pl3Iss=false,pl3IssToast=''; if(pl3.iss){pl3Iss=await ev('(() => { const b=document.querySelector("#modalRoot #plIssuesCsv"); if(b&&!b.disabled){b.click();return true;} return false; })()');await sleep(500);pl3IssToast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));}
+    ok(pl3Filter&&pl3Filter.rows>=1&&pl3Filter.hasAccess&&pl3Csv&&/已导出端口台账 CSV/.test(pl3Toast)&&(!pl3.iss||pl3Iss&&/已导出 VLAN 问题 CSV/.test(pl3IssToast)), '端口台账过滤配置VLAN/CSV导出/问题CSV', JSON.stringify({filter:pl3Filter,toast:pl3Toast.slice(0,35),issEnabled:pl3.iss,issToast:pl3IssToast.slice(0,30)}));
+    await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); return true; })()');await sleep(200);
+
     console.log('\n== B2. Web Shell 独立窗口 ==');
     await ev('(() => { document.querySelectorAll("#modalRoot .overlay").forEach(o=>o.remove()); const c=document.getElementById("ctx"); if(c)c.classList.add("hidden"); return true; })()');
     const ctxOk = await ev(`(() => {
