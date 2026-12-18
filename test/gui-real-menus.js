@@ -8,7 +8,7 @@
  * 用法：node test/gui-real-menus.js
  * ---------------------------------------------------------------------------
  */
-const fs=require('fs'),os=require('os'),path=require('path'),http=require('http');
+const fs=require('fs'),os=require('os'),path=require('path'),http=require('http'),crypto=require('crypto');
 const { spawn }=require('child_process');
 const root=path.join(__dirname,'..'); const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 let pass=0,fail=0,skipped=0; const failures=[];
@@ -31,6 +31,18 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
   // B107：预置合成在线率采样（10 分钟桶），让监控历史回放与容量/SLA 相关路径有真实数据可回放
   const _urT0=Math.floor(Date.now()/600000)*600000;
   fs.writeFileSync(path.join(ud,'monitor-uptime.json'),JSON.stringify({v:2,series:{'n1@10.0.0.1':[[_urT0-3600000,1],[_urT0-1800000,1],[_urT0-600000,1]],'n1@10.0.0.2':[[_urT0-600000,0]],'n2@10.0.0.2':[[_urT0-1200000,0]],'n3@10.0.0.3':[[_urT0-3600000,1]]},daily:{},last:{}}),'utf8');
+  // B108：预置合成容量日聚合/直方图（100Mbps 链路），让容量趋势与95th报表有数据可统计、画图、钻取与导出 CSV
+  {
+    const capDir=path.join(ud,'capacity'); fs.mkdirSync(capDir,{recursive:true});
+    const capKey='n2@10.0.0.2'; const pad2=(n)=>(n<10?'0':'')+n; const dk=(d)=>d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+    const capDays=[]; for(let i=2;i>=0;i--){ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-i); capDays.push(dk(d)); }
+    const mkHist=(base)=>{ const a=Array(28).fill(0); a[base]=20; a[base+2]=4; return a; };
+    const mkDay=(inAvg,outAvg,inMax,outMax,up=true)=>[24,up?22:8,inAvg*24,inMax,outAvg*24,outMax,null,null,24,24];
+    const dObj={},hObj={}; for(let i=0;i<capDays.length;i++){ dObj[capDays[i]]=mkDay(85000-i*1000,32000-i*500,120000-i*1000,48000-i*500,i!==1); hObj[capDays[i]]=[mkHist(21),mkHist(19)]; }
+    const d2Obj={},h2Obj={}; for(let i=0;i<capDays.length;i++){ d2Obj[capDays[i]]=mkDay(12000+i*500,8000+i*300,20000,14000,true); h2Obj[capDays[i]]=[mkHist(16),mkHist(15)]; }
+    const capRaw={v:1,key:capKey,name:'核心交换机SW-SMOKE',host:'10.0.0.2',updatedAt:Date.now(),ifs:{'GE0/0/1':{n:'GE0/0/1',sp:100000000,d:dObj,h:hObj},'GE0/0/2':{n:'GE0/0/2',sp:100000000,d:d2Obj,h:h2Obj}}};
+    fs.writeFileSync(path.join(capDir,'k_'+crypto.createHash('sha1').update(capKey).digest('hex').slice(0,16)+'.json'),JSON.stringify(capRaw),'utf8');
+  }
   const appExe=path.join(root,'node_modules','electron','dist',process.platform==='win32'?'electron.exe':'electron');
   const proc=spawn(appExe,['.','--remote-debugging-port=9471','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--user-data-dir='+pf],{cwd:root,stdio:['ignore','pipe','pipe'],env});
   let appLog='';proc.stdout.on('data',d=>appLog+=d);proc.stderr.on('data',d=>appLog+=d);
@@ -1696,6 +1708,21 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     ok(proj106.c1 && proj106.sizes.b==='512 B'&&proj106.sizes.kb==='2.0 KB'&&proj106.sizes.mb==='5.00 MB'&&/^\d{4}-\d{2}-\d{2} /.test(proj106.sizes.tm)&&proj106.nums.join(',')==='10,5,5,5'&&proj106.compLen>=8&&!proj106.compHasRe&&proj106.sizeOk===true&&proj106.fileBig===false&&proj106.bufBig===false&&/工程文件过大/.test(proj106.tBig)&&proj106.c3.pw===''&&/已恢复监控配置/.test(proj106.t2), '工程辅助：大小格式化/数值钳制/合规规则剥离re/20MB门禁双路径', JSON.stringify({sizes:proj106.sizes,nums:proj106.nums,compLen:proj106.compLen,sizeOk:proj106.sizeOk,fileBig:proj106.fileBig,bufBig:proj106.bufBig,tBig:proj106.tBig}).slice(0,280));
     const apply106=await ev(`(async()=>{try{const pc=TopoApp.features.projectCore,s=__topo.state; const rg=window.__secOrigDesc106; if(window.__secOver106){if(window.__secOrigOwn106)Object.defineProperty(window,'topoSecure',rg);else delete window.topoSecure;} const data={app:'NetTopo',nodes:[{id:'a106',name:'B106-A',type:'router',x:10,y:20,w:100,h:60,mgmt:'10.6.0.1'},{id:'b106',name:'B106-B',type:'switch',x:200,y:30,w:100,h:60}],links:[{id:'l106',a:'a106',b:'b106',aIf:'GE0/0/1',bIf:'GE0/0/2'}],texts:[{id:'t106',x:50,y:120,w:120,h:40,text:'B106文本'}],regions:[{id:'r106',name:'B106区',x:0,y:0,w:320,h:200}],showLabels:false,showSubnets:false,orthoLinks:true,hideTerminals:true,subnetNames:{'10.6.0.0/24':'B106网段'},downLinks:['l106'],sheetIdx:0,sheets:[{id:'s106',name:'首页页',nodes:[{id:'a106',name:'B106-A',type:'router',x:10,y:20,w:100,h:60}],links:[],texts:[],regions:[],pan:{x:5,y:6},zoom:1.2},null,{id:'p7',name:'第二页',nodes:[],links:[],texts:[],regions:[]}]}; const ok1=await pc.applyProjectData(data); const st={ok1,nodes:s.nodes.length,links:s.links.length,texts:s.texts.length,regions:s.regions.length,sheets:s.sheets.length,shNames:s.sheets.map(x=>x.name),idx:s.sheetIdx,seq:s.sheetSeq,labels:s.showLabels,subnets:s.showSubnets,ortho:s.orthoLinks,hideTerminals:s.hideTerminals,subnetName:s.subnetNames['10.6.0.0/24'],down:s.downLinks.has('l106'),toast:String((document.getElementById('toastTmp')||{}).innerText||'')}; const bad=await pc.applyProjectData({app:'X',nodes:[]}); return {st,bad};}catch(e){return {err:String(e&&e.stack||e)};}})()`);
     ok(!apply106.err&&apply106.bad===false&&apply106.st.ok1===true&&apply106.st.nodes===2&&apply106.st.links===1&&apply106.st.texts===1&&apply106.st.regions===1&&apply106.st.sheets===2&&apply106.st.shNames.join(',')==='首页页,第二页'&&apply106.st.idx===0&&apply106.st.seq===7&&apply106.st.labels===false&&apply106.st.subnets===false&&apply106.st.ortho===true&&apply106.st.hideTerminals===true&&apply106.st.subnetName==='B106网段'&&apply106.st.down===true, 'applyProjectData 多页清洗/畸形页丢弃/页序号推进/开关与故障标记恢复/坏格式拒绝', JSON.stringify(apply106).slice(0,420));
+
+    console.log('\n== B108. 容量趋势与95th报表：合成容量日聚合 · 行渲染/钻取趋势图/过滤空态/CSV导出 ==');
+    await ev('TopoApp.features.reportEvidence.openCapacityReport(); true');await sleep(700);
+    const cap108go=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return false; const r=ov.querySelector('#capRange'); r.value='thisMonth'; r.dispatchEvent(new Event('change',{bubbles:true})); const f=ov.querySelector('#capFilter'); f.value=''; f.dispatchEvent(new Event('input',{bubbles:true})); const b=ov.querySelector('#capGo'); if(b)b.click(); return true; })()`);await sleep(1100);
+    const cap108a=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); if(!ov)return {err:'closed'}; const rows=[...ov.querySelectorAll('.cap-row')]; const info=ov.querySelector('#capInfo'); const csv=ov.querySelector('#capCsv'); return {rows:rows.length,info:(info&&info.textContent||'').slice(0,120),csv:!!(csv&&!csv.disabled),rowText:rows.map(r=>r.textContent.replace(/\s+/g,' ').slice(0,70)),p95:!!(ov.querySelector('.cap-row span[title]'))}; })()`);
+    ok(cap108go&&cap108a.rows>=2&&/1 台设备 \/ 2 个活跃接口/.test(cap108a.info)&&cap108a.csv&&cap108a.p95, '容量报表真实行渲染/P95桶范围/CSV启用/覆盖摘要', JSON.stringify(cap108a).slice(0,360));
+    const cap108click=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const row=ov&&ov.querySelector('.cap-row'); if(!row)return false; row.click(); return true; })()`);await sleep(1100);
+    const cap108chart=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const svg=ov&&ov.querySelector('.cap-svg'); const detail=ov&&ov.querySelector('#capDetail'); return {svg:!!svg,paths:svg?svg.querySelectorAll('path').length:0,grid:svg?svg.querySelectorAll('line').length:0,text:(detail&&detail.textContent||'').replace(/\s+/g,' ').slice(0,160)}; })()`);
+    ok(cap108click&&cap108chart.svg&&cap108chart.paths>=4&&cap108chart.grid>=5&&/天 · 链路速率/.test(cap108chart.text), '点击容量行钻取趋势：SVG折线/网格/标题', JSON.stringify(cap108chart).slice(0,260));
+    const cap108filter=await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const f=ov.querySelector('#capFilter'); const count=()=>ov.querySelectorAll('.cap-row').length; f.value='GE0/0/2'; f.dispatchEvent(new Event('input',{bubbles:true})); const one=count(); f.value='不存在的接口'; f.dispatchEvent(new Event('input',{bubbles:true})); const none=count(); const empty=(ov.querySelector('#capTableWrap').textContent||'').slice(0,40); f.value=''; f.dispatchEvent(new Event('input',{bubbles:true})); return {one,none,back:count(),empty}; })()`);
+    ok(cap108filter.one===1&&cap108filter.none===0&&cap108filter.back===2&&/没有匹配过滤条件/.test(cap108filter.empty), '容量报表过滤单接口/无匹配空态/清空恢复', JSON.stringify(cap108filter));
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('#capCsv'); if(b)b.click(); return true; })()`);await sleep(350);
+    const cap108toast=String(await ev('(document.getElementById("toastTmp")||{}).innerText||""'));
+    await ev(`(() => { const ov=[...document.querySelectorAll('#modalRoot .overlay')].pop(); const b=ov&&ov.querySelector('[data-act=close]'); if(b)b.click(); return true; })()`);await sleep(200);
+    ok(/已导出容量报表 CSV/.test(cap108toast)&&await ev('document.querySelectorAll("#modalRoot .overlay").length')===0, '容量报表CSV导出与关闭弹窗', cap108toast.slice(0,40));
 
     const errs=main.errors;
     ok(errs.length===0,'本地操作期间无未捕获异常',errs.slice(0,2).join(' | '));
