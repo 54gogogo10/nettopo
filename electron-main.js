@@ -271,8 +271,12 @@ function effectiveBackupDir() {
 
 /* ---- 工程备份库（用户数据目录 backups/ 或用户自定义目录） ---- */
 let backupStore = null;
+function backupQuotaBytes(key) {
+  const mb = Number(loadAppSettings()[key]);
+  return Number.isFinite(mb) && mb >= 16 ? Math.min(1024 * 1024, Math.floor(mb)) * 1024 * 1024 : 0;
+}
 function getBackupStore() {
-  if (!backupStore) backupStore = new BackupStore(effectiveBackupDir(), { deferScan: true });
+  if (!backupStore) backupStore = new BackupStore(effectiveBackupDir(), { maxTotalBytes: backupQuotaBytes('projectBackupQuotaMB') });
   return backupStore;
 }
 function resetBackupStore() { backupStore = null; }
@@ -2865,18 +2869,9 @@ ipcMain.handle('ai:daily-set', (e, p) => {
 
 app.whenReady().then(() => {
   // 备份库字节配额：settings.json 可配（configBackupQuotaMB / projectBackupQuotaMB，单位 MB）。
-  // 此前上限写死 2GB、报错让用户「调大配额」却无处可调；这里在设置加载后统一应用
-  try {
-    const qs = loadAppSettings() || {};
-    const applyQuota = (store, key) => {
-      const mb = Number(qs[key]);
-      if (store && store.quota && Number.isFinite(mb) && mb >= 16) {
-        store.quota.maxBytes = Math.min(1024 * 1024, Math.floor(mb)) * 1024 * 1024; // 上限 1TB
-      }
-    };
-    applyQuota(configBackup, 'configBackupQuotaMB');
-    try { applyQuota(getBackupStore(), 'projectBackupQuotaMB'); } catch (e) { /* ignore */ }
-  } catch (e) { /* 设置不可读时沿用默认配额 */ }
+  // 工程库在创建时读取配额，切换目录后首次保存也必须按新目录的实际占用判断。
+  const quotaBytes = backupQuotaBytes('configBackupQuotaMB');
+  if (quotaBytes) configBackup.quota.maxBytes = quotaBytes;
   // Web Serial（Console 串口）：渲染层 navigator.serial 需要主进程放行——
   // 选择器自动取首个端口（Console 场景插上即可用）。权限检查处理器统一在下方
   // defaultSession 的合并注册里放行 serial（setPermissionCheckHandler 是覆盖语义，不能分两次注册）

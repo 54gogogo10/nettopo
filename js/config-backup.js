@@ -150,7 +150,7 @@ class ConfigBackupStore {
     }
     let tmpPath = '';
     try {
-      // 全库字节配额：超限时先跨设备淘汰最旧备份腾空间，仍不够则如实拒绝（不静默丢这份备份）
+      // 全库字节配额：超限时先计算跨设备的淘汰清单，仍不够则如实拒绝（不静默丢这份备份）
       const bytes = Buffer.byteLength(content, 'utf8');
       if (bytes > this.quota.maxBytes) {
         return { ok: false, error: '单份备份（' + Math.round(bytes / 1024) + 'KB）超过备份库配额上限（' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：请调大配额' };
@@ -161,14 +161,11 @@ class ConfigBackupStore {
       const protect = prevBefore ? path.resolve(dir, prevBefore) : '';
       // 记账可能因用户在资源管理器删备份、或换过备份目录而偏大：拒绝前先实扫校准一次，
       // 避免「明明有空间却一直拒写」且提示无处可循。
-      // 注意 quota.check 成功即记账，这里必须用纯比较判断「是否放不下」，不能先调一次 check 再调一次
       if (this.quota.usedBytes + bytes > this.quota.maxBytes) { try { this.quota.scan(this.baseDir); } catch (e) { /* ignore */ } }
-      if (!this.quota.check(bytes)) {
-        const need = bytes - (this.quota.maxBytes - this.quota.usedBytes);
-        const ev = this._evictOldestGlobal(need, protect);
-        if (!this.quota.check(bytes)) {
-          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库，或在 settings.json 调整 configBackupQuotaMB' };
-        }
+      const need = this.quota.usedBytes + bytes - this.quota.maxBytes;
+      const victims = need > 0 ? this._planEviction(need, protect) : [];
+      if (!victims) {
+        return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：无法保留上次备份，请清理备份库或调整 configBackupQuotaMB' };
       }
       fs.mkdirSync(dir, { recursive: true });
       let name = 'cfg_' + ts() + '.cfg';
@@ -180,12 +177,17 @@ class ConfigBackupStore {
       tmpPath = path.join(dir, name + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
       fs.writeFileSync(tmpPath, content, 'utf8');
       fs.renameSync(tmpPath, path.join(dir, name));
+      // 确认新副本落盘后再删旧副本，临时文件写入或改名失败时原库保持完整。
+      this.quota.usedBytes += bytes;
+      for (const it of victims) {
+        try { fs.unlinkSync(it.full); this.quota.release(it.size); }
+        catch (e) { console.warn('[config-backup] 配额清理失败', e.code); }
+      }
       const trimFailed = this._trim(device, host);
       if (trimFailed.length) console.warn('[config-backup] 滚动清理失败 ' + trimFailed.length + ' 份（' + trimFailed.map(f => f.code).join(',') + '）');
       return { ok: true, name, first: !prevBefore, prev: prevBefore };
     } catch (err) {
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch (e) { /* ignore */ } }
-      try { this.quota.release(Buffer.byteLength(content, 'utf8')); } catch (e) { /* ignore */ } // 写入失败回滚配额记账
       return { ok: false, error: '备份写入失败：' + ((err && err.message) || err) };
     }
   }
@@ -409,13 +411,11 @@ class ConfigBackupStore {
     return failed;
   }
 
-  /** 全库淘汰最旧备份（跨设备/主机，按文件名字典序=时间戳序），直到释放 needBytes 或删完。
-   *  protectPath：本次写入设备的上一份备份（绝对路径）——不参与淘汰，否则 diff 基线被删、
-   *  变更判定退化为「有变化」。返回 {count, freedBytes}。删除失败跳过该份继续尝试下一份。 */
-  _evictOldestGlobal(needBytes, protectPath) {
+  /** 按时间排序，保护本次差异对比基线。没有足够空间时放弃整个淘汰计划。 */
+  _planEviction(needBytes, protectPath) {
     const all = [];
     let devs = [];
-    try { devs = fs.readdirSync(this.baseDir); } catch (e) { return { count: 0, freedBytes: 0 }; }
+    try { devs = fs.readdirSync(this.baseDir); } catch (e) { return null; }
     for (const dev of devs) {
       const devDir = path.join(this.baseDir, dev);
       try {
@@ -443,18 +443,15 @@ class ConfigBackupStore {
       }
     }
     all.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    let freed = 0, count = 0;
+    const victims = [];
+    let freed = 0;
     for (const it of all) {
-      if (freed >= needBytes) break;
       if (protectPath && path.resolve(it.full) === protectPath) continue;
-      try {
-        fs.unlinkSync(it.full);
-        freed += it.size;
-        count++;
-        this.quota.release(it.size);
-      } catch (e) { /* 单份删除失败继续更旧的下一份 */ }
+      victims.push(it);
+      freed += it.size;
+      if (freed >= needBytes) return victims;
     }
-    return { count, freedBytes: freed };
+    return null;
   }
 }
 

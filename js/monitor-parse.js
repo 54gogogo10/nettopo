@@ -45,7 +45,7 @@ function cleanBackupLines(lines, cmds) {
   const list = (Array.isArray(cmds) ? cmds : []).map(c => String(c == null ? '' : c).trim()).filter(Boolean);
   for (const raw of (Array.isArray(lines) ? lines : [])) {
     const t = String(raw == null ? '' : raw).replace(/[\s\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\uFFFD]+$/, '');
-    if (!t) continue;
+    if (!t || LINUX_PROMPT_RE.test(t)) continue;
     if (/^[A-Za-z0-9_.\-\[\]()/:<> +]{0,80}[>#\]]$/.test(t)) continue; // 提示符行（含 [SW1] 系统视图形态）
     // 提示符与 Telnet 协商残渣粘连的行（如 <SW1>\uFFFD..x(）：行首即提示符形态、后随噪声、非命令输出，剔除
     if (t.length <= 160 && /^[<\[][A-Za-z0-9_.\-\[\]()/:<> +]{0,80}[>#\]]/.test(t)) continue;
@@ -71,7 +71,9 @@ function cleanBackupLines(lines, cmds) {
  *  不锚定行尾：真实设备的首包提示符常与 Telnet 协商残渣/回显粘连成一行（如 "R1> <FFFD>..x("），
  *  整行匹配会漏判、导致每轮等满就绪超时（15s）。就绪判定只看行首形态：
  *  误提前只会让命令早发（等价于超时兜底的旧行为），无副作用。 */
-const PROMPT_RE = /^[A-Za-z0-9_.\-\[\]()/:<> +]{0,80}[>#\]]/;
+// Ubuntu 普通用户提示符含 @、~ 和 $，仅匹配完整的用户与主机前缀，避免把金额当提示符。
+const LINUX_PROMPT_RE = /^[\w.-]{1,64}@[\w.-]{1,128}:[^\r\n]{0,256}[$#]$/;
+const PROMPT_RE = /^[A-Za-z0-9_.\-\[\]()/:<> +]{0,80}[>#\]]|^[\w.-]{1,64}@[\w.-]{1,128}:[^\r\n]{0,256}[$#]$/;
 /** 会话就绪等待上限：设备登录/初始化（banner）通常数秒内完成，超时兜底照常执行不阻塞 */
 const READY_TIMEOUT_MS = 15000;
 /* _onOutput 热路径正则（所有监控会话的每个输出 chunk 都执行，提升为模块常量避免逐 chunk 分配新 RegExp；

@@ -115,7 +115,7 @@ forward_deny() {
   # 按行号删除全部带 nettopo-lab 注释的 FORWARD 规则：teardown 可能不带 CLIENT_NET
   # （live.js 的 cleanup 就不传），只按当前 CLIENT_NET 删会漏掉部署时用别的网段创建的规则。
   # 不能省略 -s/-d 用 `iptables -D ... -m comment ...`：iptables-nft 下规则规格必须完全匹配，删不掉。
-  for n in $(iptables -L FORWARD --line-numbers -n 2>/dev/null | awk '/nettopo-lab/ {print $1}' | sort -rn); do
+  for n in $(iptables -L FORWARD --line-numbers -n 2>/dev/null | awk '/\/\* nettopo-lab \*\// {print $1}' | sort -rn); do
     iptables -D FORWARD "$n" 2>/dev/null || true
   done
   # 还原 ip_forward 原值（此前只置 1 不还原，实验机重启前一直保持转发）
@@ -135,31 +135,23 @@ publish_allow() {
   forward_allow
   for row in "${DEVSPEC[@]}"; do
     id=$(echo "$row" | cut -d: -f1); ip=$(dev_ip "$id")
-    p=$(pub_ssh "$id");    iptables -t nat -C PREROUTING -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:22" 2>/dev/null \
-      || iptables -t nat -A PREROUTING -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:22"
-    p=$(pub_telnet "$id"); iptables -t nat -C PREROUTING -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:$VTY_PORT" 2>/dev/null \
-      || iptables -t nat -A PREROUTING -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:$VTY_PORT"
-    p=$(pub_snmp "$id");   iptables -t nat -C PREROUTING -d "$LAB_PUBLIC_IP" -p udp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:161" 2>/dev/null \
-      || iptables -t nat -A PREROUTING -d "$LAB_PUBLIC_IP" -p udp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:161"
+    p=$(pub_ssh "$id");    iptables -t nat -C PREROUTING -s "$CLIENT_NET" -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:22" 2>/dev/null \
+      || iptables -t nat -A PREROUTING -s "$CLIENT_NET" -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:22"
+    p=$(pub_telnet "$id"); iptables -t nat -C PREROUTING -s "$CLIENT_NET" -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:$VTY_PORT" 2>/dev/null \
+      || iptables -t nat -A PREROUTING -s "$CLIENT_NET" -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:$VTY_PORT"
+    p=$(pub_snmp "$id");   iptables -t nat -C PREROUTING -s "$CLIENT_NET" -d "$LAB_PUBLIC_IP" -p udp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:161" 2>/dev/null \
+      || iptables -t nat -A PREROUTING -s "$CLIENT_NET" -d "$LAB_PUBLIC_IP" -p udp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:161"
   done
   [ -n "$UPLINK_IF" ] && { iptables -t nat -C POSTROUTING -s 10.99.0.0/16 -o "$UPLINK_IF" -m comment --comment nettopo-lab -j MASQUERADE 2>/dev/null \
     || iptables -t nat -A POSTROUTING -s 10.99.0.0/16 -o "$UPLINK_IF" -m comment --comment nettopo-lab -j MASQUERADE; }
 }
 publish_deny() {
-  local row id p
-  for row in "${DEVSPEC[@]}"; do
-    id=$(echo "$row" | cut -d: -f1); ip=$(dev_ip "$id")
-    p=$(pub_ssh "$id");    while iptables -t nat -D PREROUTING -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:22" 2>/dev/null; do :; done
-    p=$(pub_telnet "$id"); while iptables -t nat -D PREROUTING -d "$LAB_PUBLIC_IP" -p tcp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:$VTY_PORT" 2>/dev/null; do :; done
-    p=$(pub_snmp "$id");   while iptables -t nat -D PREROUTING -d "$LAB_PUBLIC_IP" -p udp --dport "$p" -m comment --comment nettopo-lab -j DNAT --to-destination "$ip:161" 2>/dev/null; do :; done
-  done
-  [ -n "$UPLINK_IF" ] && while iptables -t nat -D POSTROUTING -s 10.99.0.0/16 -o "$UPLINK_IF" -m comment --comment nettopo-lab -j MASQUERADE 2>/dev/null; do :; done
-  # 按行号兜底：部署时 LAB_PUBLIC_IP 与 teardown 时探测值不一致（DHCP/换网卡）也不会残留
-  for n in $(iptables -t nat -L PREROUTING --line-numbers -n 2>/dev/null | awk '/nettopo-lab/ {print $1}' | sort -rn); do
-    iptables -t nat -D PREROUTING "$n" 2>/dev/null || true
-  done
-  for n in $(iptables -t nat -L POSTROUTING --line-numbers -n 2>/dev/null | awk '/nettopo-lab/ {print $1}' | sort -rn); do
-    iptables -t nat -D POSTROUTING "$n" 2>/dev/null || true
+  # 兼容上次使用其他来源网段或发布地址的部署，只清理本实验标记的转发。
+  local n chain
+  for chain in PREROUTING POSTROUTING; do
+    for n in $(iptables -t nat -L "$chain" --line-numbers -n 2>/dev/null | awk '/\/\* nettopo-lab \*\// {print $1}' | sort -rn); do
+      iptables -t nat -D "$chain" "$n" || die "清理实验地址映射失败"
+    done
   done
 }
 # 管理口放开 rp_filter：测试机与设备之间是「经宿主机转发」的非对称路径，严格模式会丢包。
@@ -174,14 +166,10 @@ rp_filter_relax() {
 teardown() {
   need_root
   log "拆除实验环境…"
-  local row id s d p
+  local row id s
   for row in "${DEVSPEC[@]}"; do
-    id=$(echo "$row" | cut -d: -f1); s=$(dev_ns "$id"); d=$(dev_dir "$id")
-    for p in zebra bgpd; do
-      [ -f "$d/run/$p.pid" ] && kill "$(cat "$d/run/$p.pid")" 2>/dev/null
-    done
-    [ -f "$d/run/sshd.pid" ] && kill "$(cat "$d/run/sshd.pid")" 2>/dev/null
-    [ -f "$d/run/snmpd.pid" ] && kill "$(cat "$d/run/snmpd.pid")" 2>/dev/null
+    id=$(echo "$row" | cut -d: -f1); s=$(dev_ns "$id")
+    # 上次的 PID 文件可能在重启后指向无关进程，只停止本实验命名空间中的进程。
     if ip netns list 2>/dev/null | awk '{print $1}' | grep -qx "$s"; then
       ip netns pids "$s" 2>/dev/null | xargs -r kill 2>/dev/null
     fi
@@ -195,10 +183,13 @@ teardown() {
     ip link del "$(dev_host_if "$id")" 2>/dev/null
     ip netns del "$(dev_ns "$id")" 2>/dev/null
   done
-  ip netns list 2>/dev/null | awk -v p="$NS_PREFIX-" '$1 ~ "^"p {print $1}' | while read -r n; do ip netns del "$n" 2>/dev/null; done
   publish_deny
   forward_deny
   rm -f /usr/local/etc/nettopo-lab-cli.map
+  for row in "${DEVSPEC[@]}"; do
+    [ ! -e "/run/netns/$(dev_ns "${row%%:*}")" ] || die "实验命名空间未拆除"
+  done
+  if iptables-save | grep -F -- '--comment nettopo-lab ' >/dev/null; then die "实验转发规则未清理"; fi
   log "拆除完成（实验目录 $LAB_ROOT 保留，便于取证）"
 }
 
@@ -355,7 +346,7 @@ CLIEOF
     done
     chmod -R 777 "$d/vty" 2>/dev/null   # 设备上的 vtysh（nt-cli）要能连本设备的 vty socket
     ip netns exec "$s" /usr/sbin/sshd -f "$d/etc/sshd_config" -E "$d/log/sshd.log" </dev/null >>"$d/log/startup.err" 2>&1
-    ip netns exec "$s" /usr/sbin/snmpd -C -c "$d/etc/snmpd.conf" -p "$d/run/snmpd.pid" -Lf "$d/log/snmpd.log" </dev/null >>"$d/log/startup.err" 2>&1
+    ip netns exec "$s" env SNMP_PERSISTENT_DIR="$d/snmp" /usr/sbin/snmpd -C -c "$d/etc/snmpd.conf" -p "$d/run/snmpd.pid" -Lf "$d/log/snmpd.log" </dev/null >>"$d/log/startup.err" 2>&1
   done
 
   sleep 3
@@ -405,9 +396,13 @@ inventory() {
 
 case "$CMD" in
   up)     setup ;;
-  down)   teardown ;;
+  down)   teardown; exit $? ;;
   status) need_root; status_report ;;
-  inv)    echo "NETTOPO_LAB_INVENTORY=$(inventory)"; exit 0 ;;
+  inv)
+    for row in "${DEVSPEC[@]}"; do
+      [ -e "/run/netns/$(dev_ns "${row%%:*}")" ] || die "实验设备尚未创建"
+    done
+    ;;
   *)      die "未知子命令：$CMD（可用 up / down / status / inv）" ;;
 esac
 echo "NETTOPO_LAB_INVENTORY=$(inventory)"

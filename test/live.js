@@ -9,7 +9,7 @@
  *   D 内置网络服务：设备真实发 Syslog（UDP/TCP）、SNMP Trap，真实 TFTP/FTP 双向传输
  *   E 诊断工具箱：真机端口探测与 SNMP Walk
  *
- * 实验环境（默认 192.168.50.148，多台 FRR netns 设备 + sshd + snmpd + telnet vty）由
+ * 实验环境（由 NETTOPO_LAB_HOST 指定，多台 FRR netns 设备 + sshd + snmpd + telnet vty）由
  * test/live-lab.sh 自动部署/拆除；端口映射与 iptables 规则、AppArmor 注意事项见该脚本头部注释。
  *
  * 用法：
@@ -22,6 +22,8 @@
  *   NETTOPO_LAB_USER     设备/宿主机登录账号（默认 a）
  *   NETTOPO_LAB_PASS     登录口令（默认 a）
  *   NETTOPO_LAB_ROOT_PASS sudo 口令（默认同登录口令）
+ *   NETTOPO_LAB_CLIENT_NET 允许访问的测试机网段（默认控制通道源地址 /32）
+ *   NETTOPO_LAB_FINGERPRINT 已核实的实验机 SHA256 指纹，不匹配则拒连
  *   NETTOPO_LAB_KEEP=1   保留实验环境（等价 --keep）
  *   NETTOPO_LAB_SKIP_SETUP=1  跳过部署，直接用现有环境
  * 前置条件（测试机侧）：
@@ -29,9 +31,9 @@
  *   - 允许实验宿主机主动连回测试机（Syslog/Trap/TFTP/FTP 是设备 → 测试机方向）。
  *     Windows 默认入站拦截 UDP，需放行（管理员 PowerShell，按实测端口收窄）：
  *       New-NetFirewallRule -DisplayName "NetTopo 真机集成测试" -Direction Inbound -Action Allow `
- *         -Protocol UDP -LocalPort 15069,15162,15514 -RemoteAddress <实验宿主机IP>
+ *         -Protocol UDP -LocalPort 15069,15162,15180-15181,15514-15516 -RemoteAddress <实验宿主机IP>
  *       New-NetFirewallRule -DisplayName "NetTopo 真机集成测试 TCP" -Direction Inbound -Action Allow `
- *         -Protocol TCP -LocalPort 15021,15500-15510,15514 -RemoteAddress <实验宿主机IP>
+ *         -Protocol TCP -LocalPort 15021,15180-15181,15500-15510,15514-15515 -RemoteAddress <实验宿主机IP>
  *     放行不通时相关用例会**跳过并说明原因**，不会误判为失败。
  * ---------------------------------------------------------------------------
  */
@@ -61,7 +63,7 @@ const CFG = {
   host: argVal('host', process.env.NETTOPO_LAB_HOST || ''),
   user: argVal('user', process.env.NETTOPO_LAB_USER || 'a'),
   pass: argVal('pass', process.env.NETTOPO_LAB_PASS || 'a'),
-  rootPass: process.env.NETTOPO_LAB_ROOT_PASS || process.env.NETTOPO_LAB_PASS || 'a',
+  rootPass: process.env.NETTOPO_LAB_ROOT_PASS || argVal('pass', process.env.NETTOPO_LAB_PASS) || 'a',
   keep: hasFlag('keep') || !!process.env.NETTOPO_LAB_KEEP,
   skipSetup: hasFlag('skip-setup') || !!process.env.NETTOPO_LAB_SKIP_SETUP,
   clientNet: argVal('client-net', process.env.NETTOPO_LAB_CLIENT_NET || ''),
@@ -111,14 +113,13 @@ const connectSsh = (opts) => lab.connectSsh(opts);
 function exec(conn, cmd, opts) {
   return lab.exec(conn, cmd, Object.assign({ rootPass: CFG.rootPass }, opts || {}));
 }
-const upload = (conn, local, remote) => lab.upload(conn, local, remote);
 
 // ---------------------------------------------------------------- 环境部署
 let inventory = null;
 async function provision(conn) {
   line('[lab] 部署实验环境（多台 FRR 设备 + sshd + snmpd + telnet vty）…');
   return lab.provision(conn, {
-    host: CFG.host, rootPass: CFG.rootPass, clientNet: CFG.clientNet, script: path.join(__dirname, 'live-lab.sh'),
+    host: CFG.host, user: CFG.user, rootPass: CFG.rootPass, clientNet: CFG.clientNet, script: path.join(__dirname, 'live-lab.sh'),
     onLine: (l) => line('      ' + l)
   });
 }
@@ -189,17 +190,12 @@ async function hostRun(cmd) {
   const cleanup = async () => {
     if (toreDown || CFG.keep) return;
     toreDown = true;
-    try { await teardown(conn); } catch (e) { console.error('[警告] 拆除失败：' + e.message); }
+    try { await teardown(conn); } catch (e) { ok(false, '实验环境拆除', e.message); }
   };
 
   try {
     if (!CFG.skipSetup) inventory = await provision(conn);
-    if (!inventory) {
-      const r = await exec(conn, 'bash /tmp/nettopo-live-lab.sh inv', { sudo: true });
-      const m = r.out.match(/^NETTOPO_LAB_INVENTORY=(.+)$/m);
-      if (!m) throw new Error('未部署实验环境且拿不到清单；先跑一次不带 --skip-setup 的完整流程');
-      inventory = JSON.parse(m[1]);
-    }
+    if (!inventory) inventory = await lab.readInventory(conn, CFG);
     const devs = inventory.devices || [];
     const d1 = devs[0], d2 = devs[1], d3 = devs[2];
     line('[lab] 设备：' + devs.map(d => d.name + '(' + d.host + ':' + d.sshPort + ')').join(' · '));
@@ -271,6 +267,18 @@ async function groupConn(devs, d1, hostKeys, tmp) {
     const wrongDev = outs.filter(o => !new RegExp('hostname\\s+' + o.d.name + '\\b').test(o.t));
     ok(wrongDev.length === 0, '每台设备返回自己的配置主机名（多设备未串台）',
       outs.map(o => (o.t.match(/hostname\s+(\S+)/) || [])[1]).join('/'));
+  }
+
+  // 单独验证控制面收敛：看到配置文本不能证明邻居已建立、跨两跳的路由已学到。
+  for (const d of devs) {
+    const converged = await waitUntil(async () => {
+      const res = await exec(connGlobal, `vtysh --vty_socket ${d.vtySocket} -c 'show bgp ipv4 unicast json'`, { sudo: true });
+      if (res.code !== 0) return false;
+      const routes = JSON.parse(res.out).routes || {};
+      return devs.every(peer => (routes[peer.lan] || []).some(route =>
+        route.valid && route.bestpath && (peer.id === d.id || String(route.path).trim().split(/\s+/).pop() === String(peer.as))));
+    }, 20000, 800);
+    ok(converged, d.name + ' 的 BGP 表已收敛，各设备宣告网段的最佳路径和起源 AS 正确');
   }
 
   // A2 主机指纹 TOFU：应用记录的指纹必须等于设备真实主机密钥指纹，且二次连接稳定
@@ -352,14 +360,15 @@ async function groupConn(devs, d1, hostKeys, tmp) {
       else {
         ok(true, 'SSH 交互会话就绪（真实 PTY 会话）');
         try {
-          const remote = '/tmp/nettopo-live-sftp.txt';
+          const file = path.basename(tmp) + '-sftp.txt';
+          const remote = '/tmp/' + file;
           const up = await shell.sftpUpload(sid, local, remote);
           const down = path.join(tmp, 'sftp-back.txt');
           await shell.sftpDownload(sid, remote, down);
           const back = fs.readFileSync(down, 'utf8');
           ok(up && up.ok !== false && fs.readFileSync(local, 'utf8') === back, 'SFTP 上传→下载往返内容一致');
           const ls = await shell.sftpList(sid, '/tmp');
-          ok(ls && ls.ok !== false && (ls.items || []).some(i => String(i.name || '') === 'nettopo-live-sftp.txt'), 'SFTP 目录列举命中刚上传的文件');
+          ok(ls && ls.ok !== false && (ls.items || []).some(i => String(i.name || '') === file), 'SFTP 目录列举命中刚上传的文件');
           await shell.sftpRemove(sid, remote);
         } catch (e) {
           ok(false, 'SFTP 上传→下载往返内容一致', (e && e.message) || String(e));
@@ -401,7 +410,7 @@ async function groupMonitor(devs, d1, d2, monitor) {
       if (!st.ok) ok(false, '监控任务启动（' + d.name + '）', st.error || '');
     }
     ok(keys.length === devs.length, '已为 ' + devs.length + ' 台设备启动监控任务');
-    const allOnline = await waitUntil(() => devs.every(d => events.probe.some(p => p.host === d.host && p.ok === true)), Math.max(CFG.timeoutMs, 20000), 500);
+    const allOnline = await waitUntil(() => devs.every(d => events.probe.some(p => p.key === mkKey(d) && p.ok === true)), Math.max(CFG.timeoutMs, 20000), 500);
     ok(allOnline, '在线探测：' + devs.length + ' 台真实设备全部在线', '探测样本 ' + events.probe.length + ' 条');
     ok(events.probe.every(p => Number.isFinite(p.latencyMs) && p.latencyMs >= 0), '探测时延为真实测量值（同网段应为个位毫秒级）',
       '样例 ' + events.probe.slice(-3).map(p => p.host + ':' + p.latencyMs + 'ms').join(' '));
@@ -409,7 +418,7 @@ async function groupMonitor(devs, d1, d2, monitor) {
 
   // B2 SNMP v2c 自动识别（真 net-snmp）：sysDescr 与设备名
   {
-    const got = await waitUntil(() => devs.every(d => events.sysinfo.some(s => s.host === d.host)), 40000, 500);
+    const got = await waitUntil(() => devs.every(d => events.sysinfo.some(s => s.key === mkKey(d) && s.descr)), 40000, 500);
     ok(got, 'SNMP 自动识别：' + devs.length + ' 台设备均返回 sysDescr');
     const descrs = events.sysinfo.map(s => s.descr || '');
     ok(descrs.some(x => /Linux|net-snmp/i.test(x)), 'sysDescr 来自真实 net-snmp 代理', (descrs[0] || '').slice(0, 60));
@@ -464,8 +473,10 @@ async function groupMonitor(devs, d1, d2, monitor) {
 
   // B6 性能采集（UCD CPU/内存 + sysUpTime）
   {
-    const gotPerf = await waitUntil(() => events.perf.some(p => p.up != null), 45000, 500);
-    ok(gotPerf, '性能采集产出样本（CPU/内存/sysUpTime）');
+    // 三台设备共用宿主地址，必须逐任务核对。新启动的 net-snmp 需先积累 CPU 采样。
+    const gotPerf = await waitUntil(() => keys.every(key => events.perf.some(p =>
+      p.key === key && p.up > 0 && Number.isFinite(p.mem) && Number.isFinite(p.cpu))), 100000, 500);
+    ok(gotPerf, '三台设备均产出完整性能样本（CPU/内存/sysUpTime）');
     const withMem = events.perf.filter(p => p.mem != null);
     ok(events.perf.some(p => p.up != null && p.up > 0), 'sysUpTime 读取成功（重启检测基线）');
     if (withMem.length) ok(withMem.every(p => p.mem >= 0 && p.mem <= 100), '内存占用百分比合理（Linux UCD total−avail 口径）', withMem.slice(-1)[0].mem + '%');
@@ -484,10 +495,23 @@ async function groupMonitor(devs, d1, d2, monitor) {
       job.upPrev = 720000;
       // 按 pidfile 精确重启本设备的 snmpd：不能用 pkill -f <配置路径>——该模式同样匹配
       // 「正在执行这条命令的 bash」自身，pkill 会先把执行者杀掉，后面的启动命令根本不会跑
-      const r = await exec(connGlobal, `kill $(cat ${d.runDir}/snmpd.pid) 2>/dev/null; sleep 1; ip netns exec ${d.ns} /usr/sbin/snmpd -C -c ${d.configDir}/snmpd.conf -p ${d.runDir}/snmpd.pid -Lf ${d.logDir}/snmpd.log </dev/null >/dev/null 2>&1 & sleep 2; cat ${d.runDir}/snmpd.pid`, { sudo: true });
-      const rb = await waitUntil(() => events.reboot.length > 0, 50000, 800);
+      const r = await exec(connGlobal, `set -e
+old=$(cat ${d.runDir}/snmpd.pid)
+test "$(ip netns identify "$old")" = "${d.ns}"
+test "$(cat /proc/$old/comm)" = snmpd
+kill "$old"
+sleep 1
+ip netns exec ${d.ns} env SNMP_PERSISTENT_DIR=${d.runDir}/../snmp /usr/sbin/snmpd -C -c ${d.configDir}/snmpd.conf -p ${d.runDir}/snmpd.pid -Lf ${d.logDir}/snmpd.log </dev/null >/dev/null 2>&1
+sleep 2
+new=$(cat ${d.runDir}/snmpd.pid)
+test "$old" != "$new"
+test "$(ip netns identify "$new")" = "${d.ns}"
+echo "$new"`, { sudo: true });
+      ok(r.code === 0, '仅重启实验设备的 snmpd 且进程号已改变', r.err || r.out.trim());
+      const rb = await waitUntil(() => events.reboot.some(e => e.key === keys[0]), 50000, 800);
+      const reboot = events.reboot.find(e => e.key === keys[0]);
       ok(rb, 'sysUpTime 骤减触发重启检测事件（真实设备重启 snmpd）', '重启后 pid=' + String(r.out || '').trim().split('\n').pop());
-      if (rb) ok(events.reboot[0].prev > events.reboot[0].cur, '重启判定方向正确（prev > cur）', events.reboot[0].prev + ' → ' + events.reboot[0].cur);
+      if (rb) ok(reboot.prev > reboot.cur, '重启判定方向正确（prev > cur）', reboot.prev + ' → ' + reboot.cur);
     } else skip('sysUpTime 骤减触发重启检测事件', '未取到 upPrev 基线');
   }
 
@@ -698,25 +722,29 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
   // 设备侧必然超时——这是测试拓扑走 NAT 的产物，不是产品缺陷（真实设备与网管机同网段直连时无此问题）。
   if (!inbound.udpOk) skip('TFTP 双向传输（真实 curl 客户端）', '测试机未放行入站 UDP（见文件头放行命令）');
   else {
-    const put = await hostRun(`printf 'NETTOPO-TFTP-%s' "$(date +%s)" > /tmp/nt-tftp.txt && curl -s --max-time 8 -T /tmp/nt-tftp.txt tftp://${ourIpGlobal}:${P.tftp}/from-client.txt && echo TFTP_PUT_OK`);
+    const payload = 'NETTOPO-TFTP-' + Date.now();
+    const put = await hostRun(`file=$(mktemp) || exit 1; trap 'rm -f -- "$file"' EXIT; printf %s '${payload}' > "$file" && curl -s --max-time 8 -T "$file" tftp://${ourIpGlobal}:${P.tftp}/from-client.txt && echo TFTP_PUT_OK`);
     const fileList = netSvc.listFiles();                       // { ok, items:[{svc,ip,name,size,time}] }
     const items = (fileList && fileList.items) || [];
     const hit = items.some(f => String((f && f.name) || '') === 'from-client.txt');
     ok(/TFTP_PUT_OK/.test(joined(put)), 'TFTP 上传（WRQ）：真实客户端推送文件到内置服务', hit ? '（已编目）' : '（编目未命中）');
     ok(hit, 'TFTP 收到的文件进入编目（面板/导入可查）');
-    const get = await hostRun(`curl -s --max-time 8 -o /tmp/nt-tftp-back.txt tftp://${ourIpGlobal}:${P.tftp}/from-client.txt && head -c 32 /tmp/nt-tftp-back.txt`);
-    ok(/NETTOPO-TFTP-/.test(joined(get)), 'TFTP 下载（RRQ）：客户端取回同一文件（内容一致）');
+    const get = await hostRun(`curl -s --max-time 8 tftp://${ourIpGlobal}:${P.tftp}/from-client.txt`);
+    ok(get.ok && joined(get) === payload, 'TFTP 下载（RRQ）：客户端取回同一文件（内容一致）');
   }
 
   // D4 FTP：设备 ↔ 内置 FTP 服务真实登录 + 双向传输
   if (!inbound.tcpOk) skip('FTP 双向传输（设备 curl ftp 登录）', '测试机未放行入站 TCP');
   else {
-    const put = await devRun(d1, `printf 'NETTOPO-FTP-${Date.now()}' > /tmp/nt-ftp.txt && curl -s --max-time 10 -T /tmp/nt-ftp.txt ftp://labftp:LabPass123@${ourIpGlobal}:${P.ftp}/from-device-ftp.txt && echo FTP_PUT_OK`, 3000);
-    ok(/FTP_PUT_OK/.test(joined(put)), 'FTP 登录并上传成功（虚构账号 labftp + 自定义口令）', joined(put).slice(0, 60).replace(/\n/g, ' '));
-    const get = await devRun(d1, `curl -s --max-time 10 -o /tmp/nt-ftp-back.txt ftp://labftp:LabPass123@${ourIpGlobal}:${P.ftp}/from-device-ftp.txt && head -c 32 /tmp/nt-ftp-back.txt`, 3000);
-    ok(/NETTOPO-FTP-/.test(joined(get)), 'FTP 下载同一文件（内容一致）');
+    const payload = 'NETTOPO-FTP-' + Date.now();
+    // 在设备侧按字节比较，避免交互终端提示符、行折叠或回显影响传输判定。
+    const url = `ftp://labftp:LabPass123@${ourIpGlobal}:${P.ftp}/from-device-ftp.txt`;
+    const put = await devRun(d1, `(file=$(mktemp) || exit 1; trap 'rm -f -- "$file"' EXIT; printf %s '${payload}' > "$file" && curl -s --max-time 10 -T "$file" ${url} && echo FTP_PUT_OK)`, 3000);
+    ok(/^FTP_PUT_OK$/m.test(joined(put)), 'FTP 登录并上传成功（虚构账号 labftp + 自定义口令）');
+    const get = await devRun(d1, `(file=$(mktemp) || exit 1; trap 'rm -f -- "$file"' EXIT; curl -s --max-time 10 -o "$file" ${url} && printf %s '${payload}' | cmp -s - "$file" && echo FTP_MATCH)`, 3000);
+    ok(/^FTP_MATCH$/m.test(joined(get)), 'FTP 下载同一文件（逐字节一致）');
     const authfail = await devRun(d1, `curl -s --max-time 6 -o /dev/null -w '%{http_code}' ftp://labftp:wrongpass@${ourIpGlobal}:${P.ftp}/from-device-ftp.txt ; echo " rc=$?"`, 2500);
-    ok(!/NETTOPO-FTP-/.test(joined(authfail)), 'FTP 错误口令被拒（未取到文件内容）');
+    ok(/530 rc=67\b/.test(joined(authfail)), 'FTP 服务明确拒绝测试账号的错误口令（530）');
   }
 
   // D4.5 NetFlow/IPFIX：从宿主机回环发真实 v5 报文（不走设备入站，避免 Windows 防火墙影响）

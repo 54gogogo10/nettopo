@@ -616,7 +616,7 @@ Device list CSV: `host,username,password,protocol,port` (optional header row; pr
 
 ### AI & the internet
 
-- Exactly two features generate outbound traffic, both only after **explicit user configuration**: **AI analysis** and **alert webhook delivery**; unconfigured, there is zero outbound traffic
+- The desktop app checks GitHub Releases for updates about 30 seconds after startup. You can also check manually in About. The browser edition skips update checks. AI analysis and alert webhooks send data to their respective services only after you configure them.
 - AI analysis: selected config/log content goes to the user-configured service (OpenAI-compatible); API keys are OS-encrypted locally and never echoed to the UI; analyzed content is delimiter-wrapped and declared untrusted (anti prompt-injection)
 - Alert webhook: alert title & detail (device name / address / content) POST to the user-configured bot (WeCom / DingTalk / Feishu or generic) — messages relay via those platforms' servers, **do not put highly sensitive information in alert bodies**
   - Signing secrets are OS-encrypted, never echoed, used only inside the main process

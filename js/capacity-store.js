@@ -87,7 +87,7 @@ function emptyKey(key, name, host) {
 function newDay() {
   // [samples, upSamples, inSumKbps, inMaxKbps, outSumKbps, outMaxKbps, inP95Kbps, outP95Kbps,
   //  inSamples, outSamples]——最后两位是收/发各自的样本数：单侧缺速率（walk 失败/计数器回绕）
-  //  时只计入对应侧，避免用总样本数做除数把平均值系统性拉低。旧文件缺这两位按 0 处理并回退总数。
+  //  时只计入对应侧，避免用总样本数做除数把平均值系统性拉低。旧文件加载时按各日总样本数补齐这两位。
   return [0, 0, 0, 0, 0, 0, null, null, 0, 0];
 }
 
@@ -124,6 +124,9 @@ class CapacityStore {
             for (const [dk, arr] of Object.entries(it.d)) {
               if (!Array.isArray(arr) || arr.length < 8) continue;
               const nums = arr.map((v, i) => (i === 6 || i === 7) ? (Number.isFinite(Number(v)) ? Number(v) : null) : (Number(v) || 0));
+              // 旧版仅记录总样本数，逐日补齐后才能与新版方向计数混算或继续当天采集。
+              if (arr.length < 9) nums[8] = nums[0];
+              if (arr.length < 10) nums[9] = nums[0];
               if (Number.isFinite(dayStart(dk))) iface.d[dk] = nums; // 显式日期合法性判定（dayStart 非法返回 NaN）
             }
           }
@@ -336,18 +339,18 @@ class CapacityStore {
           if (h) {
             let hs = 0;
             for (let i = 0; i < HIST_BUCKETS; i++) { hi[i] += h[0][i]; ho[i] += h[1][i]; hs += h[0][i] + h[1][i]; }
-            histS += Math.round(hs / 2);
+            histS += hs / 2;
           }
           // 每日 P95（有直方图用直方图，过期日期用折算值）按样本数加权：窗口跨过直方图保留期时用它兜底
           const dayPi = h ? histP95(h[0]) : (d[6] != null ? { kbps: d[6] } : null);
           const dayPo = h ? histP95(h[1]) : (d[7] != null ? { kbps: d[7] } : null);
-          const nIn = wIn || d[0], nOut = wOut || d[0];
+          const nIn = wIn, nOut = wOut;
           if (dayPi) { p95InW += dayPi.kbps * nIn; p95InN += nIn; }
           if (dayPo) { p95OutW += dayPo.kbps * nOut; p95OutN += nOut; }
         }
         if (!s) continue;
         // 覆盖率分母与直方图样本同口径：单侧缺速率时用两侧样本数的均值
-        const dirN = (iN && oN) ? (iN + oN) / 2 : s;
+        const dirN = (iN + oN) / 2;
         const coveragePct = Math.max(0, Math.min(100, Math.round(histS / Math.max(1, dirN) * 1000) / 10));
         /** @type {any} */
         let pi = histP95(hi);
@@ -367,7 +370,7 @@ class CapacityStore {
           ifName: name, speedBps: iface.sp || 0,
           days, samples: s, upSamples: up,
           availPct: s ? Math.round(up / s * 1000) / 10 : null,
-          inAvgKbps: Math.round(iS / (iN || s)), outAvgKbps: Math.round(oS / (oN || s)),
+          inAvgKbps: iN ? Math.round(iS / iN) : 0, outAvgKbps: oN ? Math.round(oS / oN) : 0,
           inMaxKbps: iM, outMaxKbps: oM,
           inP95Kbps: pi ? pi.kbps : null, inP95LowKbps: pi ? pi.low : null, inP95HighKbps: pi ? pi.high : null, inP95Approx: !!(pi && pi.approx),
           outP95Kbps: po ? po.kbps : null, outP95LowKbps: po ? po.low : null, outP95HighKbps: po ? po.high : null, outP95Approx: !!(po && po.approx),

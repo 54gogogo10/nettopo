@@ -329,7 +329,7 @@ function textToGraph(text) {
 
 /* ---------- XLSX（SheetJS）→ 图 ---------- */
 function xlsxToGraph(buffer) {
-  const wb = global.XLSX.read(new Uint8Array(buffer), { type: 'array' });
+  const wb = global.XLSX.read(new Uint8Array(buffer), { type: 'array', cellNF: true });
   const ws = wb.Sheets[wb.SheetNames[0]];
   // 逐单元格取值：数值保持原始精度（raw:false 的格式化文本会把千分位格式的带宽 10000 读成
   // "10,000"，normalizeBw/parseFloat 截断为 10——带宽/坐标全错）；仅日期单元格（数字类型 +

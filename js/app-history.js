@@ -14,7 +14,7 @@ function snapshot() {
   return {
     nodes: U.clone(state.nodes), links: U.clone(state.links), texts: U.clone(state.texts),
     regions: U.clone(state.regions),
-    downLinks: [...state.downLinks], subnetNames: Object.assign({}, state.subnetNames),
+    downLinks: TopoApp.core.pageDownLinks(), subnetNames: Object.assign({}, state.subnetNames),
     sheetIdx: state.sheetIdx
   };
 }
@@ -33,6 +33,12 @@ function restore(s) {
     const st2 = sheetUndoStore.get(state.sheetIdx) || { undo: [], redo: [] };
     state.undoStack = st2.undo; state.redoStack = st2.redo;
   }
+  // 撤销只替换目标页的故障集合，须在替换 links 前清除本页现存链路。
+  if (Array.isArray(s.downLinks)) {
+    for (const l of state.links) state.downLinks.delete(l.id);
+    for (const id of s.downLinks) state.downLinks.add(id);
+    renderer.setDownLinks(state.downLinks);
+  }
   state.nodes = s.nodes; state.links = s.links; state.texts = s.texts || [];
   state.regions = s.regions || [];
   // 删除自定义类型随快照带回的类型定义副本（undo 时还原——否则节点 type 指向已删类型成悬空 key）；
@@ -49,7 +55,6 @@ function restore(s) {
   // 同页撤销保持当前底图不动；跨页撤销已在上方跟随目标页取回。
   state.sel = { kind: null, id: null };
   if (state.sheets[state.sheetIdx]) { state.sheets[state.sheetIdx].nodes = state.nodes; state.sheets[state.sheetIdx].links = state.links; state.sheets[state.sheetIdx].texts = state.texts; state.sheets[state.sheetIdx].regions = state.regions; state.sheets[state.sheetIdx].underlay = state.underlay; }
-  if (Array.isArray(s.downLinks)) { state.downLinks = new Set(s.downLinks); renderer.setDownLinks(state.downLinks); }
   if (s.subnetNames && typeof s.subnetNames === 'object') { state.subnetNames = s.subnetNames; renderer.subnetNames = s.subnetNames; }
   renderer.setSubnetView(state.showSubnets, state.subnetNames);
   renderer.setData(state.nodes, state.links, state.texts, state.regions);
@@ -70,6 +75,8 @@ function restore(s) {
   saveGraph(); // 立即落盘：正常退出有 beforeunload 兜底，但崩溃/被杀后重开会让已撤销的修改「复活」
 }
 function pushUndo(pre) {
+  // 先提交尚在合并的方向键移动，防止它在删除等后续操作之后入栈。
+  if (state._nudgePre) abortNudgeMerge();
   // 快照入栈：pre 为拖拽开始前捕获的状态；其余操作在变更前调用本函数
   state.undoStack.push(pre || snapshot());
   if (state.undoStack.length > 60) state.undoStack.shift();

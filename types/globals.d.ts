@@ -46,6 +46,9 @@ interface TopoAppCore {
   lsSet: (key: string, val: string) => void;
   state: TopoState;
   sheetUndoStore: Map<number, { undo: any[]; redo: any[] }>;
+  hasPageContent(): boolean;
+  hasProjectContent(): boolean;
+  pageDownLinks(): string[];
   renderer: any;
   [key: string]: any;
 }

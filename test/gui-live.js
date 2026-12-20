@@ -48,7 +48,7 @@ const CFG = {
   host: argVal('host', process.env.NETTOPO_LAB_HOST || ''),
   user: argVal('user', process.env.NETTOPO_LAB_USER || 'a'),
   pass: argVal('pass', process.env.NETTOPO_LAB_PASS || 'a'),
-  rootPass: process.env.NETTOPO_LAB_ROOT_PASS || process.env.NETTOPO_LAB_PASS || 'a',
+  rootPass: process.env.NETTOPO_LAB_ROOT_PASS || argVal('pass', process.env.NETTOPO_LAB_PASS) || 'a',
   keep: hasFlag('keep') || !!process.env.NETTOPO_LAB_KEEP,
   skipSetup: hasFlag('skip-setup') || !!process.env.NETTOPO_LAB_SKIP_SETUP,
   clientNet: argVal('client-net', process.env.NETTOPO_LAB_CLIENT_NET || ''),
@@ -163,7 +163,7 @@ async function waitTermSearch(cdp, q, ms) {
     process.exit(0);
   }
   line('== NetTopo 真机 GUI 集成测试 ==');
-  line('  实验宿主机：' + CFG.host + '（账号 ' + CFG.user + '）  用例：' + (CFG.only.length ? CFG.only.join(',') : '全部 g1..g12'));
+  line('  实验宿主机：' + CFG.host + '（账号 ' + CFG.user + '）  用例：' + (CFG.only.length ? CFG.only.join(',') : '全部 g1..g18'));
 
   const conn = await lab.connectSsh({ host: CFG.host, user: CFG.user, pass: CFG.pass }).catch((e) => {
     console.error('[失败] 无法 SSH 登录实验宿主机 ' + CFG.host + '：' + e.message);
@@ -176,9 +176,13 @@ async function waitTermSearch(cdp, q, ms) {
     try { if (proc && !proc.killed) proc.kill(); } catch (e) { /* ignore */ }
     await sleep(500);
     if (toreDown || CFG.keep) return;
+    for (const dir of [profileDir, userData]) {
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+      catch (e) { ok(false, '清理本次 GUI 测试临时目录', e.message); }
+    }
     toreDown = true;
     line('[lab] 拆除实验环境…');
-    try { await lab.teardown(conn, { rootPass: CFG.rootPass, onLine: (l) => line('      ' + l) }); } catch (e) { console.error('[警告] 拆除失败：' + e.message); }
+    try { await lab.teardown(conn, { rootPass: CFG.rootPass, onLine: (l) => line('      ' + l) }); } catch (e) { ok(false, '实验环境拆除', e.message); }
   };
 
   try {
@@ -186,9 +190,9 @@ async function waitTermSearch(cdp, q, ms) {
     let inventory;
     if (!CFG.skipSetup) {
       line('[lab] 部署实验环境（多台 FRR 设备 + sshd + snmpd + telnet vty）…');
-      inventory = await lab.provision(conn, { host: CFG.host, rootPass: CFG.rootPass, clientNet: CFG.clientNet, onLine: (l) => line('      ' + l) });
+      inventory = await lab.provision(conn, { host: CFG.host, user: CFG.user, rootPass: CFG.rootPass, clientNet: CFG.clientNet, onLine: (l) => line('      ' + l) });
     } else {
-      inventory = await lab.readInventory(conn, { rootPass: CFG.rootPass });
+      inventory = await lab.readInventory(conn, CFG);
     }
     const devs = inventory.devices || [];
     const d1 = devs[0], d2 = devs[1];
@@ -286,7 +290,7 @@ async function caseShell(CFG, mainEval, d1, d2) {
       const setS = (el, v) => { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
       if (!document.getElementById('wsProto')) return false;
       setS(document.getElementById('wsProto'), 'ssh');
-      setV(document.getElementById('wsHost'), ${JSON.stringify(d1.host)});
+      setV(document.getElementById('wsHost'), ${JSON.stringify(dev.host)});
       setV(document.getElementById('wsPort'), ${JSON.stringify(String(dev.sshPort))});
       setV(document.getElementById('wsUser'), ${JSON.stringify(dev.sshUser)});
       setV(document.getElementById('wsPass'), ${JSON.stringify(CFG.pass)});
@@ -312,7 +316,7 @@ async function caseShell(CFG, mainEval, d1, d2) {
   const waitTerm = (needle, ms) => waitUntil(async () => (await termText()).includes(needle), ms || 12000, 300);
   const typeIn = (text) => typeInTerminal(shell, text);
 
-  ok(await waitTermSearch(shell, 'a@a', 25000), '真机 SSH 会话建立（终端出现 shell 提示符）');
+  ok(await waitTermSearch(shell, d1.sshUser + '@', 25000), '真机 SSH 会话建立（终端出现 shell 提示符）');
   await typeIn('uname -s\r');
   ok(await waitTermSearch(shell, 'Linux', 15000), '真机命令输出进入终端（uname -s → Linux）');
   await typeIn('nt-cli -c "show version"\r');
@@ -324,17 +328,19 @@ async function caseShell(CFG, mainEval, d1, d2) {
   // G4：从主窗口再连第二台真机 → 第二个标签
   await openWs(d2);
   const twoTabs = await waitUntil(async () => (await shEval(`document.querySelectorAll('.sh-tab').length`)) >= 2, 20000, 400);
-  if (twoTabs && await shEval(`!!document.getElementById('fpModal')`)) await shEval(`document.querySelector('#fpModal [data-act=trust]').click()`);
   ok(twoTabs, '第二台真机连接后出现第 2 个标签');
   if (twoTabs) {
     // 第二台设备主机密钥不同，会再次弹 TOFU；必须等弹窗出现再确认，否则标签一直停在指纹确认
     const fp2 = await waitUntil(() => shEval(`!!document.getElementById('fpModal')`), 15000, 300);
+    ok(fp2, '第二台设备独立确认 SSH 指纹');
     if (fp2) await shEval(`document.querySelector('#fpModal [data-act=trust]').click()`);
     await sleep(800);
     // 切到第 2 个标签并确认它是活会话（拿到自己的提示符）
     await shEval(`document.querySelectorAll('.sh-tab')[1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
     await sleep(600);
-    ok(await waitTermSearch(shell, 'a@a', 15000), '第 2 个标签为独立活会话（可执行命令并回显）');
+    const ready = await waitTermSearch(shell, d2.sshUser + '@', 15000);
+    if (ready) await typeIn('nt-cli -c "show running-config" | grep -m1 ^hostname\r');
+    ok(ready && await waitTermSearch(shell, 'hostname ' + d2.name, 15000), '第二个标签返回第二台设备的真实主机名');
   }
   return shell;
 }
@@ -594,11 +600,11 @@ async function caseTelnet(CFG, mainEval, d1) {
     ok(asked, '真机 Telnet 弹出登录口令提示（Password:）');
     await typeInTerminal(shell, d1.telnetPassword + '\r');
     // 登录成功判据：出现设备名提示符（R1-Core-01> / R1-Core-01#）
-    const ttyOk = await waitTermSearch(shell, 'R1-Core-01>', 20000);
+    const ttyOk = await waitTermSearch(shell, d1.name + '>', 20000);
     ok(ttyOk, '输入真机口令后进入 FRR CLI（设备名提示符）');
     await typeInTerminal(shell, 'show version\r');
     // 登录横幅也含 "FRRouting"，用 CLI 专有输出（带主机名与内核行）判定，避免假阳性
-    const cliOk = await waitTermSearch(shell, 'FRRouting 10', 20000);
+    const cliOk = await waitTermSearch(shell, '(' + d1.name + ') on Linux', 20000);
     ok(cliOk, 'Telnet 会话中真机 CLI 返回版本（show version，带主机名与内核信息）');
     await typeInTerminal(shell, 'show ip route\r');
     const rtOk = await waitTermSearch(shell, 'Codes: K - kernel route', 20000);
@@ -634,6 +640,7 @@ async function caseSftp(CFG, mainEval, devRun, d1) {
   })()`);
   ok(picked && picked.sel && String(picked.status).includes(fname), '选中文件后面板反馈（已选中 + 大小）',
     picked ? String(picked.status).slice(0, 60) : '未找到该行');
+  await devRun(d1, `rm -f -- /tmp/${fname}`, 900);
   await shell.evaluate(`(() => { const b = document.getElementById('shSftpClose'); if (b) b.click(); return true; })()`);
   shell.ws.close();
 }
@@ -794,7 +801,7 @@ async function caseServices(CFG, mainEval, conn, devRun, ourIp, d1) {
   // 这类环境限制明确跳过，避免把「网络单向可达」误判成服务缺陷（Syslog 真机端到端已由华为环境覆盖）
   const inb = await devRun(d1, `ping -c1 -W1 ${ourIp} >/dev/null 2>&1 && echo NT_INBOUND_OK`, 2500);
   const inbTxt = ((inb && inb.outputs) || []).map((x) => x.text || '').join('\n');
-  let inboundOk = /NT_INBOUND_OK/.test(inbTxt);
+  let inboundOk = /^NT_INBOUND_OK\s*$/m.test(inbTxt);
   if (!inboundOk) {
     // ICMP 常被 Windows 防火墙默认拦截，但 UDP 服务可能已放行：用一条唯一标记的真实 Syslog
     // 探测替代 ping 门禁，避免把「ping 不通」误判成「设备→测试机不可达」而整段跳过。
@@ -803,7 +810,7 @@ async function caseServices(CFG, mainEval, conn, devRun, ourIp, d1) {
     inboundOk = await waitUntil(async () => String(await mainEval(`(document.getElementById('nsvLog') || {}).textContent || ''`)).includes(probe), 6000, 300);
   }
   if (!inboundOk) {
-    skip('设备 → 测试机真实服务流量（Syslog/Trap/TFTP）', '实验宿主机无法反向访问测试机（NAT/AP 隔离）：服务启停与绑定已通过，真机 Syslog 已由华为环境覆盖');
+    skip('设备 → 测试机真实服务流量（Syslog/Trap/TFTP）', '实验宿主机无法反向访问测试机（NAT/AP 隔离）：请检查测试机入站 UDP 和回程路由');
     await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);
     await sleep(300);
     return;
@@ -824,13 +831,14 @@ async function caseServices(CFG, mainEval, conn, devRun, ourIp, d1) {
     alertInfo ? String(alertInfo.title).slice(0, 60) : '未找到告警标记');
 
   // 真机发一个 trap
-  await devRun(d1, `SNMP_PERSISTENT_DIR=/tmp/nt-gui HOME=/tmp snmptrap -v2c -c public ${ourIp}:${CFG.ports.trap} '' 1.3.6.1.6.3.1.1.5.1 1.3.6.1.2.1.1.5.0 s ${d1.name}`, 1500);
+  await devRun(d1, `(dir=$(mktemp -d) || exit 1; trap 'rm -rf -- "$dir"' EXIT; SNMP_PERSISTENT_DIR="$dir" HOME="$dir" snmptrap -v2c -c public ${ourIp}:${CFG.ports.trap} '' 1.3.6.1.6.3.1.1.5.1 1.3.6.1.2.1.1.5.0 s ${d1.name})`, 1500);
   const trapSeen = await waitUntil(async () => String(await mainEval(`(document.getElementById('nsvTrapList') || {}).textContent || ''`)).includes(d1.name), 12000, 500);
   ok(trapSeen, '真机 SNMP Trap 实时出现在面板 Trap 区');
 
   // 实验机 TFTP 上传 → 面板文件列表
   const fname = 'gui-live-' + Date.now() + '.txt';
-  await lab.exec(conn, `printf NETTOPO-GUI-TFTP > /tmp/nt-gui-tftp.txt && curl -s --max-time 8 -T /tmp/nt-gui-tftp.txt tftp://${ourIp}:${CFG.ports.tftp}/${fname} && echo PUT_OK`, {});
+  const put = await lab.exec(conn, `file=$(mktemp) || exit 1; trap 'rm -f -- "$file"' EXIT; printf NETTOPO-GUI-TFTP > "$file" && curl -sS --max-time 8 -T "$file" tftp://${ourIp}:${CFG.ports.tftp}/${fname}`, {});
+  ok(put.code === 0, '实验机 TFTP 客户端上传成功', put.err);
   await mainEval(`(() => { const b = document.querySelector('[data-act=refresh]'); if (b) b.click(); return true; })()`);
   const fileSeen = await waitUntil(async () => String(await mainEval(`(document.getElementById('nsvFiles') || {}).textContent || ''`)).includes(fname), 12000, 600);
   ok(fileSeen, 'TFTP 收到的文件出现在面板文件区（真实传输）', fname);

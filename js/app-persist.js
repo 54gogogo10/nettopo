@@ -48,7 +48,7 @@ saveGraph.flush = () => {
   const renderer = TopoApp.core.renderer;
   if (saveGraph._dt) { clearTimeout(saveGraph._dt); saveGraph._dt = null; }
   // 恢复失败后的空画布不得覆盖原始数据（见 restoreFailed 注释）
-  if (restoreFailed && !state.nodes.length && !(state.sheets || []).length) return;
+  if (restoreFailed && !TopoApp.core.hasProjectContent()) return;
   try {
     sheetStash(); // 多页数据保持最新
     localStorage.setItem(GRAPH_KEY, JSON.stringify({
@@ -120,7 +120,11 @@ function restoreGraph() {
     const raw = localStorage.getItem(GRAPH_KEY);
     if (!raw) return false;
     let d;
-    try { d = JSON.parse(raw); }
+    try {
+      d = JSON.parse(raw);
+      // 零设备仍可包含文字、区域、底图和命名页。仅拒绝无法识别的结构。
+      if (!d || (!Array.isArray(d.nodes) && !Array.isArray(d.sheets))) throw new Error('缺少图纸数据');
+    }
     catch (e) {
       // 解析失败（旧版本结构/外部改坏/写入被截断）：绝不能让后续自动保存用空图覆盖原数据
       restoreFailed = true;
@@ -137,13 +141,12 @@ function restoreGraph() {
       if (v && v.pan && Number.isFinite(vz) && vz > 0 && Number.isFinite(Number(v.pan.x)) && Number.isFinite(Number(v.pan.y))
         && (!d.ts || Number(v.ts) >= d.ts)) { d.pan = v.pan; d.zoom = vz; }
     } catch (e) { /* 视图键损坏则用图数据自带的 pan/zoom */ }
-    // 顶层 nodes 是「当前活动页」本体（可为空数组），其他页数据只在 sheets 里：
-    // 活动页为空但其他页有数据时必须照常恢复——否则 state.sheets 保持 []，刷新后的第一次
-    // saveGraph（滚轮缩放的 500ms 节流保存即触发）会以空 sheets 覆盖 localStorage，他页数据永久丢失
-    const hasSheetData = Array.isArray(d.sheets) && d.sheets.some(sp => sp && Array.isArray(sp.nodes) && sp.nodes.length);
-    const hasTopData = Array.isArray(d.nodes) && d.nodes.length;
-    if (!hasTopData && !hasSheetData) return false;
-    if (!Array.isArray(d.nodes)) d.nodes = [];
+    // 兼容仅有图纸数组的旧缓存，避免顶层缺失时覆盖活动页。
+    if (!Array.isArray(d.nodes)) {
+      const active = d.sheets[Number(d.sheetIdx) || 0] || d.sheets[0];
+      if (!active || !Array.isArray(active.nodes)) throw new Error('活动图纸数据无效');
+      for (const key of ['nodes', 'links', 'texts', 'regions']) d[key] = active[key];
+    }
     if (!Array.isArray(d.links)) d.links = [];
     if (!Array.isArray(d.texts)) d.texts = [];
     const cleaned = U.sanitizeGraph(d.nodes, d.links, d.texts);
@@ -218,8 +221,9 @@ function restoreGraph() {
     const savedLinkTasks = loadLinkTasks();
     if (savedLinkTasks.length) state.linkTasks = savedLinkTasks;
     // 先解密加载持久化的监控配置，再对齐主进程状态并自启动已启用的监控
+    const initialCfg = state.monitorCfg;
     loadMonitorCfg().then((saved) => {
-      if (saved && typeof saved === 'object' && Object.keys(saved).length) state.monitorCfg = saved;
+      if (state.monitorCfg === initialCfg && saved && typeof saved === 'object' && Object.keys(saved).length) state.monitorCfg = saved;
       syncMonitorStatus();  // 对齐主进程监控运行状态
       reconcileMonitors(); // 自启动已启用的监控
       reconcileLinkMon();  // 自启动链路连通性监测（任务持久化在 localStorage，不含凭据）

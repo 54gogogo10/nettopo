@@ -33,6 +33,7 @@ const DOMAINS = [
   './unit/ai.test.js',
   './unit/features-review.test.js',
   './unit/features-ops.test.js',
+  './unit/project-regression.test.js',
   './unit/features-runtime.test.js',
   './unit/misc.test.js',
   './unit/monitor-scheduling.test.js',

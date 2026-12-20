@@ -1490,7 +1490,8 @@ function findChrome() {
     });
     await new Promise(r => setTimeout(r, 300));
     // 多图纸：先记下现有页数，再新建一页并放一台设备，最后切回第 1 页保存
-    const sheetsBefore = await page.evaluate(() => window.__topo.state.sheets.length);
+    // 新建工程已清空原页签，首次添加会将当前画布转成第 1 页。
+    const sheetsBefore = await page.evaluate(() => Math.max(1, window.__topo.state.sheets.length));
     await page.evaluate(() => document.getElementById('sheetAdd').click());
     await new Promise(r => setTimeout(r, 500));
     await clickMenuItem('btnDropEdit', '从模板添加设备…');
@@ -1842,7 +1843,7 @@ function findChrome() {
       undoDisabled: document.getElementById('btnUndo').disabled, redoDisabled: document.getElementById('btnRedo').disabled,
       page0: (window.__topo.state.sheets[0].nodes || []).map(n => n.name)
     }));
-    const newPageOk = s7b.sheets === s7a.sheets + 1 && s7b.idx === s7b.sheets - 1 && s7b.nodes === 0
+    const newPageOk = s7b.sheets === Math.max(1, s7a.sheets) + 1 && s7b.idx === s7b.sheets - 1 && s7b.nodes === 0
       && s7b.undoDisabled && s7b.redoDisabled && JSON.stringify(s7b.page0) === JSON.stringify(['A页改名设备']);
     console.log('集成7 新建图纸页:', newPageOk ? 'OK' : 'FAIL', JSON.stringify(s7b));
     if (!newPageOk) errors.push('[sheets] 新建图纸页未隔离（撤销栈/页数据异常）: ' + JSON.stringify(s7b));
@@ -2714,6 +2715,83 @@ function findChrome() {
     if (!rvOk) errors.push('[rack] 自定义字段/机柜视图流程未生效: ' + JSON.stringify({ rv0, cfInputs, cfSaved, rv1, rv24 }));
     await page.evaluate(() => { document.querySelectorAll('#modalRoot .overlay').forEach(o => o.remove()); });
   }
+
+  // 空节点工程仍可包含多页标注。刷新后验证存储与画布，并覆盖工程切换的异步边界。
+  await page.evaluate(async () => {
+    const f = TopoApp.fns;
+    await f.applyProjectData({ app: 'NetTopo', nodes: [], links: [] });
+    f.addTextAt(5, 5);
+    f.addSheet();
+    f.addTextAt(10, 15);
+    TopoApp.features.persist.saveGraph.flush();
+  });
+  await page.reload({ waitUntil: 'load' });
+  const checks = await page.evaluate(async () => {
+    const { state: s, M } = TopoApp.core, f = TopoApp.fns;
+    const w = /** @type {any} */ (window);
+    const one = (id, name) => ({ app: 'NetTopo', nodes: [{ id, name, x: 100, y: 100 }], links: [] });
+    const results = [];
+    const check = (name, value) => { if (!value) results.push(name); };
+    TopoApp.features.persist.saveGraph.flush();
+    const disk = JSON.parse(localStorage['nettopo.graph']);
+    check('纯标注工程刷新', s.texts.length === 1 && disk.sheets.length === 2 && disk.sheets[0].texts.length === 1);
+    await f.applyProjectData(one('n1', '甲'));
+    f.addSheet();
+    const old = w.setInterval;
+    let tick = async () => { throw new Error('自动备份计时器未注册'); };
+    let attempts = 0;
+    try {
+      w.setInterval = fn => { tick = fn; return 0; };
+      w.topoBackup = { save: async () => ({ ok: ++attempts >= 2, count: attempts, name: '测试' }) };
+      s.autoBackup.on = true;
+      f.setupAutoBackup();
+      await tick(); await tick(); await tick();
+      check('空白活动页也保护其他页，失败重试，成功后去重', attempts === 2);
+      s.monitorCfg = { n1: { enabled: false, hosts: [] } };
+      await tick();
+      check('仅监控配置变化触发备份', attempts === 3);
+    } finally {
+      s.autoBackup.on = false;
+      w.setInterval = old;
+      delete w.topoBackup;
+    }
+    const mc = TopoApp.features.monitorCfgBase;
+    s.monitorCfg = { n1: { enabled: false, hosts: [{ host: '192.0.2.1' }] } };
+    const pending = mc.saveMonitorCfg();
+    await f.applyProjectData(one('n1', '乙'));
+    await pending;
+    check('旧保存任务不得回写新工程', !Object.keys(s.monitorCfg).length && !Object.keys(await mc.loadMonitorCfg()).length);
+    const a = M.textToGraph('源设备,目标设备\\n一,二'), b = M.textToGraph('源设备,目标设备\\n三,四');
+    await f.applyProjectData({ app: 'NetTopo', ...a, sheets: [a, b], sheetIdx: 0 });
+    f.toggleLinkDown(s.links[0].id);
+    f.switchSheet(1);
+    const other = s.links[0].id;
+    f.toggleLinkDown(other);
+    f.switchSheet(0); f.undo();
+    check('撤销故障标记只影响当前页', s.downLinks.has(other) && !s.downLinks.has(s.links[0].id));
+    const clear = f.newGraph();
+    document.querySelector('[data-act=yes]')?.click();
+    await clear;
+    check('新建工程不残留图纸', !s.sheets.length && !s.nodes.length && !s.downLinks.size);
+    await f.applyProjectData(one('n1', '甲'));
+    f.select('node', 'n1'); f.nudgeSelection('ArrowRight', 1);
+    f.deleteNode('n1'); f.undo();
+    const moved = s.nodes[0]?.x;
+    f.undo();
+    check('微移和删除按顺序撤销', moved === 101 && s.nodes[0]?.x === 100);
+    f.select('node', 'n1'); f.nudgeSelection('ArrowRight', 1);
+    await f.applyProjectData(one('n2', '乙')); f.undo();
+    check('跨工程取消微移', s.nodes[0]?.name === '乙');
+    const wb = w.XLSX.utils.book_new();
+    const ws = w.XLSX.utils.aoa_to_sheet([['源设备', '目标设备', '备注'], ['甲', '乙', 45658]]);
+    ws.C2.z = 'yyyy-mm-dd';
+    w.XLSX.utils.book_append_sheet(wb, ws, '测试');
+    const data = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    check('Excel 日期格式', M.xlsxToGraph(data).links[0].note === '2025-01-01');
+    return results;
+  });
+  console.log('工程跨页与备份回归', checks.length ? checks : 'OK');
+  errors.push(...checks.map(name => '[工程回归] ' + name));
 
   console.log(errors.length ? '发现错误:\n' + errors.join('\n') : '无控制台错误 ✓');
   await browser.close();

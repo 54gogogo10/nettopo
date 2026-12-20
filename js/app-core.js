@@ -55,6 +55,18 @@ const state = {
 /* 多图纸各自的撤销/重做栈（sheetIdx -> {undo,redo}），由 app.js 与抽出模块共享 */
 const sheetUndoStore = new Map();
 
+// 图纸本身（含空白命名页）也是工程内容。当前页的数组可能尚未写回 sheets。
+function hasPageContent() {
+  return !!(state.nodes.length || state.links.length || state.texts.length || state.regions.length || state.underlay);
+}
+function hasProjectContent() {
+  return !!state.sheets.length || hasPageContent();
+}
+function pageDownLinks() {
+  if (!state.downLinks.size) return [];
+  return state.links.filter(l => state.downLinks.has(l.id)).map(l => l.id);
+}
+
 /* 功能域注册表：各功能模块经 defineFeature 显式导出，重名立即抛错（防静默覆盖） */
 const features = {};
 function defineFeature(name, api) {
@@ -74,7 +86,7 @@ function defineFeature(name, api) {
  * - features：各功能模块公开 API（新模块经 defineFeature 注册）
  * - late：晚绑定代理，模块内解构后仍按调用时解析，避免加载顺序依赖 */
 globalThis.TopoApp = {
-  core: { U, M, Layout, $, $$, T, lsGet, lsSet, state, sheetUndoStore, renderer: null },
+  core: { U, M, Layout, $, $$, T, lsGet, lsSet, state, sheetUndoStore, hasPageContent, hasProjectContent, pageDownLinks, renderer: null },
   fns: {},
   features,
   defineFeature,

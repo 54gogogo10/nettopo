@@ -59,7 +59,10 @@ async function transformHostSecrets(h, fn) {
   if (h.jump && typeof h.jump === 'object') h.jump.password = await fn(h.jump.password);
 }
 
+// 加密可能异步返回，过期的保存任务不能覆盖后续工程的配置。
+let monitorSaveSeq = 0;
 async function saveMonitorCfg() {
+  const seq = ++monitorSaveSeq;
   try {
     const sec = secureBridge();
     const cfg = JSON.parse(JSON.stringify(state.monitorCfg)); // 深拷贝：不改写内存中的明文
@@ -70,7 +73,7 @@ async function saveMonitorCfg() {
         await transformHostSecrets(h, (v) => encryptSecretValue(sec, v));
       }
     }
-    localStorage.setItem(MON_CFG_KEY, JSON.stringify(cfg));
+    if (seq === monitorSaveSeq) localStorage.setItem(MON_CFG_KEY, JSON.stringify(cfg));
   } catch (e) { /* 存储超限忽略 */ }
 }
 async function loadMonitorCfg() {
@@ -586,7 +589,7 @@ async function syncMonitorStatus() {
 
 TopoApp.features.monitorCfgBase = {
   secureBridge, encryptSecretValue, decryptSecretValue, transformHostSecrets, saveMonitorCfg, loadMonitorCfg,
-  monitorBridge, monitorKey, normCmds, snmpModeLabel, monitorRow, normalizeMonitorHosts, openSnmpV3SecretDialog,
+  monitorBridge, monitorKey, monitorConfigSig, normCmds, snmpModeLabel, monitorRow, normalizeMonitorHosts, openSnmpV3SecretDialog,
   monitorHostsForPrefill, monitorBadgeHtml, applyMonitor, stopMonitorForNode, muteAlertsFor, reconcileMonitors, syncMonitorStatus,
   // 跨模块共享的常量/集合（app-project.js、app-wire.js、app.js 会解构使用，勿在本地重复声明）
   SECRET_PREFIX, MON_SECRET_FIELDS, MON_SECRET_STRICT_DROP, MON_VENDOR_SEEN

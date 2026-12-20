@@ -142,7 +142,7 @@ try { ({ ShellManager } = require('../../js/shell.js')); } catch (e) { /* 由用
 function finish() {
   suiteFinished = true;
   console.log('');
-  console.log(`结果：${pass} 通过，${fail} 失败` + (skipped ? `，${skipped} 跳过（本机缺 python 依赖，未真正校验）` : ''));
+  console.log(`结果：${pass} 通过，${fail} 失败` + (skipped ? `，${skipped} 跳过（原因见各项记录）` : ''));
   return fail;
 }
 

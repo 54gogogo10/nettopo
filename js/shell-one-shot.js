@@ -95,8 +95,7 @@ module.exports = (ShellManager) => {
         .filter(s => typeof s === 'string' && s.length > 0); // 非空即打码：1~2 字符口令同样不该明文回显/落盘
       const sleep = (ms) => new Promise(x => setTimeout(x, ms));
       const eol = protocol === 'telnet' ? '\r\n' : '\n';
-      // 就绪/提示符判据（与 monitor.js PROMPT_RE 同形态，不锚定行尾：首包提示符常与协商残渣粘连）
-      const PROMPT_RE = /^[A-Za-z0-9_.\-\[\]()/:<> +]{0,80}[>#\]]/;
+      const { PROMPT_RE } = require('./monitor-parse.js');
       const MORE_RE = /--+\s*more\s*--+\s*$/i;
 
       let settled = false;

@@ -262,6 +262,7 @@ function openSubnetAnalysis() {
 
 /* ================= 路径分析 ================= */
 function openPathAnalysis() {
+  const faults = TopoApp.core.pageDownLinks().length;
   const renderer = TopoApp.core.renderer;
   if (state.nodes.length < 2) { toast('至少需要两台设备才能分析路径'); return; }
   openModal({
@@ -270,12 +271,12 @@ function openPathAnalysis() {
       { name: 'from', label: '起点设备', type: 'select', options: state.nodes.map(n => [n.id, n.name]) },
       { name: 'to', label: '终点设备', type: 'select', options: state.nodes.map(n => [n.id, n.name]) }
     ],
-    sub: state.downLinks.size ? `选择起点与终点（已排除 ${state.downLinks.size} 条故障链路）` : '选择起点与终点，高亮显示最短路径（BFS）',
+    sub: faults ? `选择起点与终点（已排除 ${faults} 条故障链路）` : '选择起点与终点，高亮显示最短路径（BFS）',
     submit: '分析',
     onSubmit: (v) => {
       if (!v.from || !v.to) { toast('请选择起点与终点'); return; }
-      const path = U.bestPath(state.nodes, state.links, v.from, v.to, { exclude: state.downLinks.size ? state.downLinks : null });
-      if (!path) { toast(state.downLinks.size ? '两台设备之间不可达（可能因故障链路导致）' : '两台设备之间不可达'); return; }
+      const path = U.bestPath(state.nodes, state.links, v.from, v.to, { exclude: faults ? state.downLinks : null });
+      if (!path) { toast(faults ? '两台设备之间不可达（可能因故障链路导致）' : '两台设备之间不可达'); return; }
       renderer.highlightPath(path.nodeIds, path.linkIds);
       const names = path.nodeIds.map(id => { const n = state.nodes.find(x => x.id === id); return n ? n.name : id; });
       // 逐跳查找链路而非按下标对应：bestPath 会把聚合组的多条成员链路展开为连续 lid，
@@ -298,8 +299,9 @@ function openPathAnalysis() {
 }
 
 function showPathResult(hops, steps, bottleneck) {
+  const faults = TopoApp.core.pageDownLinks().length;
   const renderer = TopoApp.core.renderer;
-  const faultNote = state.downLinks.size ? `<div class="m-sub">已排除 ${state.downLinks.size} 条故障链路（红色虚线）</div>` : '';
+  const faultNote = faults ? `<div class="m-sub">已排除 ${faults} 条故障链路（红色虚线）</div>` : '';
   const root = $('#modalRoot');
   const ov = document.createElement('div');
   ov.className = 'overlay';
@@ -326,7 +328,10 @@ function showPathResult(hops, steps, bottleneck) {
 /* ================= 单点故障 / 故障影响分析 =================
  * 依据无向连通性：单点设备 = 割点（故障拆散网络）、关键链路 = 割边（两端无冗余路径）；
  * 同一对设备间的平行链路（含链路聚合成员）互为冗余。已标记故障的链路视为已断开。 */
-function spofExclude() { return state.downLinks.size ? state.downLinks : null; }
+function spofExclude() {
+  const ids = TopoApp.core.pageDownLinks();
+  return ids.length ? new Set(ids) : null;
+}
 
 function openSpofAnalysis() {
   const renderer = TopoApp.core.renderer;
@@ -396,7 +401,7 @@ function openSpofAnalysis() {
   ov.innerHTML = `
     <div class="modal" role="dialog" style="width:620px">
       <h3>单点故障分析</h3>
-      <div class="m-sub">${pCount} 台单点设备 · ${bCount} 条无冗余关键链路${exclude ? `（已排除 ${state.downLinks.size} 条故障链路）` : ''}；点击条目定位并红色高亮受影响设备</div>
+      <div class="m-sub">${pCount} 台单点设备 · ${bCount} 条无冗余关键链路${exclude ? `（已排除 ${exclude.size} 条故障链路）` : ''}；点击条目定位并红色高亮受影响设备</div>
       <div class="v-list">${rowsHtml}</div>
       ${foldedNote}
       <div class="m-actions"><button type="button" class="tb" data-act="close">关闭</button></div>
@@ -474,7 +479,7 @@ function openImpactAnalysis(kind, id) {
     <div class="modal" role="dialog" style="width:560px">
       <h3>${U.escHtml(title)}</h3>
       <div class="m-sub">${U.escHtml(sub)}</div>
-      ${exclude ? `<div class="m-sub">已排除 ${state.downLinks.size} 条故障链路（红色虚线）</div>` : ''}
+      ${exclude ? `<div class="m-sub">已排除 ${exclude.size} 条故障链路（红色虚线）</div>` : ''}
       ${body}
       <div class="m-actions">
         <button type="button" class="tb" data-act="clear">清除高亮</button>

@@ -104,10 +104,11 @@ function pickPack(name) {
   const packs = U.COMPLIANCE_PACKS || [];
   if (!packs.length) return null;
   if (!name) return packs[0];
-  const key = String(name).toLowerCase();
-  return packs.find(p => String(p.name).toLowerCase() === key)
-    || packs.find(p => String(p.name).toLowerCase().includes(key))
-    || packs[0];
+  const key = String(name).trim().toLowerCase();
+  const exact = packs.find(p => String(p.name).toLowerCase() === key);
+  if (exact) return exact;
+  const matches = packs.filter(p => String(p.name).toLowerCase().includes(key));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 /** 合规结果摘要（退出码判定用）：{hosts, violations, exitCode} */
@@ -285,7 +286,7 @@ async function cmdBackup(args) {
 
 async function cmdCompliance(args) {
   const pack = pickPack(args.pack);
-  if (!pack) throw new Error('合规基线模板为空');
+  if (!pack) throw new Error('合规基线名称无匹配或不唯一，可选项为 ' + (U.COMPLIANCE_PACKS || []).map(p => p.name).join('、'));
   const rules = U.cleanComplianceRules(pack.rules || []);
   if (!rules.length) throw new Error('合规基线规则为空');
   const perHost = [];

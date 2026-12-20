@@ -17,6 +17,8 @@ const { autoLayout, setMode, abortNudgeMerge, pushUndo, updateUndoBtns, normView
 const { SECRET_PREFIX, MON_SECRET_FIELDS, MON_SECRET_STRICT_DROP } = TopoApp.features.monitorCore;
 // 底图能力（js/app-project-underlay.js 先于本文件加载）
 const { applyUnderlay } = TopoApp.features.projectUnderlay;
+const { hasProjectContent } = TopoApp.core;
+const { monitorConfigSig } = TopoApp.features.monitorCfgBase;
 
 /* ================= 工程对比（diff） ================= */
 function openProjectDiff() {
@@ -110,30 +112,32 @@ function openAutoBackup() {
 function setupAutoBackup() {
   if (setupAutoBackup._timer) { clearInterval(setupAutoBackup._timer); setupAutoBackup._timer = null; }
   if (!state.autoBackup.on) return;
-  setupAutoBackup._last = '';
+  let lastSaved = '', busy = false;
   // 兜底归一：localStorage 被手改/迁移成 0/NaN 时 setInterval(fn, 0) 会连续触发（每个 tick 全图序列化）
   const mins0 = Number(state.autoBackup.minutes);
   const mins = Number.isFinite(mins0) && mins0 > 0 ? Math.min(120, mins0) : 10;
   setupAutoBackup._timer = setInterval(async () => {
-    if (!state.nodes.length) return;
-    // 变化检测须覆盖区域与其他图纸页：只改区域/他页内容时同样要产生自动备份。
-    // 先算哈希再做工程数据：空闲 tick（工程无变化）跳过 buildProjectData 的整库克隆+序列化
-    const hash = JSON.stringify([state.nodes, state.links, state.texts, state.regions || [], state.downLinks ? [...state.downLinks] : [], U.clone(state.sheets)]);
-    if (hash === setupAutoBackup._last) return;
-    const data = await buildProjectData();
-    // 建数据过程会把当前页 stash 进 sheets：基线对齐到 stash 后的状态，避免下一 tick 误判再备一份
-    setupAutoBackup._last = JSON.stringify([state.nodes, state.links, state.texts, state.regions || [], state.downLinks ? [...state.downLinks] : [], U.clone(state.sheets)]);
-    if (window.topoBackup) {
-      // 桌面版：写入本机备份库（备份管理可浏览/恢复）
-      window.topoBackup.save({ content: JSON.stringify(data, null, 2), label: 'auto', keep: state.autoBackup.keep }).then((res) => {
-        if (res && res.ok) toast('已自动备份工程（' + res.name + '，共 ' + res.count + ' 份）');
-        else toast('自动备份失败：' + ((res && res.error) || '未知错误'));
-      }).catch((e) => { toast('自动备份失败：' + String((e && e.message) || e), 'error'); }); // 桥断/主进程异常不再静默停摆
-    } else {
-      // 浏览器版：无本地文件能力，回退为下载
-      U.download(`自动备份_${U.fmtDate()}.nettopo`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }));
-      toast('已自动备份工程（' + U.fmtDate() + '）');
-    }
+    if (busy || !hasProjectContent()) return;
+    busy = true;
+    try {
+      // 变化检测复用工程字段，排除时间和每次均变化的密文。基线只保留监控配置的签名。
+      const base = projectFields();
+      const signature = JSON.stringify([base, monitorConfigSig(state.monitorCfg, {})]);
+      if (signature === lastSaved) return;
+      const data = await buildProjectData(base);
+      if (window.topoBackup) {
+        const res = await window.topoBackup.save({ content: JSON.stringify(data, null, 2), label: 'auto', keep: state.autoBackup.keep });
+        if (!res || !res.ok) throw new Error((res && res.error) || '未知错误');
+        toast(backupSavedMessage(res, true));
+      } else {
+        if (!downloadProject('自动备份', JSON.stringify(data, null, 2))) return;
+        toast('已自动备份工程（' + U.fmtDate() + '）');
+      }
+      // 只提交本次写入的快照，等待期间发生的编辑留到下一轮。
+      lastSaved = signature;
+    } catch (e) {
+      toast('自动备份失败：' + String((e && e.message) || e), 'error');
+    } finally { busy = false; }
   }, mins * 60000);
 }
 
@@ -297,7 +301,7 @@ function restoreNum(v, def, lo, hi) {
 }
 
 async function restoreMonitorCfgFromProject(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
   /** @type {Record<string, any>} */
   const cleaned = {};
   // 键黑名单对齐 util 的 cleanCfgTemplates：__proto__ 能过「普通字符串」检查但会命中原型 setter
@@ -370,25 +374,22 @@ function currentComplianceRules() {
   return rules.map(r => ({ id: r.id, name: r.name, pattern: r.pattern, negate: r.negate, enabled: r.enabled }));
 }
 
-/** 构建工程数据对象（保存工程 / 自动备份 / 立即备份共用） */
-async function buildProjectData() {
+/** 生成工程的稳定字段，内部仍引用当前画布，写入前统一冻结快照。 */
+function projectFields() {
   const renderer = TopoApp.core.renderer;
   sheetStash(); // sheets 内保持最新
   return {
     app: 'NetTopo',
     version: 3,
-    savedAt: new Date().toISOString(),
     nodes: state.nodes,
     links: state.links,
     texts: state.texts,
     regions: state.regions,
-    underlay: state.underlay ? Object.assign({}, state.underlay, { adjust: false }) : null,
+    underlay: !state.sheets.length && state.underlay ? Object.assign({}, state.underlay, { adjust: false }) : null,
     pan: renderer.pan,
     zoom: renderer.zoom,
-    sheets: U.clone(state.sheets).map(sp => {
-      if (sp && sp.underlay) sp.underlay.adjust = false;
-      return sp;
-    }),
+    sheets: state.sheets.map(sp => sp.underlay
+      ? { ...sp, underlay: { ...sp.underlay, adjust: false } } : sp),
     sheetIdx: state.sheetIdx,
     orthoLinks: !!state.orthoLinks,
     customTypes: U.customTypes,
@@ -398,9 +399,23 @@ async function buildProjectData() {
     showSubnets: state.showSubnets,
     subnetNames: state.subnetNames,
     downLinks: [...state.downLinks],
-    monitorCfg: await monitorCfgSnapshot(),  // 监控配置（密码 safeStorage 密文）
     cfgTemplates: U.customCfgTemplates || {} // 自定义配置模板（纯文本，无敏感数据）
   };
+}
+
+async function buildProjectData(base = projectFields()) {
+  // 必须在第一次异步加密前固定图纸、模板和类型，防止混入下一次编辑。
+  return { ...U.clone(base), savedAt: new Date().toISOString(), monitorCfg: await monitorCfgSnapshot() };
+}
+
+function downloadProject(label, text) {
+  const file = new Blob([text], { type: 'application/json;charset=utf-8' });
+  if (file.size > PROJECT_MAX_BYTES) {
+    toast('工程文件超过 20MB，未下载。请压缩底图或拆分图纸后重试', 'error');
+    return false;
+  }
+  U.download(label + '_' + U.fmtDate() + '.nettopo', file);
+  return true;
 }
 
 async function saveProject() {
@@ -433,8 +448,7 @@ async function saveProject() {
       try { text = await U.encryptProjectText(text, pass); }
       catch (err) { toast('加密失败：' + (err && err.message || err)); return; }
     }
-    U.download(`网络拓扑工程_${U.fmtDate()}.nettopo`,
-      new Blob([text], { type: 'application/json;charset=utf-8' }));
+    if (!downloadProject('网络拓扑工程', text)) return;
     toast(pass ? '已保存加密工程文件（AES-GCM，含监控配置与配置模板）' : '已保存工程文件（.nettopo，含位置、自定义类型、监控配置与配置模板）');
   };
   ov.querySelector('[data-act=save]').onclick = doSave;
@@ -497,6 +511,10 @@ async function applyProjectData(data) {
     if (data.typeOverrides && typeof data.typeOverrides === 'object') { U.typeOverrides = cleaned.overrides; U.saveTypeOverrides(); }
   }
   const cleaned = U.sanitizeGraph(data.nodes, data.links, data.texts);
+  abortNudgeMerge(true);
+  setLayoutCancel(true);
+  state.blank = false;
+  state.subnetNames = {};
   state.nodes = cleaned.nodes;
   state.links = cleaned.links;
   state.texts = cleaned.texts;
@@ -516,7 +534,6 @@ async function applyProjectData(data) {
   // 多图纸（v3）：恢复全部页；各页分别 sanitize 并推进全局 id 计数器，避免跨页 id/监控配置冲突
   // 按页撤销栈存的是上一个工程的页快照：不清空的话，打开新工程后 Ctrl+Z 会把旧工程
   // 的数据写回当前页并 saveGraph 落盘（跨工程数据污染）
-  abortNudgeMerge();
   sheetUndoStore.clear();
   state.sheets = []; state.sheetIdx = 0; state.sheetSeq = 0;
   if (Array.isArray(data.sheets) && data.sheets.length) {
@@ -564,7 +581,7 @@ async function applyProjectData(data) {
     if (n > 0) toast('已恢复自定义配置模板（' + n + ' 个，覆盖本机同名）');
   }
   // 恢复监控配置（A）：结构清洗 + 密码密文校验 + 解密 + 持久化（在 reconcileMonitors 之前完成）
-  if (data.monitorCfg) await restoreMonitorCfgFromProject(data.monitorCfg);
+  await restoreMonitorCfgFromProject(data.monitorCfg);
   updateUndoBtns();
   Layout.separateOverlaps(state.nodes); // 工程数据本身有节点重叠（异常/老版本工程）时推开，正常工程为 no-op
   renderer.setData(state.nodes, state.links, state.texts, state.regions);
@@ -601,12 +618,17 @@ async function loadProject(file) {
   if (!data || data.app !== 'NetTopo' || !Array.isArray(data.nodes)) {
     toast('工程文件格式不正确'); return;
   }
-  if (state.nodes.length && !(await confirmBox('打开工程将替换当前拓扑，是否继续？'))) return;
+  if (hasProjectContent() && !(await confirmBox('打开工程将替换当前工程的全部图纸和设备监控配置，是否继续？'))) return;
   if (await applyProjectData(data)) toast(`已打开工程：${state.nodes.length} 台设备、${state.links.length} 条链路`);
 }
 
 /* ================= 备份管理（桌面版本地备份库） ================= */
 const BACKUP_ICON_HTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8.5" width="17" height="10" rx="1.8"/><path d="M3.5 8.5v-3h17v3M9 12h6"/></svg>';
+
+function backupSavedMessage(res, automatic = false) {
+  const msg = (automatic ? '已自动备份工程' : '已备份工程') + '（' + res.name + '，共 ' + res.count + ' 份）';
+  return res.cleanupFailed ? msg + '，有 ' + res.cleanupFailed + ' 份旧备份未能清理' : msg;
+}
 
 function fmtBackupTime(ms) {
   const d = new Date(ms);
@@ -621,15 +643,15 @@ function fmtBackupSize(n) {
 
 /** 立即备份当前工程（桌面版写入备份库，浏览器版回退为下载） */
 async function backupNow() {
-  if (!state.nodes.length) { toast('画布为空，无需备份'); return; }
+  if (!hasProjectContent()) { toast('画布为空，无需备份'); return; }
   const data = await buildProjectData();
   if (window.topoBackup) {
     window.topoBackup.save({ content: JSON.stringify(data, null, 2), label: 'manual', keep: state.autoBackup.keep }).then((res) => {
-      if (res && res.ok) toast('已备份工程（' + res.name + '，共 ' + res.count + ' 份）');
+      if (res && res.ok) toast(backupSavedMessage(res));
       else toast('备份失败：' + ((res && res.error) || '未知错误'));
     }).catch(() => toast('备份失败'));
   } else {
-    U.download(`网络拓扑备份_${U.fmtDate()}.nettopo`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }));
+    if (!downloadProject('网络拓扑备份', JSON.stringify(data, null, 2))) return;
     toast('浏览器版不支持备份库，已下载备份文件');
   }
 }
@@ -727,7 +749,7 @@ function openBackupManager() {
       const d = U.diffProjects({ nodes: state.nodes, links: state.links }, { nodes: data.nodes, links: data.links || [] });
       showProjectDiff(d, name, `${data.nodes.length} 设备 / ${(data.links || []).length} 链路`);
     } else if (act === 'restore') {
-      if (state.nodes.length && !(await confirmBox(`恢复备份「${name}」将替换当前拓扑，是否继续？`))) return;
+      if (hasProjectContent() && !(await confirmBox(`恢复备份「${name}」将替换当前工程的全部图纸和设备监控配置，是否继续？`))) return;
       busy.add(name + act);
       let res;
       try { res = await window.topoBackup.read(name); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
@@ -746,11 +768,11 @@ function openBackupManager() {
     window.topoBackup.openFolder().then((res) => { if (res && !res.ok) toast('打开文件夹失败：' + (res.error || '')); }).catch(() => {});
   };
   ov.querySelector('[data-act=now]').onclick = async () => {
-    if (!state.nodes.length) { toast('画布为空，无需备份'); return; }
+    if (!hasProjectContent()) { toast('画布为空，无需备份'); return; }
     const data = await buildProjectData();
     let res;
     try { res = await window.topoBackup.save({ content: JSON.stringify(data, null, 2), label: 'manual', keep: state.autoBackup.keep }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
-    if (res && res.ok) toast('已备份工程（' + res.name + '）');
+    if (res && res.ok) toast(backupSavedMessage(res));
     else toast('备份失败：' + ((res && res.error) || '未知错误'));
     refreshList();
   };
@@ -769,17 +791,25 @@ function openBackupManager() {
 /* ================= 新建 ================= */
 async function newGraph() {
   const renderer = TopoApp.core.renderer;
-  if (state.nodes.length && !(await confirmBox('新建将清空当前拓扑，是否继续？'))) return;
+  if (hasProjectContent() && !(await confirmBox('新建将清空当前工程的全部图纸、底图和设备监控配置，是否继续？'))) return false;
+  abortNudgeMerge(true);
   setLayoutCancel(true);
   setMode('normal');
   // 旧拓扑的静默监控不能留在后台：采集/备份/告警会继续跑，monitorCfg 还会被写进后续工程
   for (const n of allSheetNodes()) stopMonitorForNode(n.id);
-  for (const k of Object.keys(state.monitorCfg)) delete state.monitorCfg[k];
+  state.monitorCfg = {};
   saveMonitorCfg().catch(() => {});
   state.nodes = [];
   state.links = [];
   state.texts = []; // 空白画布不保留旧文本框
   state.regions = []; // 空白画布不保留旧区域
+  state.sheets = []; state.sheetIdx = 0; state.sheetSeq = 0;
+  sheetUndoStore.clear();
+  state.underlay = null;
+  state.subnetNames = {};
+  renderer.setSubnetView(state.showSubnets, state.subnetNames);
+  refreshSheets();
+  applyUnderlay();
   state.downLinks = new Set(); // 故障标记一并重置（链路已不存在）
   renderer.setDownLinks(state.downLinks);
   state.sel = { kind: null, id: null };
@@ -792,6 +822,7 @@ async function newGraph() {
   reconcileMonitors();
   saveGraph();
   toast('已新建空白画布：点击「添加设备」或右键画布添加设备');
+  return true;
 }
 
 TopoApp.features.projectCore = { openProjectDiff, openAutoBackup, setupAutoBackup, sheetStash, allSheetNodes, refreshSheets, switchSheet, addSheet, renameSheet, removeSheet, monitorCfgSnapshot, restoreNum, restoreMonitorCfgFromProject, currentComplianceRules, buildProjectData, saveProject, askProjectPassword, parseProjectText, applyProjectData, assertProjectSize, loadProject, fmtBackupTime, fmtBackupSize, backupNow, openBackupManager, newGraph };

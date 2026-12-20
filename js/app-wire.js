@@ -223,7 +223,7 @@ function wire() {
     { ic: 'clock', label: '分析记录…', act: openAiHistory },
     { ic: 'cloud', label: 'AI 设置…', act: openAiSettings }
   ];
-  const menuView = () => [
+  const menuView = (faultCount = TopoApp.core.pageDownLinks().length) => [
     { ic: 'eye', label: '链路标注', active: state.showLabels, act: toggleLabels },
     { ic: 'monitor', label: '终端设备', active: !state.hideTerminals, act: toggleHideTerminals },
     { ic: 'layers', label: '子网分组', active: state.showSubnets, act: toggleSubnets },
@@ -240,7 +240,7 @@ function wire() {
     })) },
     { sep: true },
     { ic: 'pulse', label: '监控大屏模式（值班投屏）', act: openDashboard },
-    { ic: 'undo', label: state.downLinks.size ? '清除故障标记（' + state.downLinks.size + '）' : '清除故障标记', act: clearDownLinks },
+    { ic: 'undo', label: '清除故障标记' + (faultCount ? '（' + faultCount + '）' : ''), act: clearDownLinks },
     { ic: 'close', label: '清除路径高亮', active: !!renderer.pathHl, act: clearPathHl }
   ];
   const menuExport = () => [
@@ -286,8 +286,8 @@ function wire() {
     if (f) loadProject(f).catch(err => toast('打开工程失败：' + err.message));
     e.target.value = '';
   });
-  $('#btnEmptyNew').onclick = () => {
-    newGraph();
+  $('#btnEmptyNew').onclick = async () => {
+    if (!(await newGraph())) return;
     setMode('place'); // 直接进入放置模式，点击画布即可添加第一台设备
     setHint('放置模式：点击画布空白处放置设备；Esc 或右键取消');
   };

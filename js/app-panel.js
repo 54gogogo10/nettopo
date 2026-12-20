@@ -16,8 +16,9 @@ function refreshAll() {
   updateLegend();
   // 拓扑重建（setData）会重建连线元素，这里按监测结论重新上色（状态未变时渲染层内部跳过重绘）
   syncLinkMonOverlay();
-  $('#empty').classList.toggle('hidden', state.blank || state.nodes.length > 0);
-  $('#zoomCtl').classList.toggle('hidden', state.nodes.length === 0);
+  const populated = TopoApp.core.hasPageContent();
+  $('#empty').classList.toggle('hidden', state.blank || populated);
+  $('#zoomCtl').classList.toggle('hidden', !populated);
 }
 
 function updateStats() {
@@ -145,8 +146,9 @@ function updateLegend() {
   const bwHtml = bwSet.size ? [...bwSet.entries()].sort((a, b) => b[0] - a[0])
     .map(([n, c]) => `<span class="lg bw" title="带宽 ${U.formatBw(n)}"><i style="background:${c}"></i>${U.formatBw(n)}</span>`).join('') : '';
   // 故障图例
-  const faultHtml = state.downLinks.size
-    ? `<span class="lg fault" title="已标记故障的链路（模拟断链）"><i></i>故障 ${state.downLinks.size}</span>` : '';
+  const faults = TopoApp.core.pageDownLinks().length;
+  const faultHtml = faults
+    ? `<span class="lg fault" title="已标记故障的链路（模拟断链）"><i></i>故障 ${faults}</span>` : '';
   // 推断链路图例：SNMP 转发表推断出来的链路（虚线），与实测 LLDP/CDP 链路区分
   const infCount = state.links.filter(l => l && l.inferred).length;
   const inferredHtml = infCount

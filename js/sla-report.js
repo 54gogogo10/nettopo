@@ -116,6 +116,7 @@ function buildReport(p) {
     // 按天汇总：只取「完整落在区间内」的整天。首尾不足一天的日汇总会把区间外的小时也计入
     //（可用率口径超出区间），此前还会把 coveragePct 顶到 100%——非整日区间直接跳过该天
     let dayUp = 0, dayDown = 0;
+    const countedDays = new Set();
     const fromDay = dayKey(from), toDay = dayKey(to - 1);
     const fromDate = new Date(from);
     const toDate = new Date(to - 1);
@@ -125,8 +126,11 @@ function buildReport(p) {
       if (!v || dk < fromDay || dk > toDay) continue;
       if (dk === fromDay && !alignedFrom) continue;
       if (dk === toDay && !alignedTo) continue;
-      dayUp += Math.max(0, parseInt(v.up, 10) || 0);
-      dayDown += Math.max(0, parseInt(v.down, 10) || 0);
+      const u = Math.max(0, parseInt(v.up, 10) || 0), d = Math.max(0, parseInt(v.down, 10) || 0);
+      if (!u && !d) continue;
+      countedDays.add(dk);
+      dayUp += u;
+      dayDown += d;
     }
     const detailCovers = buckets.length > 0
       && buckets[0][0] <= from + 2 * bucketMs
@@ -145,7 +149,12 @@ function buildReport(p) {
       outages = od.outages; downtimeMs = od.outages ? od.downtimeMs : 0;
       longestMs = od.outages ? od.longestMs : null;
     } else if (hasDaily) {
-      up = dayUp; down = dayDown; source = 'daily';   // 可用率来自覆盖整段区间的按天汇总
+      up = dayUp; down = dayDown; source = 'daily';
+      // 首尾不足整天（尤其今天）与缺日汇总的日期由区间内明细补齐，整日只计一次。
+      for (const b of buckets) {
+        if (countedDays.has(dayKey(b[0]))) continue;
+        if (b[1] === 0) down++; else up++;
+      }
       if (buckets.length) {                           // 中断明细来自手上的明细桶，并标注只覆盖了一部分
         const od = detailOutages();
         outages = od.outages; downtimeMs = od.outages ? od.downtimeMs : 0;

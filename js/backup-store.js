@@ -5,8 +5,7 @@
  * 设计：
  * - 所有备份保存在单一目录（桌面版为用户数据目录 backups/），文件名 自动备份_YYYYMMDD_HHMMSS.nettopo
  *   或 备份_YYYYMMDD_HHMMSS.nettopo（手动备份）。
- * - 每次保存后按「保留最近 N 份」滚动清理最旧的备份；另有全库字节配额兜底（超限先淘汰最旧，
- *   仍不够则如实拒绝保存，见 _evictOldest）。
+ * - 每次保存后按「保留最近 N 份」滚动清理最旧的备份；按字节配额预选旧文件，新备份落盘后才清理。
  * - 所有读取/删除操作都严格校验文件名，杜绝路径穿越。
  */
 'use strict';
@@ -65,22 +64,21 @@ class BackupStore {
     let tmpPath = '';
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      // 全库字节配额：超限时先淘汰最旧备份腾空间，仍不够则如实拒绝（磁盘满是比「保留最近 N 份」
-      // 更硬的约束；淘汰与滚动清理同口径——按修改时间最旧优先，份数滚动 _trim 仍照常生效）
+      // 先确认淘汰计划可行，写入和改名失败时不得删除任何旧备份。
       const bytes = Buffer.byteLength(content, 'utf8');
-      if (bytes > this.quota.maxBytes) {
-        return { ok: false, error: '单份备份（' + Math.round(bytes / 1024 / 1024) + 'MB）超过备份库字节配额（' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：请在 settings.json 调整 projectBackupQuotaMB' };
+      if (bytes > this.quota.maxBytes) return { ok: false, error: '单份备份超过备份库字节配额，请调整 projectBackupQuotaMB' };
+      if (this.quota.usedBytes + bytes > this.quota.maxBytes) this.quota.scan(this.dir);
+      const need = this.quota.usedBytes + bytes - this.quota.maxBytes;
+      const previous = this.list();
+      if (!previous.ok || !previous.items) return { ok: false, error: '无法读取备份列表' };
+      const items = previous.items;
+      let freed = 0;
+      const victims = [];
+      for (let i = items.length - 1; i >= 0 && (i >= n - 1 || freed < need); i--) {
+        victims.push(items[i]);
+        freed += items[i].size;
       }
-      // 记账可能因外部删除/换目录而偏大：拒绝前实扫校准一次。
-      // 注意 quota.check 成功即记账：这里必须用纯比较判断「是否放不下」，否则会二次记账
-      if (this.quota.usedBytes + bytes > this.quota.maxBytes) { try { this.quota.scan(this.dir); } catch (e) { /* ignore */ } }
-      if (!this.quota.check(bytes)) {
-        const need = bytes - (this.quota.maxBytes - this.quota.usedBytes);
-        const ev = this._evictOldest(need);
-        if (!this.quota.check(bytes)) {
-          return { ok: false, error: '备份库字节配额不足（上限 ' + Math.round(this.quota.maxBytes / 1024 / 1024) + 'MB）：已先淘汰最旧 ' + ev.count + ' 份仍不够，请手动清理备份库，或在 settings.json 调整 projectBackupQuotaMB' };
-        }
-      }
+      if (freed < need) return { ok: false, error: '备份库字节配额不足，请清理目录或调整 projectBackupQuotaMB' };
       // 同秒多次备份时追加序号，避免覆盖
       let name = `${prefix}${this._ts()}.nettopo`;
       let seq = 0;
@@ -91,11 +89,16 @@ class BackupStore {
       tmpPath = path.join(this.dir, name + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
       fs.writeFileSync(tmpPath, content, 'utf8');
       fs.renameSync(tmpPath, path.join(this.dir, name));
-      this._trim(n);
-      return { ok: true, name, count: this._countFiles() };
+      this.quota.usedBytes += bytes;
+      // 仅清理本次写入前选中的文件，避免同毫秒排序将刚写入的恢复点淘汰。
+      const failed = victims.filter(it => !this.remove(it.name).ok);
+      if (failed.length) {
+        this.quota.scan(this.dir);
+        console.warn('[backup-store] 旧备份未能清理', failed.map(it => it.name));
+      }
+      return { ok: true, name, count: this._countFiles(), cleanupFailed: failed.length };
     } catch (err) {
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch (e) { /* ignore */ } }
-      try { this.quota.release(Buffer.byteLength(content, 'utf8')); } catch (e) { /* ignore */ } // 写入失败回滚配额记账
       return { ok: false, error: '备份写入失败：' + (err && err.message || err) };
     }
   }
@@ -165,32 +168,6 @@ class BackupStore {
       catch (err) { failed.push({ name: it.name, code: (err && err.code) || String(err) }); }
     }
     return { ok: true, removed, failed };
-  }
-
-  /** 滚动清理：仅保留最新的 keep 份（按修改时间倒序）。删除失败不静默：记日志 */
-  _trim(keep) {
-    const items = this.list().items || [];
-    for (const it of items.slice(keep)) {
-      try { fs.unlinkSync(path.join(this.dir, it.name)); this.quota.release(it.size || 0); }
-      catch (err) { console.warn('[backup-store] 滚动清理失败:', it.name, (err && err.code) || err); }
-    }
-  }
-
-  /** 字节配额超限时全库淘汰最旧备份（与滚动清理同口径：list 为时间倒序，从最旧开始删），
-   *  直到释放够 needBytes 或删完。返回 {count, freedBytes}；单份删除失败跳过继续更旧的下一份。 */
-  _evictOldest(needBytes) {
-    const items = (this.list().items || []).slice().reverse(); // 时间倒序 → 反转后从最旧开始
-    let freed = 0, count = 0;
-    for (const it of items) {
-      if (freed >= needBytes) break;
-      try {
-        fs.unlinkSync(path.join(this.dir, it.name));
-        freed += it.size || 0;
-        count++;
-        this.quota.release(it.size || 0);
-      } catch (err) { console.warn('[backup-store] 配额淘汰失败:', it.name, (err && err.code) || err); }
-    }
-    return { count, freedBytes: freed };
   }
 
   _countFiles() {

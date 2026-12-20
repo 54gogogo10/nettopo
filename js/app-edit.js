@@ -90,7 +90,8 @@ function nudgeSelection(key, step) {
   const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
   const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
   const now = Date.now();
-  if (!state._nudgePre || now - (state._nudgeAt || 0) > 800) state._nudgePre = snapshot();
+  if (now - (state._nudgeAt || 0) > 800) abortNudgeMerge();
+  if (!state._nudgePre) state._nudgePre = snapshot();
   state._nudgeAt = now;
   const idSet = new Set(ids);
   for (const n of state.nodes) if (idSet.has(n.id)) { n.x += dx; n.y += dy; }
@@ -105,12 +106,12 @@ function nudgeSelection(key, step) {
   }, 800);
 }
 /** 结束方向键微调的合并等待（切页/删页/撤销重做前调用）：同页快照立即入栈（微调仍可撤销），跨页丢弃 */
-function abortNudgeMerge() {
+function abortNudgeMerge(discard = false) {
   clearTimeout(state._nudgeT);
   state._nudgeT = null;
   const pre = state._nudgePre;
   state._nudgePre = null;
-  if (pre && pre.sheetIdx === state.sheetIdx) pushUndo(pre);
+  if (!discard && pre && pre.sheetIdx === state.sheetIdx) pushUndo(pre);
 }
 
 function deleteSelection() {
@@ -545,13 +546,14 @@ function toggleLinkDown(id) {
 }
 function clearDownLinks() {
   const renderer = TopoApp.core.renderer;
-  if (!state.downLinks.size) { toast('当前没有故障标记'); return; }
+  const ids = TopoApp.core.pageDownLinks();
+  if (!ids.length) { toast('当前没有故障标记'); return; }
   pushUndo(); // 故障标记参与撤销
-  state.downLinks.clear();
+  for (const id of ids) state.downLinks.delete(id);
   renderer.setDownLinks(state.downLinks);
   saveGraph();
   updateLegend();
-  toast('已清除全部故障标记');
+  toast('已清除当前页全部故障标记');
 }
 function clearPathHl() {
   const renderer = TopoApp.core.renderer;

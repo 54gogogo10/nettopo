@@ -38,7 +38,9 @@ async function handleImport(file) {
 
 async function loadGraph(graph, msg) {
   const renderer = TopoApp.core.renderer;
-  if (state.nodes.length && !(await confirmBox('导入将替换当前拓扑，是否继续？'))) return;
+  if (TopoApp.core.hasPageContent() && !(await confirmBox('导入将替换当前图纸的拓扑，是否继续？'))) return;
+  abortNudgeMerge(true);
+  for (const l of state.links) state.downLinks.delete(l.id);
   setLayoutCancel(true);
   setMode('normal');
   // 与工程/备份路径（applyProjectData）一致：导入数据统一过 sanitizeGraph 清洗
@@ -48,7 +50,6 @@ async function loadGraph(graph, msg) {
   state.links = cleaned.links;
   state.texts = cleaned.texts;
   state.regions = []; // 导入的表格无区域数据
-  state.downLinks = new Set(); // 整体替换拓扑：故障标记一并重置（残留 id 指向已不存在的链路）
   renderer.setDownLinks(state.downLinks);
   state.sel = { kind: null, id: null };
   state.undoStack = []; // 初始状态无需撤销
