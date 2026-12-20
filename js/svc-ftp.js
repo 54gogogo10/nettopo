@@ -520,23 +520,26 @@ class FtpConnection {
     this.busy = true;
     this._openData().then((dataSock) => {
       if (this.closed || !dataSock) { this.reply('425 数据连接建立失败。'); this.busy = false; return; }
-      const rs = fs.createReadStream(full);
+      // 按 RETR 开始时的大小读取，最后一块无需再等待一次异步 EOF 探测。
+      const rs = fs.createReadStream(full, st.size ? { end: st.size - 1 } : {});
       let failed = false;
       rs.on('data', () => this._bumpIdle()); // 下载传输期同样不能被空闲超时掐断
       rs.on('error', () => { if (!failed) { failed = true; this.reply('451 读取文件失败。'); try { dataSock.destroy(); } catch (e) { /* ignore */ } this.busy = false; } });
       dataSock.on('error', () => { if (!failed) { failed = true; try { rs.destroy(); } catch (e) { /* ignore */ } this.reply(426, '数据连接异常，传输中止。'); this.busy = false; } });
       dataSock.on('close', (hadErr) => {
         if (failed) return;
-        // rs 读尽才允许 226：客户端中途断开（半截下载）、服务端销毁（destroy/_closePasv 经
-        // _activeData 登记一并销毁数据连接）时 rs 未读完，必须销毁读流（否则文件 fd 悬挂到
-        // 进程退出）并如实回 426——此前 close 正常分支无条件 226，半截下载也误报「传输完成」
+        // curl 根据 SIZE 收齐字节后可以先关闭数据连接，此时读流的 end 事件可能还在排队。
+        // 同时核对文件读取量、套接字发送量和待写队列，提前关闭或文件截短仍返回 426。
         if (this._dataAbort) { this._dataAbort = false; try { rs.destroy(); } catch (e) { /* ignore */ } this.busy = false; return; } // ABOR 中止：不得回 226 传输完成
-        if (!rs.readableEnded || this.closed || hadErr) {
+        const complete = rs.bytesRead === st.size && dataSock.bytesWritten === st.size &&
+          dataSock.writableLength === 0 && (st.size > 0 || rs.readableEnded);
+        if (!complete || this.closed || hadErr) {
           try { rs.destroy(); } catch (e) { /* ignore */ }
           this.reply(426, '传输连接提前关闭，传输中止。'); // reply 对已断开的控制连接自动跳过
           this.busy = false;
           return;
         }
+        if (!rs.readableEnded) rs.destroy();
         this.reply('226 传输完成。');
         this.busy = false;
         this.server.stats.txFiles++;

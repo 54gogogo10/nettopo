@@ -467,10 +467,17 @@ async function caseMonitor(CFG, mainEval, d1, userData) {
     walk(logDirs);
     return out;
   };
-  const logs = await waitUntil(() => readLogs().some(l => /Linux/.test(l.t)), 20000, 800) ? readLogs() : readLogs();
-  ok(logs.some(l => /Linux/.test(l.t)), '监控日志落盘且含真机输出（uname -a → Linux）', logs.length + ' 个日志文件');
+  // 登录横幅和 sysDescr 也包含 Linux，要求独立的 uname 输出行。
+  const uname = /^\[[^\r\n\]]+\]\s+Linux\s+\S+\s+\d+\.\d+\S*\s+/m;
+  const sysDescr = /SNMP 识别：Linux\s+\S+/;
+  await waitUntil(() => {
+    const current = readLogs();
+    return current.some(l => uname.test(l.t)) && current.some(l => sysDescr.test(l.t));
+  }, 20000, 800);
+  const logs = readLogs();
+  ok(logs.some(l => uname.test(l.t)), '监控日志落盘且含真机输出（uname -a → Linux）', logs.length + ' 个日志文件');
   ok(logs.some(l => /\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\]/.test(l.t)), '日志逐行带时间戳前缀');
-  ok(logs.some(l => /SNMP 识别/.test(l.t) && /Linux/.test(l.t)), 'SNMP 自动识别结果（真机 sysDescr）写入监控日志');
+  ok(logs.some(l => sysDescr.test(l.t)), 'SNMP 自动识别结果（真机 sysDescr）写入监控日志');
 
   // G10 配置备份（界面开启 → 真实配置落库 → 备份管理列出）
   section('G10 配置备份（界面触发真机取配置）');
@@ -739,7 +746,8 @@ async function caseAlert(CFG, mainEval, d1) {
     const hasAlerts = !!ta;
     if (ta) setV(ta, 'NETTOPO-GUI-ALERT');
     const cb = r.querySelector('.mh-cmd-btn'); if (cb) cb.click();
-    setV(r.querySelector('.mh-cmds'), 'echo NETTOPO-GUI-ALERT');
+    // 拆开关键字，命令回显不会触发正则，只有实际执行后的输出能命中。
+    setV(r.querySelector('.mh-cmds'), 'echo NETTOPO-GUI-"ALERT"');
     setV(document.getElementById('monInterval'), '5');
     document.querySelector('[data-act=save]').click();
     return { ok: hasAlerts, hasAlerts };
@@ -753,7 +761,7 @@ async function caseAlert(CFG, mainEval, d1) {
   await mainEval(`(() => { const b = [...document.querySelectorAll('#drop .ci')].find(x => x.textContent.includes('监控中心')); b && b.click(); return !!b; })()`);
   await sleep(1200);
   await mainEval(`(() => { const t = [...document.querySelectorAll('.mc-tab')].find(x => x.dataset.pane === 'events'); if (t) t.click(); return !!t; })()`);
-  const evSeen = await waitUntil(async () => /NETTOPO-GUI-ALERT/.test(String(await mainEval(`(document.getElementById('mcEvents') || {}).textContent || ''`))), 30000, 800);
+  const evSeen = await waitUntil(async () => /：\s*NETTOPO-GUI-ALERT/.test(String(await mainEval(`(document.getElementById('mcEvents') || {}).textContent || ''`))), 30000, 800);
   const evTxt = String(await mainEval(`(document.getElementById('mcEvents') || {}).textContent || ''`));
   ok(evSeen, '事件时间线记录该次真机输出告警', evTxt.replace(/\s+/g, ' ').slice(0, 90));
   await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);

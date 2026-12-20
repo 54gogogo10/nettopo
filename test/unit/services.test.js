@@ -386,6 +386,26 @@ module.exports = async function run() {
     await fc.stor('hw1.cfg', Buffer.from(cfgF));
     const down = await fc.retr('hw1.cfg');
     ok(down.toString() === cfgF, 'FTP PASV+RETR 下载内容一致');
+    // 模拟 curl 按 SIZE 收齐后立刻关闭数据通道，控制通道仍须给出正确的完成码。
+    {
+      const data = await fc.pasv();
+      const chunks = [];
+      data.on('data', chunk => {
+        chunks.push(chunk);
+        if (Buffer.concat(chunks).length >= Buffer.byteLength(cfgF)) data.end();
+      });
+      const first = await fc.cmd('RETR hw1.cfg');
+      const final = await fc.resp();
+      ok(first.startsWith('150') && final.startsWith('226') && Buffer.concat(chunks).toString() === cfgF,
+        'FTP 收齐小文件即关闭数据通道仍返回 226');
+    }
+    {
+      const data = await fc.pasv();
+      data.once('data', () => data.destroy());
+      const first = await fc.cmd('RETR r2-big.cfg');
+      const final = await fc.resp();
+      ok(first.startsWith('150') && final.startsWith('426'), 'FTP 中途断开数据通道返回 426');
+    }
     ok((await fc.cmd('SIZE hw1.cfg')).startsWith('213 '), 'FTP SIZE');
     ok(/^213 \d{14}$/.test((await fc.cmd('MDTM hw1.cfg')).trim()), 'FTP MDTM');
     // PORT 主动模式：客户端开监听并通告，服务器主动连入

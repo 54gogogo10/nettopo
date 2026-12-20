@@ -737,14 +737,16 @@ async function groupServices(devs, d1, netSvc, syslogAlerts, trapEvents, inbound
   if (!inbound.tcpOk) skip('FTP 双向传输（设备 curl ftp 登录）', '测试机未放行入站 TCP');
   else {
     const payload = 'NETTOPO-FTP-' + Date.now();
-    // 在设备侧按字节比较，避免交互终端提示符、行折叠或回显影响传输判定。
-    const url = `ftp://labftp:LabPass123@${ourIpGlobal}:${P.ftp}/from-device-ftp.txt`;
-    const put = await devRun(d1, `(file=$(mktemp) || exit 1; trap 'rm -f -- "$file"' EXIT; printf %s '${payload}' > "$file" && curl -s --max-time 10 -T "$file" ${url} && echo FTP_PUT_OK)`, 3000);
-    ok(/^FTP_PUT_OK$/m.test(joined(put)), 'FTP 登录并上传成功（虚构账号 labftp + 自定义口令）');
-    const get = await devRun(d1, `(file=$(mktemp) || exit 1; trap 'rm -f -- "$file"' EXIT; curl -s --max-time 10 -o "$file" ${url} && printf %s '${payload}' | cmp -s - "$file" && echo FTP_MATCH)`, 3000);
-    ok(/^FTP_MATCH$/m.test(joined(get)), 'FTP 下载同一文件（逐字节一致）');
-    const authfail = await devRun(d1, `curl -s --max-time 6 -o /dev/null -w '%{http_code}' ftp://labftp:wrongpass@${ourIpGlobal}:${P.ftp}/from-device-ftp.txt ; echo " rc=$?"`, 2500);
-    ok(/530 rc=67\b/.test(joined(authfail)), 'FTP 服务明确拒绝测试账号的错误口令（530）');
+    // 在 R1 网络命名空间运行真实 curl，取进程退出码与原始正文，避免 PTY 的提示符和回显干扰结果。
+    const url = `ftp://${ourIpGlobal}:${P.ftp}/from-device-ftp.txt`;
+    const curl = `ip netns exec ${d1.ns} runuser -u ${d1.sshUser} -- curl -sS --max-time 10`;
+    const put = await exec(connGlobal, `printf %s '${payload}' | ${curl} -u labftp:LabPass123 -T - ${url}`, { sudo: true });
+    ok(put.code === 0, 'FTP 登录并上传成功', 'curl=' + put.code);
+    const get = await exec(connGlobal, `${curl} -u labftp:LabPass123 ${url}`, { sudo: true });
+    ok(get.code === 0 && get.out === payload, 'FTP 下载同一文件（逐字节一致）',
+      'curl=' + get.code + '，接收 ' + Buffer.byteLength(get.out) + ' 字节，应为 ' + Buffer.byteLength(payload));
+    const denied = await exec(connGlobal, `${curl} -u labftp:wrongpass -o /dev/null -w '%{http_code}' ${url}`, { sudo: true });
+    ok(denied.code === 67 && denied.out === '530', 'FTP 服务明确拒绝测试账号的错误口令（530）');
   }
 
   // D4.5 NetFlow/IPFIX：从宿主机回环发真实 v5 报文（不走设备入站，避免 Windows 防火墙影响）
