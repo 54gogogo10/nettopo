@@ -1999,6 +1999,6 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     console.log('\n== 结果：'+pass+' 通过，'+fail+' 失败'+(skipped?'，'+skipped+' 跳过':'')+' ==');
     if(failures.length){console.log('失败项：');for(const f of failures)console.log('  ✗ '+f);}
     try{fs.rmSync(ud,{recursive:true,force:true});fs.rmSync(pf,{recursive:true,force:true});}catch(e){}
-    process.exit(fail?1:0);
+    process.exit(require('./lab-checks').exitCode(pass,fail,skipped));
   }
 })();

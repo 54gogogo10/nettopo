@@ -362,17 +362,28 @@ bgp_summary() { # 设备 BGP 邻居状态（宿主侧经 vty socket 查询，不
 }
 status_report() {
   log "===== 设备状态 ====="
-  local row id ip name d ssh_ok tel_ok snmp_name bgp
+  local row id ip name d ssh_ok tel_ok snmp_name bgp failed=0 daemon pid
   for row in "${DEVSPEC[@]}"; do
     id=$(echo "$row" | cut -d: -f1); ip=$(dev_ip "$id"); name=$(dev_name "$id"); d=$(dev_dir "$id")
+    # 旧 PID 文件不能证明新进程已启动。检查实际进程名和命名空间。
+    for daemon in zebra bgpd snmpd; do
+      pid=$(cat "$d/run/$daemon.pid" 2>/dev/null)
+      if ! [[ "$pid" =~ ^[1-9][0-9]*$ ]] || [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != "$daemon" ] ||
+          [ "$(ip netns identify "$pid" 2>/dev/null)" != "$(dev_ns "$id")" ]; then
+        warn "$name 的 $daemon 未在预期网络命名空间运行"
+        failed=1
+      fi
+    done
     ssh_ok=$(port_open "$ip" 22 && echo up || echo DOWN)
     tel_ok=$(port_open "$ip" $VTY_PORT && echo up || echo DOWN)
     snmp_name=$(snmpget -v2c -c public -t 2 -r 0 "$ip:161" 1.3.6.1.2.1.1.5.0 2>/dev/null | sed 's/.*STRING: //' | tr -d '"')
     [ -z "$snmp_name" ] && snmp_name=DOWN
+    if [ "$ssh_ok" != up ] || [ "$tel_ok" != up ] || [ "$snmp_name" != "$name" ]; then failed=1; fi
     bgp=$(bgp_summary "$d")
     log "  $name  $ip  ssh=$ssh_ok  telnet=$tel_ok  snmp=$snmp_name  bgp=[$bgp]"
     log "      发布：ssh=$LAB_PUBLIC_IP:$(pub_ssh "$id")  telnet=$LAB_PUBLIC_IP:$(pub_telnet "$id")  snmp=$LAB_PUBLIC_IP:$(pub_snmp "$id")/udp"
   done
+  return "$failed"
 }
 
 inventory() {
@@ -395,13 +406,14 @@ inventory() {
 }
 
 case "$CMD" in
-  up)     setup ;;
+  up)     setup || die "实验环境未通过启动检查" ;;
   down)   teardown; exit $? ;;
-  status) need_root; status_report ;;
+  status) need_root; status_report || die "实验设备状态异常" ;;
   inv)
     for row in "${DEVSPEC[@]}"; do
       [ -e "/run/netns/$(dev_ns "${row%%:*}")" ] || die "实验设备尚未创建"
     done
+    status_report || die "既有实验环境状态异常"
     ;;
   *)      die "未知子命令：$CMD（可用 up / down / status / inv）" ;;
 esac

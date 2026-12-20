@@ -44,6 +44,7 @@ function argVal(name, def) {
   return def;
 }
 const hasFlag = (n) => process.argv.includes('--' + n);
+const checks = require('./lab-checks.js');
 const CFG = {
   host: argVal('host', process.env.NETTOPO_LAB_HOST || ''),
   user: argVal('user', process.env.NETTOPO_LAB_USER || 'a'),
@@ -57,6 +58,7 @@ const CFG = {
   // 内置网络服务的测试端口（与 test/live.js、README 放行命令一致）
   ports: { syslog: 15514, trap: 15162, tftp: 15069 }
 };
+const validCases = Array.from({ length: 18 }, (_, i) => 'g' + (i + 1));
 const want = (id) => !CFG.only.length || CFG.only.includes(id);
 
 // ---------------------------------------------------------------- 断言/报告
@@ -83,17 +85,33 @@ async function waitUntil(fn, ms, step) {
 }
 
 // ---------------------------------------------------------------- CDP 挂具（与 smoke-*.js 同口径）
+const pageErrors = new Set();
 class CDP {
   constructor(ws) {
     this.ws = ws; this.id = 0; this.pending = new Map();
     ws.onmessage = (ev) => {
       const m = JSON.parse(ev.data);
+      if (m.method === 'Runtime.exceptionThrown') {
+        const d = m.params.exceptionDetails;
+        pageErrors.add((d.exception?.description || d.text || '页面异常').split('\n')[0].slice(0, 180));
+      }
+      if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') pageErrors.add('页面调用 console.error');
       if (m.id && this.pending.has(m.id)) { const p = this.pending.get(m.id); this.pending.delete(m.id); m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result); }
     };
   }
   send(method, params = {}) {
     const id = ++this.id;
-    return new Promise((resolve, reject) => { this.pending.set(id, { resolve, reject }); this.ws.send(JSON.stringify({ id, method, params })); });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('CDP 等待超时 ' + method));
+      }, 30000);
+      this.pending.set(id, {
+        resolve: v => { clearTimeout(timer); resolve(v); },
+        reject: e => { clearTimeout(timer); reject(e); }
+      });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
   }
   async evaluate(expression) {
     const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -145,7 +163,8 @@ async function waitTermSearch(cdp, q, ms) {
   await cdp.evaluate(`(() => { const p = document.getElementById('shSearch'); const b = document.getElementById('shSearchBtn'); if (p && p.classList.contains('hidden') && b) b.click(); return true; })()`).catch(() => {});
   await sleep(250);
   const hit = await waitUntil(async () => {
-    await cdp.evaluate(`(() => { const el = document.getElementById('shSearchInput'); if (!el) return false; el.value = ${JSON.stringify(q)}; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`).catch(() => {});
+    const entered = await cdp.evaluate(`(() => { const el = document.getElementById('shSearchInput'); if (!el) return false; el.value = ${JSON.stringify(q)}; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`).catch(() => {});
+    if (!entered) return false;
     await sleep(450);
     const t = String(await cdp.evaluate(`(document.getElementById('shSearchCount') || {}).textContent || ''`)).replace(/\s+/g, ' ');
     return /[1-9]\d*\s*\/\s*\d+/.test(t);
@@ -157,6 +176,10 @@ async function waitTermSearch(cdp, q, ms) {
 
 // ---------------------------------------------------------------- 主流程
 (async () => {
+  if (!checks.checkSelection(argVal('only', ''), validCases)) {
+    console.error('无效的 --only 参数，请使用帮助中列出的分组名或用例编号');
+    process.exit(2);
+  }
   if (!CFG.host) {
     line('未指定实验宿主机：设置 NETTOPO_LAB_HOST=<IP> 或 --host <IP> 后重跑。');
     line('（真机 GUI 集成测试需要一台可 SSH 登录的 Linux 实验机 + 本机能启动 Electron）');
@@ -195,6 +218,10 @@ async function waitTermSearch(cdp, q, ms) {
       inventory = await lab.readInventory(conn, CFG);
     }
     const devs = inventory.devices || [];
+    if (devs.map(d => d.id).join(',') !== 'r1,r2,r3' || new Set(devs.map(d => d.sshPort)).size !== 3 ||
+        new Set(devs.map(d => d.snmpPort)).size !== 3 || !devs.every(d => d.host === CFG.host)) {
+      throw new Error('实验设备清单不完整、地址不符或管理端口重复');
+    }
     const d1 = devs[0], d2 = devs[1];
     const ourIp = await lab.ourAddress(conn, CFG.host);
     line('[lab] 设备：' + devs.map(d => d.name + '(' + d.host + ':' + d.sshPort + ')').join(' · ') + '；测试机地址 ' + (ourIp || '未知'));
@@ -243,23 +270,26 @@ async function waitTermSearch(cdp, q, ms) {
 
     let shellCdp = null;
     if (want('g2') || want('g3') || want('g4')) shellCdp = await caseShell(CFG, mainEval, d1, d2);
-    if (want('g5') || want('g6') || want('g7') || want('g8') || want('g9') || want('g10')) {
+    // 后四组依赖监控凭据或真实配置备份，单独选跑时也先完成准备。
+    if (['g5','g6','g7','g8','g9','g10','g15','g16','g17','g18'].some(want)) {
       await caseMonitor(CFG, mainEval, d1, userData);
     }
     if (want('g13') || want('g14')) await caseTelnetSftp(CFG, mainEval, devRun, d1);
     if (want('g15')) await caseInspect(CFG, mainEval, d1);
-    if (want('g16')) await caseMacTrace(CFG, mainEval, devRun, d1);
+    if (want('g16')) await caseMacTrace(CFG, mainEval, devRun, d1, conn);
     if (want('g17')) await caseCompliance(CFG, mainEval, d1);
     if (want('g18')) await caseAlert(CFG, mainEval, d1);
     if (want('g11')) await caseServices(CFG, mainEval, conn, devRun, ourIp, d1);
     if (want('g12')) await caseDiag(CFG, mainEval, d1);
 
+    ok(!pageErrors.size, '主窗口和终端窗口无未捕获异常或 console.error', [...pageErrors].join(' | '));
     await cleanup();
     line('\n== 结果：' + pass + ' 通过，' + fail + ' 失败' + (skipped ? '，' + skipped + ' 跳过' : '') + ' ==');
     if (failures.length) { line('失败项：'); for (const f of failures) line('  ✗ ' + f); }
     if (fail) { line('\n应用日志尾部（排障用）：'); line(appLog.split('\n').slice(-12).join('\n')); }
     if (CFG.keep) line('实验环境已保留（--keep）');
-    process.exit(fail ? 1 : 0);
+    if (!pass || skipped) line('验收未完成：存在跳过项或未通过任何断言。');
+    process.exit(checks.exitCode(pass, fail, skipped));
   } catch (e) {
     await cleanup();
     console.error('\n[gui-live][异常] ' + (e && e.message ? e.message : e));
@@ -280,8 +310,10 @@ async function caseG1(mainEval, desktopOk) {
 async function caseShell(CFG, mainEval, d1, d2) {
   section('G2–G4 Web Shell（真实 SSH 会话）');
   // 主窗口：右键设备 → Web Shell → 填真机参数 → 连接
+  const nodes = await mainEval('__topo.state.nodes.slice(0, 2).map(n => ({id:n.id,name:n.name}))');
   const openWs = async (dev) => {
-    await mainEval(`(() => { const el = document.querySelector('.node[data-id]'); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 120 })); return true; })()`);
+    const target = nodes[dev === d1 ? 0 : 1];
+    await mainEval(`(() => { const el = [...document.querySelectorAll('.node[data-id]')].find(n => n.dataset.id === ${JSON.stringify(target.id)}); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 120 })); return true; })()`);
     await sleep(300);
     await mainEval(`(() => { const b = [...document.querySelectorAll('#ctx .ci')].find(x => x.textContent.includes('Web Shell')); b && b.click(); return !!b; })()`);
     await sleep(300);
@@ -317,19 +349,24 @@ async function caseShell(CFG, mainEval, d1, d2) {
   const typeIn = (text) => typeInTerminal(shell, text);
 
   ok(await waitTermSearch(shell, d1.sshUser + '@', 25000), '真机 SSH 会话建立（终端出现 shell 提示符）');
-  await typeIn('uname -s\r');
-  ok(await waitTermSearch(shell, 'Linux', 15000), '真机命令输出进入终端（uname -s → Linux）');
+  await typeIn('echo NETTOPO_OS=$(uname -s)\r');
+  ok(await waitTermSearch(shell, 'NETTOPO_OS=Linux', 15000), '真机命令输出进入终端（uname -s → Linux）');
   await typeIn('nt-cli -c "show version"\r');
-  ok(await waitTermSearch(shell, 'FRRouting', 20000), '设备 CLI 真实输出进入终端（nt-cli show version → FRRouting）');
+  ok(await waitTermSearch(shell, ') on Linux(', 20000), '设备 CLI 真实输出进入终端（nt-cli show version → FRRouting）');
 
   const tab1 = await shEval(`(() => { const t = document.querySelector('.sh-tab .tt'); return t ? t.textContent : ''; })()`);
-  ok(/SSH/i.test(tab1), '标签标题标明协议（' + tab1 + '）');
+  await typeIn('nt-cli -c "show running-config" | grep -m1 ^hostname\r');
+  ok(await waitTermSearch(shell, 'hostname ' + d1.name, 15000), '第一个标签返回第一台设备的真实主机名');
+  ok(tab1.includes(nodes[0].name) && tab1.includes('SSH ' + d1.host + ':' + d1.sshPort), '标签标题标明协议（' + tab1 + '）');
 
   // G4：从主窗口再连第二台真机 → 第二个标签
-  await openWs(d2);
+  ok(await openWs(d2), '从第二个拓扑节点打开连接窗口');
   const twoTabs = await waitUntil(async () => (await shEval(`document.querySelectorAll('.sh-tab').length`)) >= 2, 20000, 400);
   ok(twoTabs, '第二台真机连接后出现第 2 个标签');
   if (twoTabs) {
+    const tab2 = await shEval("document.querySelectorAll('.sh-tab .tt')[1]?.textContent || ''");
+    ok(tab2.includes(nodes[1].name) && tab2.includes('SSH ' + d2.host + ':' + d2.sshPort),
+      '第二个标签对应第二个拓扑节点及管理端口', tab2);
     // 第二台设备主机密钥不同，会再次弹 TOFU；必须等弹窗出现再确认，否则标签一直停在指纹确认
     const fp2 = await waitUntil(() => shEval(`!!document.getElementById('fpModal')`), 15000, 300);
     ok(fp2, '第二台设备独立确认 SSH 指纹');
@@ -428,10 +465,13 @@ async function caseMonitor(CFG, mainEval, d1, userData) {
   await switchPane('ifaces');
   // 精确读表：行 = .mc-if-row（接口名 .mc-if-nm / 状态 .mc-if-op），避免被页面提示文案误判
   const ifaceRows = () => mainEval(`[...document.querySelectorAll('#mcIfaces .mc-if-row')].map(r => ({ nm: (r.querySelector('.mc-if-nm') || {}).textContent || '', op: (r.querySelector('.mc-if-op') || {}).textContent || '' }))`);
-  const realIf = await waitUntil(async () => (await ifaceRows()).some(r => /^(ntp1|nt-d12a|lo)$/.test(r.nm.trim())), 45000, 1000);
+  const realIf = await waitUntil(async () => {
+    const rows = await ifaceRows();
+    return [d1.devIf, ...d1.dataIfs].every(name => rows.some(r => r.nm.trim() === name));
+  }, 45000, 1000);
   const rows1 = await ifaceRows();
   ok(realIf, '接口流量页列出真机接口（ifTable 真实接口名）', rows1.map(r => r.nm.trim() + ':' + r.op.trim()).slice(0, 4).join(' '));
-  ok(rows1.some(r => /up/i.test(r.op)), '接口状态取自真机（含 up 接口）');
+  ok(rows1.some(r => r.nm.trim() === d1.devIf && /^up$/i.test(r.op.trim())), '接口状态取自真机（含 up 接口）');
 
   // G8 性能页：CPU/内存行取自真机 SNMP（读行元素，避免匹配到页头说明里的 ≥75%/≥90%）
   await switchPane('perf');
@@ -520,9 +560,12 @@ async function caseMonitor(CFG, mainEval, d1, userData) {
     walk(bkRoot);
     return out;
   };
-  const baks = await waitUntil(() => readBaks().some(b => /hostname\s+R1-Core-01/.test(b.t)), 150000, 1000) ? readBaks() : readBaks();
-  ok(baks.some(b => /hostname\s+R1-Core-01/.test(b.t)), '界面开启备份后，真机运行配置落库（含设备主机名）', baks.length + ' 份');
-  ok(baks.some(b => /router bgp 65001/.test(b.t)), '备份内容含真实 BGP 配置');
+  const matchesBackup = b => b.p.split(path.sep).includes(d1.host) &&
+    b.t.split(/\r?\n/).some(l => l.trim() === 'hostname ' + d1.name) &&
+    b.t.includes('router bgp ' + d1.as) && b.t.includes('network ' + d1.lan);
+  const saved = await waitUntil(() => readBaks().some(matchesBackup), 90000, 1000);
+  const baks = readBaks().filter(matchesBackup);
+  ok(saved && baks.length > 0, '同一份配置包含正确的管理地址、设备名、BGP AS 和宣告网段', baks.length + ' 份');
 
   // 界面上浏览设备配置备份：监控 ▾ →「配置备份…」（设备配置备份库，区别于「备份管理」的工程备份库）
   await mainEval(`document.getElementById('btnDropMonitor').click(); true`);
@@ -534,7 +577,10 @@ async function caseMonitor(CFG, mainEval, d1, userData) {
   // 文件列表可能随后端异步加载（选中来源后填充），点一下来源行再等
   const filesTxt = async () => String(await mainEval(`(document.getElementById('bkFiles') || {}).textContent || ''`));
   await mainEval(`(() => { const h = document.querySelector('#bkHosts > *'); if (h) h.click(); return !!h; })()`);
-  const fileSeen = await waitUntil(async () => /cfg_\d{8}_\d{6}\.cfg/.test(await filesTxt()), 10000, 400);
+  const fileSeen = await waitUntil(async () => {
+    const listing = await filesTxt();
+    return baks.some(b => listing.includes(path.basename(b.p)));
+  }, 10000, 400);
   ok(fileSeen, '备份文件列表列出真实配置备份文件', (await filesTxt()).replace(/\s+/g, ' ').slice(0, 70));
   await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);
   await sleep(300);
@@ -669,18 +715,33 @@ async function caseInspect(CFG, mainEval, d1) {
   ok(setup.hasLinux && setup.devCount > 0, '巡检范围含已保存凭据设备，且可选 Linux 只读命令集', JSON.stringify(setup));
   await mainEval(`document.getElementById('biRun').click(); true`);
   const res = async () => String(await mainEval(`(document.getElementById('biResult') || {}).textContent || ''`));
-  const done = await waitUntil(async () => /成功|失败/.test(await res()), 90000, 1200);
-  ok(done, '真机巡检执行完成并给出结果', (await res()).replace(/\s+/g, ' ').slice(0, 80));
-  ok(/成功/.test(await res()), '巡检结果为成功（真机只读命令集真实执行）');
-  ok(!(await mainEval(`(document.getElementById('biCsv') || {}).disabled`)), '巡检结果可导出 CSV（按钮已启用）');
+  const inspectRows = () => mainEval(`[...document.querySelectorAll('#biResult tr')].map(r =>
+    [...r.querySelectorAll('td')].map(c => c.textContent.trim())).filter(c => c.length)`);
+  const done = await waitUntil(async () => setup.checked > 0 && (await inspectRows()).length === setup.checked &&
+    await mainEval("document.querySelector('#biRun')?.disabled === false"), 90000, 1200);
+  ok(done, '所选巡检设备全部执行完成', (await res()).replace(/\s+/g, ' ').slice(0, 100));
+  ok(checks.inspectPassed(await inspectRows(), d1.host, setup.checked), '逐行核对巡检成功状态、地址、协议和非零命令数');
+  ok(await mainEval("document.getElementById('biCsv')?.disabled === false"), '巡检结果可导出 CSV（按钮存在且已启用）');
+  const outputs = await mainEval(`(() => {
+    document.querySelector('#biResult button[data-i="0"]')?.click();
+    const dialog = document.getElementById('biCopy')?.closest('.overlay');
+    if (!dialog) return {};
+    const sections = Object.fromEntries([...dialog.querySelectorAll('h4')].map(h =>
+      [h.textContent.trim(), h.nextElementSibling?.textContent || '']));
+    dialog.querySelector('[data-act=close]').click();
+    return sections;
+  })()`);
+  ok(checks.inspectOutput(outputs), '巡检明细逐条返回系统、负载、内存和根分区数据', Object.keys(outputs).join(' / '));
   await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);
   await sleep(300);
 }
 
 // ================= G16 MAC/ARP 终端定位（真机查询） =================
-async function caseMacTrace(CFG, mainEval, devRun, d1) {
+async function caseMacTrace(CFG, mainEval, devRun, d1, conn) {
   section('G16 MAC/ARP 终端定位（界面 + 真机 ARP 查询）');
-  const gw = '10.99.1.1'; // 设备管理网关（实验机侧），先通信保证邻居表有条目
+  const mac = (await lab.exec(conn, 'cat /sys/class/net/' + d1.hostIf + '/address')).out.trim().toLowerCase();
+  ok(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac), '独立读取管理网关实际 MAC');
+  const gw = d1.mgmtHostIp; // 设备管理网关（实验机侧），先通信保证邻居表有条目
   await devRun(d1, `ping -c1 -W1 ${gw} >/dev/null 2>&1; ip neigh | grep -c ${gw}`, 1500);
   await mainEval(`document.getElementById('btnDropMonitor').click(); true`);
   await sleep(300);
@@ -699,10 +760,10 @@ async function caseMacTrace(CFG, mainEval, devRun, d1) {
   })()`);
   ok(setup.hasVendor && setup.devCount > 0, '定位范围含已保存凭据设备（Linux 命令集）', JSON.stringify(setup));
   const res = async () => String(await mainEval(`(document.getElementById('mtResult') || {}).textContent || ''`));
-  const gwRe = new RegExp(gw.replace(/\./g, '\\.'));
+  const expectedIp = new RegExp('(?:^|[^0-9.])' + gw.split('.').join('[.]') + '(?![0-9.])');
   const found = await waitUntil(async () => {
     const t = await res();
-    return gwRe.test(t) && /([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}/.test(t);
+    return expectedIp.test(t) && !!mac && t.toLowerCase().replace(/-/g, ':').includes(mac);
   }, 60000, 1200);
   ok(found, '真机 ARP/邻居表查询命中目标（IP + MAC）', (await res()).replace(/\s+/g, ' ').slice(0, 90));
   await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);
@@ -723,7 +784,15 @@ async function caseCompliance(CFG, mainEval, d1) {
   const res = async () => String(await mainEval(`(document.getElementById('compResults') || {}).textContent || ''`));
   const scanned = await waitUntil(async () => (await res()).includes(d1.host), 30000, 800);
   ok(scanned, '对真机最新配置备份执行扫描并按地址列出结果', (await res()).replace(/\s+/g, ' ').slice(0, 90));
-  ok(/违规|通过|规则/.test(await res()), '扫描结果给出规则命中统计（违规/通过）');
+  const summary = await mainEval(`(() => {
+    const row = [...document.querySelectorAll('#compResults .comp-dev')].find(x =>
+      x.querySelector('.comp-host')?.textContent.trim() === ${JSON.stringify(d1.host)});
+    return row && { text: row.querySelector('.comp-sum')?.textContent || '',
+      pass: row.querySelectorAll('.comp-chips .pass').length, fail: row.querySelectorAll('.comp-chips .fail').length };
+  })()`);
+  const hit = summary && /^(\d+)\/(\d+) 项通过/.exec(summary.text);
+  ok(hit && +hit[2] > 0 && +hit[1] === summary.pass && +hit[2] === summary.pass + summary.fail,
+    '合规统计与该设备的逐条规则结果一致', JSON.stringify(summary));
   await mainEval(`(() => { const b = document.querySelector('#modalRoot [data-act=close]'); if (b) b.click(); return true; })()`);
   await sleep(300);
 }
@@ -802,8 +871,10 @@ async function caseServices(CFG, mainEval, conn, devRun, ourIp, d1) {
   })()`);
   ok(applied, '界面启用 Syslog（含告警关键字）/ Trap / TFTP 并应用');
   await sleep(2500);
-  const stText = String(await mainEval(`(() => { const g = id => (document.getElementById(id) || {}).textContent || ''; return 'sys=' + g('nsvSysSt') + ' trap=' + g('nsvTrapSt') + ' tftp=' + g('nsvTftpSt'); })()`));
-  ok(/运行|running|端口/i.test(stText), '面板显示三个服务已运行', stText.replace(/\s+/g, ' ').slice(0, 80));
+  const readServices = () => mainEval(`({syslog:document.getElementById('nsvSysSt')?.textContent,
+    trap:document.getElementById('nsvTrapSt')?.textContent,tftp:document.getElementById('nsvTftpSt')?.textContent})`);
+  const running = await waitUntil(async () => checks.servicesReady(await readServices(), CFG.ports), 10000, 300);
+  ok(running, '面板逐项显示 Syslog、Trap、TFTP 运行中且端口正确', JSON.stringify(await readServices()));
 
   // 设备 → 测试机方向：实验宿主机若无法反向访问测试机（NAT/AP 隔离），UDP 报文到不了面板；
   // 这类环境限制明确跳过，避免把「网络单向可达」误判成服务缺陷（Syslog 真机端到端已由华为环境覆盖）

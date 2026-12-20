@@ -37,6 +37,7 @@ async function waitTarget(port,contains,timeoutMs=30000){const t0=Date.now();whi
 async function connectCDP(target){const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});const cdp=new CDP(ws);await cdp.send('Runtime.enable');await cdp.send('Page.enable');await cdp.send('Log.enable').catch(()=>{});await cdp.send('Page.bringToFront').catch(()=>{});return cdp;}
 async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot',{format:'png'});fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,Buffer.from(r.data,'base64'));return true;}catch(e){return false;}}
 (async()=>{
+  if (!DEV.pass) { console.error('未设置 NETTOPO_REAL_PASS，未运行设备用例'); process.exit(2); }
   const userData=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-ud-'));
   const profile=fs.mkdtempSync(path.join(os.tmpdir(),'nt-gui-pf-'));
   const appExe=path.join(root,'node_modules','electron','dist','electron.exe');
@@ -704,9 +705,7 @@ async function shot(cdp,file){try{const r=await cdp.send('Page.captureScreenshot
     await sleep(500);
     console.log('\n== 结果：'+pass+' 通过，'+fail+' 失败'+(skipped?'，'+skipped+' 跳过':'')+' ==');
     if(failures.length){console.log('失败项：');for(const f of failures)console.log('  ✗ '+f);}
-    console.log('userData='+userData+'（保留供排查）');
-    if(!fail){}
     try{fs.rmSync(userData,{recursive:true,force:true});fs.rmSync(profile,{recursive:true,force:true});}catch(e){}
-    process.exit(fail?1:0);
+    process.exit(require('./lab-checks').exitCode(pass,fail,skipped));
   }
 })();

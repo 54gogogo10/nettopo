@@ -59,6 +59,7 @@ function argVal(name, def) {
   return def;
 }
 const hasFlag = (n) => process.argv.includes('--' + n);
+const checks = require('./lab-checks.js');
 const CFG = {
   host: argVal('host', process.env.NETTOPO_LAB_HOST || ''),
   user: argVal('user', process.env.NETTOPO_LAB_USER || 'a'),
@@ -172,6 +173,10 @@ async function hostRun(cmd) {
 
 // ---------------------------------------------------------------- 主流程
 (async () => {
+  if (!checks.checkSelection(CFG.only, GROUPS.map(g => g[0]))) {
+    console.error('无效的 --only 参数，请使用帮助中列出的分组名或用例编号');
+    process.exit(2);
+  }
   if (!CFG.host) {
     line('未指定实验宿主机：设置 NETTOPO_LAB_HOST=<IP> 或 --host <IP> 后重跑。');
     line('（真机集成测试需要一台可 SSH 登录的 Linux 实验机；本脚本会自动在其上部署 FRR 多设备实验环境）');
@@ -197,6 +202,10 @@ async function hostRun(cmd) {
     if (!CFG.skipSetup) inventory = await provision(conn);
     if (!inventory) inventory = await lab.readInventory(conn, CFG);
     const devs = inventory.devices || [];
+    if (devs.map(d => d.id).join(',') !== 'r1,r2,r3' || new Set(devs.map(d => d.sshPort)).size !== 3 ||
+        new Set(devs.map(d => d.snmpPort)).size !== 3 || !devs.every(d => d.host === CFG.host)) {
+      throw new Error('实验设备清单不完整、地址不符或管理端口重复');
+    }
     const d1 = devs[0], d2 = devs[1], d3 = devs[2];
     line('[lab] 设备：' + devs.map(d => d.name + '(' + d.host + ':' + d.sshPort + ')').join(' · '));
 
@@ -238,7 +247,8 @@ async function hostRun(cmd) {
     line('\n== 结果：' + pass + ' 通过，' + fail + ' 失败' + (skipped ? '，' + skipped + ' 跳过' : '') + ' ==');
     if (failures.length) { line('失败项：'); for (const f of failures) line('  ✗ ' + f); }
     if (CFG.keep) line('实验环境已保留（--keep）：需要时 sudo bash test/live-lab.sh down 拆除');
-    process.exit(fail ? 1 : 0);
+    if (!pass || skipped) line('验收未完成：存在跳过项或未通过任何断言。');
+    process.exit(checks.exitCode(pass, fail, skipped));
   } catch (e) {
     try { await cleanup(); } catch (e2) { /* ignore */ }
     console.error('\n[live][异常] ' + (e && e.message ? e.message : e));
@@ -262,9 +272,9 @@ async function groupConn(devs, d1, hostKeys, tmp) {
       outs.push({ d, r, t: joined(r) });
     }
     ok(outs.every(o => o.r.ok && (o.r.outputs || []).length === 3), 'SSH 单次执行：' + devs.length + ' 台设备各 3 条命令全部返回');
-    ok(outs.every(o => /Linux/.test(o.t)), '设备 Linux 层信息真实（uname -s）');
-    ok(outs.every(o => /FRRouting/i.test(o.t)), '设备 CLI 真实（nt-cli → vtysh 输出的 FRRouting 版本行）');
-    const wrongDev = outs.filter(o => !new RegExp('hostname\\s+' + o.d.name + '\\b').test(o.t));
+    ok(outs.every(o => /^Linux\s*$/m.test(o.r.outputs?.[0]?.text || '')), '设备 Linux 层信息真实（uname -s）');
+    ok(outs.every(o => /^FRRouting \d[\d.]* \([^)]+\) on Linux\(/m.test(o.r.outputs?.[1]?.text || '')), '设备 CLI 真实（nt-cli → vtysh 输出的 FRRouting 版本行）');
+    const wrongDev = outs.filter(o => !(o.r.outputs?.[2]?.text || '').split(/\r?\n/).some(l => l.trim() === 'hostname ' + o.d.name));
     ok(wrongDev.length === 0, '每台设备返回自己的配置主机名（多设备未串台）',
       outs.map(o => (o.t.match(/hostname\s+(\S+)/) || [])[1]).join('/'));
   }
@@ -275,10 +285,10 @@ async function groupConn(devs, d1, hostKeys, tmp) {
       const res = await exec(connGlobal, `vtysh --vty_socket ${d.vtySocket} -c 'show bgp ipv4 unicast json'`, { sudo: true });
       if (res.code !== 0) return false;
       const routes = JSON.parse(res.out).routes || {};
-      return devs.every(peer => (routes[peer.lan] || []).some(route =>
-        route.valid && route.bestpath && (peer.id === d.id || String(route.path).trim().split(/\s+/).pop() === String(peer.as))));
+      return devs.every((peer, index) => (routes[peer.lan] || []).some(route =>
+        checks.routeMatches(route, devs, devs.indexOf(d), index)));
     }, 20000, 800);
-    ok(converged, d.name + ' 的 BGP 表已收敛，各设备宣告网段的最佳路径和起源 AS 正确');
+    ok(converged, d.name + ' 的 BGP 表已收敛，各设备宣告网段的完整最佳 AS 路径正确');
   }
 
   // A2 主机指纹 TOFU：应用记录的指纹必须等于设备真实主机密钥指纹，且二次连接稳定
@@ -286,18 +296,18 @@ async function groupConn(devs, d1, hostKeys, tmp) {
     const d = d1;
     const first = await shell.runOneShot({ protocol: 'ssh', host: d.host, port: d.sshPort, username: d.sshUser, password: CFG.pass, commands: ['echo NETTOPO-A2'], waitMs: 600 });
     const fp1 = (first.fingerprint || {}).fp || '';
-    ok(/^SHA256:/.test(fp1), '首次连接记录 SHA256 主机指纹', fp1.slice(0, 24) + '…');
+    ok(first.ok && /^NETTOPO-A2$/m.test(joined(first)) && /^SHA256:/.test(fp1), '首次连接记录 SHA256 主机指纹', fp1.slice(0, 24) + '…');
     const real = hostKeys[d.id] || '';
     if (real) ok(fp1 === real, '应用记录的指纹 == 设备真实主机密钥指纹（TOFU 无偏差）', real.slice(0, 24) + '…');
     else skip('应用记录的指纹 == 设备真实主机密钥指纹', '未能从实验机读到设备主机密钥');
     const second = await shell.runOneShot({ protocol: 'ssh', host: d.host, port: d.sshPort, username: d.sshUser, password: CFG.pass, commands: ['echo NETTOPO-A2'], waitMs: 600 });
-    ok(((second.fingerprint || {}).fp || '') === fp1, '再次连接指纹稳定（未误报变更）');
+    ok(second.ok && /^NETTOPO-A2$/m.test(joined(second)) && !!fp1 && ((second.fingerprint || {}).fp || '') === fp1, '再次连接指纹稳定（未误报变更）');
     // 期望指纹不符 → 严格拒连（中间人场景）
     const bad = await shell.runOneShot({
       protocol: 'ssh', host: d.host, port: d.sshPort, username: d.sshUser, password: CFG.pass,
       commands: ['echo SHOULD-NOT-RUN'], waitMs: 600, expectFp: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     });
-    ok(bad.ok === false && !/SHOULD-NOT-RUN/.test(joined(bad)), '期望指纹不符时拒连（未执行任何命令）', bad.error || '');
+    ok(bad.ok === false && /主机密钥指纹不匹配/.test(bad.error) && !/SHOULD-NOT-RUN/.test(joined(bad)), '期望指纹不符时拒连（未执行任何命令）', bad.error || '');
   }
 
   // A3 真实 Telnet CLI（FRR vty）：正确口令进 CLI，错误口令如实失败
@@ -319,7 +329,7 @@ async function groupConn(devs, d1, hostKeys, tmp) {
       protocol: 'telnet', host: d.host, port: d.telnetPort, username: '', password: 'wrong-pass',
       commands: ['show version'], waitMs: 1200
     });
-    ok(bad.ok === false || !/Codes: K - kernel route/i.test(joined(bad)), 'Telnet 错误口令被拒（拿不到 CLI 输出）', bad.error || '');
+    ok(bad.ok === false && /Telnet 认证失败/.test(bad.error) && !cliLine.test(joined(bad)), 'Telnet 错误口令被拒（拿不到 CLI 输出）', bad.error || '');
   }
 
   // A4 批量巡检（只读白名单）对真实设备执行；配置类命令被白名单拦截
@@ -407,7 +417,7 @@ async function groupMonitor(devs, d1, d2, monitor) {
         },
         metrics: { enabled: true, intervalSec: 60 }
       });
-      if (!st.ok) ok(false, '监控任务启动（' + d.name + '）', st.error || '');
+      if (!st.ok) { keys.pop(); ok(false, '监控任务启动（' + d.name + '）', st.error || ''); }
     }
     ok(keys.length === devs.length, '已为 ' + devs.length + ' 台设备启动监控任务');
     const allOnline = await waitUntil(() => devs.every(d => events.probe.some(p => p.key === mkKey(d) && p.ok === true)), Math.max(CFG.timeoutMs, 20000), 500);
@@ -421,7 +431,13 @@ async function groupMonitor(devs, d1, d2, monitor) {
     const got = await waitUntil(() => devs.every(d => events.sysinfo.some(s => s.key === mkKey(d) && s.descr)), 40000, 500);
     ok(got, 'SNMP 自动识别：' + devs.length + ' 台设备均返回 sysDescr');
     const descrs = events.sysinfo.map(s => s.descr || '');
-    ok(descrs.some(x => /Linux|net-snmp/i.test(x)), 'sysDescr 来自真实 net-snmp 代理', (descrs[0] || '').slice(0, 60));
+    ok(got && descrs.every(x => /Linux|net-snmp/i.test(x)), 'sysDescr 来自真实 net-snmp 代理', (descrs[0] || '').slice(0, 60));
+  }
+
+  // 同一宿主机的 sysDescr 可能一致，逐个端口核对实际 sysName。
+  for (const d of devs) {
+    const info = await snmpGetValue(d.host, 'public', '1.3.6.1.2.1.1.5.0', 4000, d.snmpPort);
+    ok(info.ok && String(info.value).trim() === d.name, d.name + ' 的 SNMP 管理口返回对应 sysName');
   }
 
   // B3 SNMP v3 authPriv（SHA/AES）互操作：识别 + 采集成功
@@ -445,21 +461,23 @@ async function groupMonitor(devs, d1, d2, monitor) {
 
   // B4 ifTable 采集：真实接口与计数器
   {
-    const got = await waitUntil(() => events.iftraffic.some(s => (s.ifs || []).length > 0), 40000, 500);
-    ok(got, 'SNMP ifTable 采集到真实接口列表');
+    const got = await waitUntil(() => devs.every(d => events.iftraffic.some(s =>
+      s.key === mkKey(d) && (s.ifs || []).some(f => f.n === d.devIf && f.oper === 'up'))), 40000, 500);
+    ok(got, '逐设备核对 ifTable 中各自的管理接口和在线状态');
     const sample = events.iftraffic.find(s => (s.ifs || []).length > 0) || {};
     const ifs = sample.ifs || [];
     ok(ifs.some(f => /^(lo|ntp|nt-)/.test(String(f.n || ''))), '接口名来自真实设备（含管理/环回接口）', ifs.slice(0, 4).map(f => f.n + ':' + f.oper).join(' '));
-    ok(ifs.every(f => Number(f.in == null ? 0 : f.in) >= 0 && Number(f.out == null ? 0 : f.out) >= 0), '接口计数器非负（真实字节数）');
+    ok(ifs.length > 0 && ifs.every(f => [f.in, f.out].every(v => v == null || (Number.isFinite(v) && v >= 0))), '首次采样的已知接口速率非负');
   }
 
   // B5 SSH 指标采集（df/free/loadavg 真实解析） + 阈值告警数据
   {
     // 指标采集在「会话忙」时跳过本轮、下轮要等 intervalSec（产品下限 60s），故等待窗给足；
     // 正常路径首轮 ~8s 就有样本，长等待只是兜住偶发的首轮撞车
-    const got = await waitUntil(() => events.metric.length > 0, 75000, 800);
+    const got = await waitUntil(() => devs.every(d => events.metric.some(e =>
+      e.key === mkKey(d) && Number.isFinite(e.sample?.mem) && e.sample?.disks?.length && Number.isFinite(e.sample?.load?.l1))), 85000, 800);
     const m0 = (events.metric[0] || {}).sample || {};
-    ok(got, 'SSH 指标采集产出样本');
+    ok(got, '三台设备均采集到 SSH 内存、磁盘和负载样本');
     ok(Number.isFinite(m0.mem), '内存占用解析出真实数值（free -m；真机 locale 非英文时曾恒为空值）', 'mem=' + m0.mem + '%');
     ok(Array.isArray(m0.disks) && m0.disks.length > 0 && m0.disks.every(d => d.pct >= 0 && d.pct <= 100), '磁盘占用解析出真实挂载点',
       JSON.stringify((m0.disks || []).slice(0, 3)));
@@ -521,7 +539,8 @@ echo "$new"`, { sudo: true });
     /** @type {any} 最近一轮 ifTable 样本（含接口速率） */
     let rate = null;
     await waitUntil(() => {
-      const arr = events.iftraffic.filter(x => (x.ifs || []).some(f => f.in != null || f.out != null));
+      const arr = events.iftraffic.filter(x => x.key === keys[0] && (x.ifs || []).some(f =>
+        f.n === d1.devIf && Number.isFinite(f.in) && Number.isFinite(f.out) && f.in + f.out > 0));
       if (arr.length) rate = arr[arr.length - 1];
       return !!rate;
     }, 90000, 1000);
@@ -530,13 +549,13 @@ echo "$new"`, { sudo: true });
       const d = d1;
       // 选管理口（有真实流量）：环回口计数器不动，利用率恒 0，验证不出数据路径
       const ifs = rate.ifs || [];
-      const pick = ifs.find(f => String(f.n) === d.devIf) || ifs.find(f => (Number(f.in) || 0) + (Number(f.out) || 0) > 0) || ifs[0] || {};
+      const pick = ifs.find(f => f.n === d.devIf);
       const ifName = pick.n;
       const flow = U.buildLinkFlow(
         [{ id: d.id, name: d.name }, { id: 'core', name: 'Core' }],
         [{ id: 'l1', a: d.id, b: 'core', aIf: ifName, bIf: 'eth9', bw: 1000 }],
         { [d.id]: rate }, { now: Date.now() });
-      ok(flow && flow.l1 && flow.l1.util != null && Number.isFinite(flow.l1.util) && flow.l1.util >= 0,
+      ok(flow && flow.l1 && flow.l1.util != null && Number.isFinite(flow.l1.util) && flow.l1.util > 0,
         'U.buildLinkFlow 基于真实 ifTable 样本算出链路利用率',
         'if=' + ifName + ' in=' + pick.in + ' out=' + pick.out + ' util=' + (flow && flow.l1 ? (flow.l1.util * 100).toFixed(4) : '?') + '%');
     }
@@ -587,24 +606,32 @@ async function groupBackup(devs, d1, monitor, store) {
   ok(/router bgp 65001/.test(content) && /neighbor 10\.99\.12\.2/.test(content), '备份内容含真实 BGP 配置（router bgp / neighbor）');
 
   // 设备侧改配置（改 BGP 邻居描述——FRR 的运行配置里可验证）→「立即备份」→ diff 可见变更
-  await devRun(d1, 'nt-cli -c "configure terminal" -c "router bgp 65001" -c "neighbor 10.99.12.2 description NETTOPO-LIVE-BK"', 1500);
-  const after = await devCli(d1, 'show running-config', 1500);   // vtysh 不支持 | grep，断言放在 JS 侧
-  ok(/NETTOPO-LIVE-BK/.test(after.text), '设备侧配置变更已生效（show running-config 可见）',
-    (after.text.match(/neighbor 10\.99\.12\.2 description \S+/) || ['(未见该行)'])[0]);
-  let b2 = await monitor.runBackupNow(key);
-  if (!(b2 && b2.saved)) { await sleep(2000); b2 = await monitor.runBackupNow(key); } // 偶发「未产生备份结果」重试一次
-  ok(b2 && b2.saved === true, '「立即备份」取回变更后的配置', b2 && b2.name ? b2.name : JSON.stringify(b2 && b2.error));
-  const list2 = listOf();
-  ok(list2.items.length === 2, '备份库累积到 2 份', '实际 ' + list2.items.length + ' 份');
-  if (list2.items.length === 2) {
-    const names = list2.items.map(i => i.name).sort();
-    const d = store.diff(devDirName, d1.host, names[0], names[1]);
-    const texts = ((d && d.hunks) || []).reduce((acc, h) => acc.concat((h.lines || []).map(l => l.type + ':' + l.text)), []);
-    ok(d && d.ok !== false && d.changed === true && texts.some(t => /NETTOPO-LIVE-BK/.test(t)), '两份备份的 diff 命中真实变更行',
-      'added=' + (d && d.added) + ' removed=' + (d && d.removed));
+  if (!content.includes('neighbor 10.99.12.2 description d12-to-r2')) {
+    throw new Error('实验设备邻居描述与默认基线不符，跳过改写并中止测试');
   }
-  // 还原设备配置
-  await devRun(d1, 'nt-cli -c "configure terminal" -c "router bgp 65001" -c "neighbor 10.99.12.2 description d12-to-r2"', 1200);
+  try {
+    await devRun(d1, 'nt-cli -c "configure terminal" -c "router bgp 65001" -c "neighbor 10.99.12.2 description NETTOPO-LIVE-BK"', 1500);
+    const after = await devCli(d1, 'show running-config', 1500);   // vtysh 不支持 | grep，断言放在 JS 侧
+    ok(/NETTOPO-LIVE-BK/.test(after.text), '设备侧配置变更已生效（show running-config 可见）',
+      (after.text.match(/neighbor 10\.99\.12\.2 description \S+/) || ['(未见该行)'])[0]);
+    let b2 = await monitor.runBackupNow(key);
+    if (!(b2 && b2.saved)) { await sleep(2000); b2 = await monitor.runBackupNow(key); } // 偶发「未产生备份结果」重试一次
+    ok(b2 && b2.saved === true, '「立即备份」取回变更后的配置', b2 && b2.name ? b2.name : JSON.stringify(b2 && b2.error));
+    const list2 = listOf();
+    ok(list2.items.length === 2, '备份库累积到 2 份', '实际 ' + list2.items.length + ' 份');
+    if (list2.items.length === 2) {
+      const names = list2.items.map(i => i.name).sort();
+      const d = store.diff(devDirName, d1.host, names[0], names[1]);
+      const texts = ((d && d.hunks) || []).reduce((acc, h) => acc.concat((h.lines || []).map(l => l.type + ':' + l.text)), []);
+      ok(d && d.ok !== false && d.changed === true && texts.some(t => /NETTOPO-LIVE-BK/.test(t)), '两份备份的 diff 命中真实变更行',
+        'added=' + (d && d.added) + ' removed=' + (d && d.removed));
+    }
+  } finally {
+    await devRun(d1, 'nt-cli -c "configure terminal" -c "router bgp 65001" -c "neighbor 10.99.12.2 description d12-to-r2"', 1200);
+    const restored = await devCli(d1, 'show running-config', 1200);
+    ok(restored.ok && restored.text.includes('neighbor 10.99.12.2 description d12-to-r2') &&
+      !restored.text.includes('NETTOPO-LIVE-BK'), '回读确认 BGP 邻居描述恢复到变更前的基线');
+  }
 
   // 失败路径：错误口令 → 如实失败（不产生假成功备份）
   const keyBad = 'bkbad@' + d1.host + ':' + d1.sshPort;
@@ -639,6 +666,10 @@ async function groupBackup(devs, d1, monitor, store) {
   }
   ok(ownSaved, '独立连接模式（own）备份落库（重试 ' + tries + ' 次）',
     ownSaved ? (store.list(ownDir, d1.host).items[0] || {}).name : '三次均未产生备份结果');
+  const own = store.list(ownDir, d1.host).items[0];
+  const cfg = own && store.read(ownDir, d1.host, own.name);
+  ok(cfg?.ok && cfg.content.includes('hostname ' + d1.name) && cfg.content.includes('router bgp ' + d1.as) &&
+    !cfg.content.includes('NETTOPO-LIVE-BK'), '独立连接备份可读且包含恢复后的路由器配置');
   monitor.stop(ownKey);
   monitor.stop(key);
 }

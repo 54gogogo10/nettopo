@@ -21,6 +21,10 @@ const suites = [
   ['菜单 / 弹窗 / 本地功能', 'gui-real-menus.js'],
   ['真机链路（SSH/Telnet/监控/备份/下发/报表）', 'gui-real-devices.js']
 ];
+if (!process.env.NETTOPO_REAL_PASS && !process.env.NETTOPO_PW) {
+  console.error('未配置设备口令，无法执行全套真机测试。如仅验证菜单请使用 gui-real-menus.js');
+  process.exit(2);
+}
 let failed = 0;
 for (const [name, file] of suites) {
   console.log('\n########## ' + name + ' → ' + file + ' ##########');
